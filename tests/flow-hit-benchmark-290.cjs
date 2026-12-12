@@ -1,4 +1,4 @@
-// node tests/flow-hit-benchmark-290.cjs "D:\APP\PDF Samples\PitStopReference.pdf" 12
+// Usage: node tests/flow-hit-benchmark-290.cjs <pdf-file> [page-number]
 // Times coordinate resolution only. Each indexed drag includes tree construction.
 const path = require("node:path");
 const fs = require("node:fs");

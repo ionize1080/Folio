@@ -2,11 +2,11 @@
 
 [English](README.md) · **简体中文** · [繁體中文](README.zh-Hant.md)
 
-Folio PDF Studio 2.9.0 是 Windows x64 上的本地 PDF 工作台。可以同时打开多份文档，整理长篇书签、编辑页面文字与图片，或把扫描件处理成可检索 PDF。需要模型协助时，从工具栏打开 Chatbox。
+Folio PDF Studio 2.9.1 是 Windows x64 上的本地 PDF 工作台。可以同时打开多份文档，整理长篇书签、编辑页面文字与图片，或把扫描件处理成可检索 PDF。需要模型协助时，从工具栏打开 Chatbox。
 
-**Folio 2.9.0** 支持在当前窗口继续打开多份文件。点击等待中的标签，优先打开想看的那一份。「打开」与「保存」并排显示。按 `F8` 隐藏功能区与侧栏，按 `Esc` 恢复。[历史版本](docs/HISTORY.md)
+**Folio 2.9.1** 改进了页面文字编辑。双击选词，三击选段，缩放时保留选区。打开格式面板后，按 `Esc` 即可关闭面板并保留草稿。[历史版本](docs/HISTORY.md)
 
-[下载 Windows x64 便携包](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-portable-win-x64.zip) · [本版说明](docs/RELEASE-2.9.0.zh-Hans.md) · [AI 使用指南](docs/AI.md) · [文档索引](docs/README.md)
+[下载 Windows x64 便携包](https://github.com/ionize1080/Folio/releases/download/v2.9.1/Folio-PDF-Studio-2.9.1-portable-win-x64.zip) · [本版说明](docs/RELEASE-2.9.1.zh-Hans.md) · [AI 使用指南](docs/AI.md) · [文档索引](docs/README.md)
 
 ![Folio 2.9.0 阅读界面，左侧是书签，底部可切换页面](docs/images/2.9.0/read.png)
 
@@ -23,7 +23,7 @@ Folio PDF Studio 2.9.0 是 Windows x64 上的本地 PDF 工作台。可以同时
 
 打开「关于与使用说明 → 检查更新」，下载完成后选择「安装并重启」。手动升级时，退出 Folio，把新版 ZIP 完整解压到单独的文件夹，运行其中的 `Folio.exe`，在「关于」中核对版本。
 
-同一发布页也提供[源码包](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-source.zip)、[校验值](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-SHA256.txt)和[验收报告](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-validation.json)。
+同一发布页也提供[源码包](https://github.com/ionize1080/Folio/releases/download/v2.9.1/Folio-PDF-Studio-2.9.1-source.zip)、[校验值](https://github.com/ionize1080/Folio/releases/download/v2.9.1/Folio-PDF-Studio-2.9.1-SHA256.txt)和[验收报告](https://github.com/ionize1080/Folio/releases/download/v2.9.1/Folio-PDF-Studio-2.9.1-validation.json)。
 
 ## 用 AI 阅读与编辑
 

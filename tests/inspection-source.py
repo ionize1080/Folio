@@ -114,7 +114,7 @@ assert first==later,'Generated font keys must not depend on the current time'
 checks.append(dict(name='identical-restored-font-has-stable-bytes-and-key-across-different-clock-times'))
 
 real=[
- (Path(r'C:\Users\haowe\Downloads\中国交通年鉴2025_1-edited.pdf'),62),
+ (Path.home()/'Downloads'/'中国交通年鉴2025_1-edited.pdf',62),
  (Path(r'D:\APP\PDF Samples\普通高中教科书·语文必修 上册.pdf'),8),
  (Path(r'D:\APP\PDF Samples\金融机构编码规范.pdf'),3),
  (Path(r'D:\APP\PDF Samples\Synology_DS1621_Plus_Data_Sheet_chs.pdf'),1),
