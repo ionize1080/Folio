@@ -1,11 +1,16 @@
 name: Folio 2.9.0 parallel Windows release
 on:
   workflow_dispatch:
+    inputs:
+      resume:
+        type: boolean
+        default: false
+        description: Reuse successful groups from the first run on this exact package
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: folio-release-290
+  group: folio-release-290-candidate
   cancel-in-progress: false
 
 # Freeze the candidate. Changes to workflow orchestration do not retarget a
@@ -15,15 +20,63 @@ env:
   ARCHIVE_SHA: 31b3b813d20d34b8a209c365cc77829ec4d55697c8ef7f02984b680f7d0e6ce2
   ZIP: Folio-PDF-Studio-2.9.0-portable-win-x64.zip
 jobs:
-  packaged:
-    name: Windows ZIP / ${{ matrix.suite }}
+  plan:
+    name: Select unverified groups
+    timeout-minutes: 31
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    runs-on: ubuntu-latest
+    outputs:
+      windows: ${{ steps.plan.outputs.windows }}
+      pdf: ${{ steps.plan.outputs.pdf }}
+      native: ${{ steps.plan.outputs.native }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESUME: ${{ inputs.resume }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          suites = {
+              'windows': ('Windows ZIP / {}', ['1','2','3','4','5','6','documents','navigation']),
+              'pdf': ('Public PDF / {}', ['1','2','3','4','incremental','save','bookmarks']),
+              'native': ('Native / {} of 6', list(range(1,7))),
+          }
+          passed = set()
+          if os.environ['RESUME'] == 'true':
+              # The pinned predecessor ran these exact tests on the same
+              # candidate commit and checksum. Never accept arbitrary run IDs.
+              url = 'repos/ionize1080/Folio/actions/runs/48988265887'
+              def get(path):
+                  return json.loads(subprocess.check_output(['gh','api',url+path]))
+              run = get('')
+              assert run['head_sha'] == '69cf575e891c089af0d6da3c84d2e870f567c2b3'
+              assert run['path'] == '.github/workflows/release-290.yml'
+              assert run['event'] == 'workflow_dispatch' and run['head_branch'] == 'main'
+              # The independent update/install job can run during the tail of
+              # the first matrix. Carry over only completed successful jobs.
+              import time
+              while run['status'] != 'completed':
+                  time.sleep(12)
+                  run = get('')
+              assert run['run_attempt'] == 1
+              assert os.environ['CANDIDATE'] == 'c5627dbb10dbe74571715f74366908fc451a14f4'
+              assert os.environ['ARCHIVE_SHA'] == '31b3b813d20d34b8a209c365cc77829ec4d55697c8ef7f02984b680f7d0e6ce2'
+              for job in get('/attempts/1/jobs?per_page=100')['jobs']:
+                  if job['conclusion'] == 'success' and job['status'] == 'completed':
+                      passed.add(job['name'])
+              print('Carried forward from run 48988265887:', sorted(passed))
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
+              for key, (label, group) in suites.items():
+                  pending = [item for item in group if label.format(item) not in passed]
+                  print(key, pending)
+                  print(key+'='+json.dumps(pending), file=out)
+          PY
+  updater:
+    name: Windows ZIP / updater
     if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
     runs-on: windows-latest
     timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ['1', '2', '3', '4', '5', '6', documents, navigation, updater]
     # Draft downloads require write access. Expose the token to the asset
     # download only. Never pass credentials to a renderer, fixture or test.
     permissions:
@@ -40,7 +93,54 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          New-Item -ItemType Directory -Force deliverables | Out-Null
+          New-Item -ItemType Directory -Force deliverables, tests/output | Out-Null
+          $zip = Join-Path 'deliverables' $env:ZIP
+          gh release download v2.9.0 --repo ionize1080/Folio --pattern $env:ZIP --dir deliverables
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip).Hash -ne $env:ARCHIVE_SHA) { throw 'Unexpected archive' }
+      - name: Unpack without rebuilding Electron or the document engines
+        shell: pwsh
+        run: |
+          7z x -bd -y -odist "deliverables/$env:ZIP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item -LiteralPath dist/Folio-PDF-Studio -NewName Folio-PDF-Studio-win-x64
+          $base = (Resolve-Path dist/Folio-PDF-Studio-win-x64).Path
+          "FOLIO_EXE=$base\Folio.exe" >> $env:GITHUB_ENV
+          "FOLIO_UPDATE_ZIP=$PWD\deliverables\$env:ZIP" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: 'false'
+      - name: Resource identity, real update and rollback
+        run: node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs
+
+  packaged:
+    name: Windows ZIP / ${{ matrix.suite }}
+    needs: plan
+    if: needs.plan.outputs.windows != '[]'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.plan.outputs.windows) }}
+    # Draft downloads require write access. Expose the token to the asset
+    # download only. Never pass credentials to a renderer, fixture or test.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Retrieve the exact candidate and verify SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force deliverables, tests/output | Out-Null
           $zip = Join-Path 'deliverables' $env:ZIP
           gh release download v2.9.0 --repo ionize1080/Folio --pattern $env:ZIP --dir deliverables
           if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip).Hash -ne $env:ARCHIVE_SHA) { throw 'Unexpected archive' }
@@ -59,22 +159,22 @@ jobs:
           models: 'false'
           fixtures: ${{ matrix.suite == '2' || matrix.suite == '3' || matrix.suite == '4' }}
       - name: Prepare isolated editing fixtures
-        if: matrix.suite != 'updater' && matrix.suite != 'documents' && matrix.suite != 'navigation'
+        if: matrix.suite != 'documents' && matrix.suite != 'navigation'
         shell: pwsh
         run: |
           native/runtime/python.exe tests/creative-native.py && native/runtime/python.exe tests/page-organization.py && native/runtime/python.exe tests/workflow-250-fixture.py && native/runtime/python.exe tests/image-studio-geometry.py && native/runtime/python.exe tests/pdf-loading-fixtures.py && node --test tests/studio-270.test.mjs && native/runtime/python.exe tests/studio-270-native.py && native/runtime/python.exe tests/save-281-native.py prepare
       - name: Run original package acceptance group
-        if: matrix.suite != 'updater' && matrix.suite != 'documents' && matrix.suite != 'navigation'
-        run: node scripts/package-shard-283.cjs ${{ matrix.suite }}
+        if: matrix.suite != 'documents' && matrix.suite != 'navigation'
+        run: |
+          if ((git rev-parse HEAD) -ne $env:CANDIDATE) { throw 'Wrong checkout' }
+          $env:GITHUB_SHA = $env:CANDIDATE
+          node scripts/package-shard-283.cjs ${{ matrix.suite }}
       - name: Concurrent documents, shell forwarding and workspace
         if: matrix.suite == 'documents'
         run: node tests/multi-open-290.cjs && node tests/multi-open-290.cjs --split && node tests/shell-open-290.cjs && node tests/workspace-290.cjs
       - name: Long-document navigation, search and fonts
         if: matrix.suite == 'navigation'
         run: node tests/viewer-290.cjs && node tests/find-290.cjs && native/runtime/python.exe tests/font-sfnt-290.py
-      - name: Resource identity, real update and rollback
-        if: matrix.suite == 'updater'
-        run: node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -87,13 +187,15 @@ jobs:
           retention-days: 7
 
   documents:
+    needs: plan
+    if: needs.plan.outputs.pdf != '[]'
     name: Public PDF / ${{ matrix.suite }}
     runs-on: windows-latest
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        suite: ['1', '2', '3', '4', incremental, save, bookmarks]
+        suite: ${{ fromJSON(needs.plan.outputs.pdf) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,13 +221,15 @@ jobs:
         run: node tests/bookmark-source-282.mjs && node tests/bookmark-save-282.cjs
 
   native:
+    needs: plan
+    if: needs.plan.outputs.native != '[]'
     name: Native / ${{ matrix.shard }} of 6
     runs-on: ubuntu-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: ${{ fromJSON(needs.plan.outputs.native) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -147,8 +251,13 @@ jobs:
 
   publish:
     name: Publish verified Windows release
-    needs: [packaged, documents, native]
-    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    needs: [plan, packaged, documents, native, updater]
+    if: >-
+      always() && !cancelled() && needs.plan.result == 'success' && needs.updater.result == 'success' &&
+      github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio' &&
+      (needs.packaged.result == 'success' || needs.plan.outputs.windows == '[]') &&
+      (needs.documents.result == 'success' || needs.plan.outputs.pdf == '[]') &&
+      (needs.native.result == 'success' || needs.plan.outputs.native == '[]')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
