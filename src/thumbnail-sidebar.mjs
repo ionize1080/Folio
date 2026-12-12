@@ -1,8 +1,10 @@
 // Virtualized, lazy-rendered PDF page thumbnail sidebar.
 // Features commercial PDF reader Ctrl+Wheel continuous zooming with automatic
 // multi-column reflow, scroll-anchor preservation, and zero-flicker LRU cache.
+import {MAX_SCROLL_LENGTH, virtualAxis} from './scroll-axis.mjs';
 
 const MAX_CACHE = 64;
+const MAX_CACHE_BYTES = 32 * 1024 * 1024;
 const OVERSCAN_PX = 320;
 const PAD_Y = 12;
 const GAP = 10;
@@ -69,16 +71,26 @@ export function installThumbnailSidebar({
   let zoomRenderTimer = 0;
   let activeTask = null;
   let lastStatusPage = -1, lastStatusCount = -1;
-  let rendering = false;
-  let rowMetrics = []; // [{ top, height, pages: [{ page, frameW, frameH, cardW }], effectiveCols }]
+  let rendering = null;
+  let pendingCard = null;
+  let rowMetrics = [];
+  let frameHeights = new Uint16Array(0);
   let totalHeight = 0;
+  let virtualY = null;
+  let originY = 0;
   let lastLayoutKey = "";
   let renderedRows = new Map(); // rowIndex -> element
   let renderedCards = new Map(); // page -> { el, canvas, frame, frameW, frameH, renderedKey, renderedPx }
   const bitmapCache = new Map(); // exactKey -> { canvas, page, rot, px } (LRU)
+  let cacheBytes = 0;
   const fallbackByPage = new Map(); // `${docRevision}:${page}:${rot}` -> HTMLCanvasElement (latest rendered)
 
   const clampWidth = (w) => Math.max(MIN_THUMB_W, Math.min(MAX_THUMB_W, Math.round(w)));
+  const currentTop = () => virtualY?.value ?? list.scrollTop;
+  function moveTo(y) {
+    if (virtualY) virtualY.value = y;
+    else list.scrollTop = y;
+  }
 
   function isVisible() {
     return (
@@ -94,25 +106,27 @@ export function installThumbnailSidebar({
       entry.canvas.height = 0;
     }
     bitmapCache.clear();
+    cacheBytes = 0;
     fallbackByPage.clear();
   }
 
   function putCache(key, entry) {
-    if (bitmapCache.has(key)) {
-      bitmapCache.delete(key);
-    } else if (bitmapCache.size >= MAX_CACHE) {
+    entry.bytes = entry.canvas.width * entry.canvas.height * 4;
+    cacheBytes += entry.bytes;
+    bitmapCache.set(key, entry);
+    fallbackByPage.set(`${docRevision}:${entry.page}:${entry.rot}`, entry.canvas);
+    // A 2x display at maximum thumbnail width can exhaust the byte budget
+    // well before 64 pages. The visible cards have independent bitmaps.
+    while (bitmapCache.size > MAX_CACHE || cacheBytes > MAX_CACHE_BYTES) {
       const oldestKey = bitmapCache.keys().next().value;
       const oldest = bitmapCache.get(oldestKey);
       bitmapCache.delete(oldestKey);
-      if (oldest) {
-        const fbKey = `${docRevision}:${oldest.page}:${oldest.rot}`;
-        if (fallbackByPage.get(fbKey) === oldest.canvas) fallbackByPage.delete(fbKey);
-        oldest.canvas.width = 0;
-        oldest.canvas.height = 0;
-      }
+      cacheBytes -= oldest.bytes;
+      const fbKey = `${docRevision}:${oldest.page}:${oldest.rot}`;
+      if (fallbackByPage.get(fbKey) === oldest.canvas) fallbackByPage.delete(fbKey);
+      oldest.canvas.width = 0;
+      oldest.canvas.height = 0;
     }
-    bitmapCache.set(key, entry);
-    fallbackByPage.set(`${docRevision}:${entry.page}:${entry.rot}`, entry.canvas);
   }
 
   function getCache(key) {
@@ -125,6 +139,8 @@ export function installThumbnailSidebar({
 
   function cancelPending() {
     renderEpoch++;
+    rendering = null;
+    pendingCard = null;
     if (zoomRenderTimer) {
       clearTimeout(zoomRenderTimer);
       zoomRenderTimer = 0;
@@ -167,24 +183,37 @@ export function installThumbnailSidebar({
     if (!force && layoutKey === lastLayoutKey) return false;
     lastLayoutKey = layoutKey;
 
-    rowMetrics = [];
-    let y = PAD_Y;
+    // Reuse the row index during slider/width changes. Per-page DOM and
+    // card objects are only created for rows inside the overscan window.
+    if (frameHeights.length !== count) frameHeights = new Uint16Array(count);
+    let y = PAD_Y, i = 0;
     for (let p = 1; p <= count; p += effectiveCols) {
-      const pages = [];
+      const lastPage = Math.min(p + effectiveCols - 1, count);
       let maxFrameH = 0;
-      for (let c = 0; c < effectiveCols && p + c <= count; c++) {
-        const pn = p + c;
+      for (let pn = p; pn <= lastPage; pn++) {
         const aspect = pageAspect(pn);
         const fh = Math.max(46, Math.min(Math.round(frameW * 1.85), Math.round(frameW * aspect)));
-        pages.push({ page: pn, frameW, frameH: fh, cardW });
+        frameHeights[pn - 1] = fh;
         if (fh > maxFrameH) maxFrameH = fh;
       }
       const rowH = maxFrameH + LABEL_H + 14;
-      rowMetrics.push({ top: y, height: rowH, pages, effectiveCols });
+      const row = rowMetrics[i] ??= {};
+      row.top = y;
+      row.height = rowH;
+      row.firstPage = p;
+      row.lastPage = lastPage;
+      row.frameW = frameW;
+      row.cardW = cardW;
+      row.effectiveCols = effectiveCols;
+      i++;
       y += rowH + GAP;
     }
+    rowMetrics.length = i;
     totalHeight = count ? y - GAP + PAD_Y : 0;
-    spacer.style.height = totalHeight + "px";
+    virtualY = virtualAxis(list, totalHeight);
+    spacer.style.height = Math.min(totalHeight, MAX_SCROLL_LENGTH) + "px";
+    rowsHost.style.height = virtualY ? spacer.style.height : "";
+    rowsHost.style.overflow = virtualY ? "clip" : "";
     return true;
   }
 
@@ -231,10 +260,11 @@ export function installThumbnailSidebar({
     row.className = "thumb-row";
     row.dataset.row = String(rowIdx);
     row.dataset.cols = String(metric.effectiveCols);
-    row.style.top = metric.top + "px";
+    row.style.top = metric.top - originY + "px";
     row.style.height = metric.height + "px";
 
-    for (const item of metric.pages) {
+    for (let page = metric.firstPage; page <= metric.lastPage; page++) {
+      const item = { page, frameW: metric.frameW, frameH: frameHeights[page - 1], cardW: metric.cardW };
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "thumb-card" + (item.page === S.page ? " active" : "");
@@ -321,7 +351,10 @@ export function installThumbnailSidebar({
       if (!count) {
         lastLayoutKey = "";
         rowMetrics = [];
+        frameHeights = new Uint16Array(0);
         totalHeight = 0;
+        virtualY = null;
+        rowsHost.style.height = rowsHost.style.overflow = "";
         spacer.style.height = "0px";
         clearDomRows();
       }
@@ -331,7 +364,10 @@ export function installThumbnailSidebar({
     const layoutChanged = computeLayout(forceRebuild);
     if (layoutChanged) clearDomRows();
 
-    const scrollTop = list.scrollTop;
+    const scrollTop = currentTop();
+    const offset = virtualY ? scrollTop - list.scrollTop : 0;
+    const shifted = offset !== originY;
+    originY = offset;
     const viewH = list.clientHeight || 500;
     const low = Math.max(0, scrollTop - OVERSCAN_PX);
     const high = scrollTop + viewH + OVERSCAN_PX;
@@ -358,15 +394,21 @@ export function installThumbnailSidebar({
       }
     }
 
-    const frag = document.createDocumentFragment();
+    // Insert rows in page order even when scrolling upward. Appending
+    // those rows at the end would reverse keyboard Tab traversal.
+    let before = rowsHost.firstElementChild;
     for (const idx of keepRows) {
-      if (!renderedRows.has(idx)) {
-        const el = createRowElement(idx, rowMetrics[idx]);
-        renderedRows.set(idx, el);
-        frag.append(el);
+      if (renderedRows.has(idx)) {
+        const row = renderedRows.get(idx);
+        if (shifted) row.style.top = rowMetrics[idx].top - originY + "px";
+        before = row.nextElementSibling;
+      } else {
+        const row = createRowElement(idx, rowMetrics[idx]);
+        renderedRows.set(idx, row);
+        rowsHost.insertBefore(row, before);
       }
     }
-    if (frag.childNodes.length) rowsHost.append(frag);
+    if (pendingCard && renderedCards.get(pendingCard.page) !== pendingCard.card) cancelPending();
 
     if (deferRender) {
       if (zoomRenderTimer) clearTimeout(zoomRenderTimer);
@@ -374,15 +416,15 @@ export function installThumbnailSidebar({
         zoomRenderTimer = 0;
         pumpRenderQueue();
       }, 90);
-    } else {
+    } else if (!zoomRenderTimer) {
       pumpRenderQueue();
     }
   }
 
   function pumpRenderQueue() {
-    if (rendering || !isVisible() || !S.pdf) return;
-    rendering = true;
+    if (rendering !== null || zoomRenderTimer || !isVisible() || !S.pdf) return;
     const epoch = renderEpoch;
+    rendering = epoch;
 
     (async () => {
       try {
@@ -400,7 +442,7 @@ export function installThumbnailSidebar({
               continue;
             }
             const rowTop = parseFloat(card.el.parentElement?.style.top || "0");
-            const dist = Math.abs(rowTop - centerY);
+            const dist = Math.abs(rowTop + card.frameH / 2 - centerY);
             if (dist < bestDist) {
               bestDist = dist;
               best = { page, card, key };
@@ -410,6 +452,7 @@ export function installThumbnailSidebar({
           if (!best) break;
 
           const pdf = S.pdf;
+          pendingCard = best;
           const { page, card, key } = best;
           const targetPx = targetPixelWidth(card.frameW);
           const rot = surface.rotation(page) || 0;
@@ -453,15 +496,17 @@ export function installThumbnailSidebar({
               drawBitmapInto(liveCard, off, key, true);
             }
           } catch (err) {
-            if (err?.name === "RenderingCancelledException") break;
+            if (epoch !== renderEpoch || err?.name === "RenderingCancelledException") break;
             if (renderedCards.get(page) === card) card.renderedKey = key;
+          } finally {
+            if (pendingCard === best) pendingCard = null;
           }
 
           await new Promise((r) => requestAnimationFrame(r));
         }
       } finally {
-        rendering = false;
-        if (!zoomRenderTimer && isVisible() && S.pdf) {
+        if (rendering === epoch) rendering = null;
+        if (epoch === renderEpoch && !zoomRenderTimer && isVisible() && S.pdf) {
           for (const [page, card] of renderedCards) {
             if (card.renderedKey !== cacheKeyFor(page, card.frameW)) {
               requestAnimationFrame(pumpRenderQueue);
@@ -480,12 +525,12 @@ export function installThumbnailSidebar({
       clientY == null
         ? Math.min(48, (list.clientHeight || 200) * 0.25)
         : Math.max(0, Math.min(list.clientHeight || 200, clientY - rect.top));
-    const targetY = list.scrollTop + viewOffset;
+    const targetY = currentTop() + viewOffset;
     const rowIdx = Math.min(rowMetrics.length - 1, findFirstRow(targetY));
     const metric = rowMetrics[rowIdx];
-    if (!metric?.pages.length) return null;
+    if (!metric) return null;
     const frac = metric.height > 0 ? Math.max(0, Math.min(1, (targetY - metric.top) / metric.height)) : 0;
-    return { page: metric.pages[0].page, frac, viewOffset };
+    return { page: metric.firstPage, frac, viewOffset };
   }
 
   function restoreAnchor(anchor) {
@@ -495,7 +540,7 @@ export function installThumbnailSidebar({
     const metric = rowMetrics[rowIdx];
     if (!metric) return;
     const targetY = metric.top + anchor.frac * metric.height - anchor.viewOffset;
-    list.scrollTop = Math.max(0, targetY);
+    moveTo(Math.max(0, targetY));
   }
 
   function syncZoomControls() {
@@ -518,8 +563,8 @@ export function installThumbnailSidebar({
       localStorage.setItem("folio-thumb-width", String(thumbWidth));
     } catch {}
     syncZoomControls();
+    if (!computeLayout()) return;
     cancelPending();
-    computeLayout(true);
     restoreAnchor(anchor);
     clearDomRows();
     syncVisibleRows(false, { deferRender });
@@ -531,12 +576,12 @@ export function installThumbnailSidebar({
     const rowIdx = Math.floor((page - 1) / effectiveCols);
     const metric = rowMetrics[rowIdx];
     if (!metric) return;
-    const top = list.scrollTop;
+    const top = currentTop();
     const viewH = list.clientHeight || 500;
     if (metric.top < top + 8) {
-      list.scrollTop = Math.max(0, metric.top - 12);
+      moveTo(Math.max(0, metric.top - 12));
     } else if (metric.top + metric.height > top + viewH - 8) {
-      list.scrollTop = Math.max(0, metric.top + metric.height - viewH + 12);
+      moveTo(Math.max(0, metric.top + metric.height - viewH + 12));
     }
   }
 
@@ -625,7 +670,16 @@ export function installThumbnailSidebar({
   panel.addEventListener(
     "wheel",
     (e) => {
-      if (!e.ctrlKey || !isVisible()) return;
+      if (!isVisible()) return;
+      if (!e.ctrlKey) {
+        if (virtualY && list.contains(e.target)) {
+          e.preventDefault();
+          const unit = e.deltaMode === 1 ? 20 : e.deltaMode === 2 ? list.clientHeight : 1;
+          moveTo(currentTop() + e.deltaY * unit);
+          scheduleScroll();
+        }
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       pendingWheelDelta += e.deltaY;
@@ -662,17 +716,14 @@ export function installThumbnailSidebar({
     });
   }
 
-  list.addEventListener(
-    "scroll",
-    () => {
-      if (scrollFrame) return;
-      scrollFrame = requestAnimationFrame(() => {
-        scrollFrame = 0;
-        syncVisibleRows(false);
-      });
-    },
-    { passive: true },
-  );
+  function scheduleScroll() {
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      syncVisibleRows(false);
+    });
+  }
+  list.addEventListener("scroll", scheduleScroll, { passive: true });
 
   list.addEventListener("click", (e) => {
     const card = e.target.closest(".thumb-card");
@@ -733,7 +784,13 @@ export function installThumbnailSidebar({
   });
 
   const resizeObserver = new ResizeObserver(() => {
-    if (isVisible()) syncVisibleRows(false);
+    if (!isVisible()) return;
+    const anchor = captureAnchor();
+    if (computeLayout()) {
+      restoreAnchor(anchor);
+      clearDomRows();
+    }
+    syncVisibleRows(false);
   });
   resizeObserver.observe(list);
 
@@ -750,6 +807,9 @@ export function installThumbnailSidebar({
       cancelPending();
       clearCache();
       lastLayoutKey = "";
+      rowMetrics = [];
+      frameHeights = new Uint16Array(0);
+      virtualY = null;
       clearDomRows();
       if (resetScroll) list.scrollTop = 0;
       syncVisibleRows(true);

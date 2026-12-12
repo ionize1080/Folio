@@ -70,7 +70,7 @@ export function installTextSelection(surface){
     if(host.dataset.selectionFrame)return;host.dataset.selectionFrame='1';requestAnimationFrame(()=>{
       delete host.dataset.selectionFrame;if(!dragging||!anchor?.node.isConnected)return;
       const p=caret(lastEvent.clientX,lastEvent.clientY);if(p)getSelection().setBaseAndExtent(anchor.node,anchor.offset,p.node,p.offset);
-      const box=host.getBoundingClientRect();if(lastEvent.clientY<box.top+20)host.scrollTop-=20;else if(lastEvent.clientY>box.bottom-20)host.scrollTop+=20;schedule();
+      const box=host.getBoundingClientRect();if(lastEvent.clientY<box.top+20)surface.scrollTop-=20;else if(lastEvent.clientY>box.bottom-20)surface.scrollTop+=20;schedule();
     });
   });
   const stop=e=>{if(dragging&&e.type==='pointerup'&&anchor?.node.isConnected){const p=caret(e.clientX,e.clientY);if(p)getSelection().setBaseAndExtent(anchor.node,anchor.offset,p.node,p.offset);}dragging=false;measurements=new WeakMap();schedule();};host.addEventListener('pointerup',stop);host.addEventListener('pointercancel',stop);

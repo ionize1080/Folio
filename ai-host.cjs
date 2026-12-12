@@ -33,6 +33,7 @@ function installAIHost({ app, win, ipc, tabs, sender, requireActive }) {
   function route(params) {
     const id = params?.arguments?.documentId;
     const target = id === undefined ? tabs.active : tabs.byId(id);
+    if (!target.wc || target.loading) throw Error("Document is still opening");
     if (!approvalAuto && target !== tabs.active) tabs.select(target);
     return target.wc;
   }

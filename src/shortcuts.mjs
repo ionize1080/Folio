@@ -10,6 +10,7 @@ export const bindings = [
   ["find", "搜索", "Ctrl+F", "global"],
   ["find-next", "下个搜索结果", "F3", "global"],
   ["find-prev", "上个搜索结果", "Shift+F3", "global"],
+  ["focus-reading", "专注阅读", "F8", "global"],
   ["fullscreen", "全屏", "F11", "global"],
   ["prev", "上一页", "Ctrl+ArrowLeft", "document"],
   ["next", "下一页", "Ctrl+ArrowRight", "document"],
@@ -88,6 +89,11 @@ export function installShortcuts({
     );
     if (e.key === "Escape") {
       if (isModal()) return;
+      if (document.body.classList.contains("focus-reading") && !document.querySelector('details[open], #context-menu:not([hidden])')) {
+        e.preventDefault();
+        guarded(actions["focus-reading"]);
+        return;
+      }
       if (document.fullscreenElement || S.fullscreen) {
         e.preventDefault();
         guarded(actions.fullscreen);
@@ -137,7 +143,8 @@ export function installShortcuts({
       if (a && (context === "document" || ["fullscreen", "redo"].includes(a)))
         b = [a];
     }
-    if (b && (!editable || allowedInput.has(b[0]))) {
+    const readingControl = e.target.id === "read-position" && b?.[0] === "focus-reading";
+    if (b && (!editable || readingControl || allowedInput.has(b[0]))) {
       if (S.pdf || ["open", "settings", "fullscreen"].includes(b[0])) {
         e.preventDefault();
         guarded(actions[b[0]]);
@@ -167,7 +174,7 @@ export function installShortcuts({
       ["ArrowUp", "ArrowDown"].includes(e.key)
     ) {
       e.preventDefault();
-      surface.host.scrollTop += e.key === "ArrowDown" ? 48 : -48;
+      surface.scrollTop += e.key === "ArrowDown" ? 48 : -48;
     }
   });
   window.addEventListener("keyup", (e) => {

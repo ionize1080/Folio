@@ -47,7 +47,6 @@ const { FileStore } = require("./file-store.cjs");
 const { NativeBridge } = require("./native-bridge.cjs");
 const { SourceStore } = require("./source-store.cjs");
 const sourceStore = new SourceStore();
-cleanupTemps().catch(error => console.warn("Temporary store cleanup failed:", error));
 const native = new NativeBridge(
   app.isPackaged
     ? path.join(process.resourcesPath, "native")
@@ -130,7 +129,25 @@ ipc('creative-studio',async a=>{
 });
 app.setName("Folio PDF Studio");
 app.setAppUserModelId("studio.folio.pdf");
-app.whenReady().then(async () => {
+// Explorer can send each PDF in a separate process. Forward only local
+// document arguments to the editor that owns this profile.
+function launchFiles(argv, cwd) {
+  return argv.slice(process.defaultApp ? 2 : 1)
+    .filter(arg => !arg.startsWith("-") && /\.(pdf|folio)$/i.test(arg))
+    .map(arg => path.resolve(cwd, arg));
+}
+const startupFiles = launchFiles(process.argv, process.cwd());
+const primary = app.requestSingleInstanceLock({ files: startupFiles });
+let openInWindow;
+app.on("second-instance", (_event, _argv, _cwd, data) => {
+  const files = Array.isArray(data?.files) ? data.files.filter(file =>
+    typeof file === "string" && path.isAbsolute(file) && /\.(pdf|folio)$/i.test(file)) : [];
+  if (openInWindow) openInWindow(files);
+  else startupFiles.push(...files);
+});
+if (!primary) app.quit();
+else app.whenReady().then(async () => {
+  cleanupTemps().catch(error => console.warn("Temporary store cleanup failed:", error));
   await storageBudget.configure(path.join(app.getPath("userData"),"storage-budget.json"));
   protocol.handle("folio", (request) => {
     const url = new URL(request.url);
@@ -202,7 +219,7 @@ app.whenReady().then(async () => {
     wc.once("destroyed", () => { clear(); sources.delete(wc); });
   }
   const {DocumentTabs} = require("./document-tabs.cjs");
-  tabs = new DocumentTabs(win, editorOptions, configureEditor, readDocument);
+  tabs = new DocumentTabs(win, editorOptions, configureEditor, readDocument, async file => (await fs.stat(file)).size);
   const windowState=()=>({custom:process.platform==='win32',maximized:win.isMaximized(),fullscreen:win.isFullScreen()});
   ipc('window-state',windowState);
   ipc('print-document',options=>{
@@ -262,7 +279,7 @@ app.whenReady().then(async () => {
       paths = pick.filePaths;
     }
     if (!Array.isArray(paths) || paths.some(p => typeof p !== "string")) throw Error("Invalid documents");
-    return tabs.enqueue(() => tabs.open(paths));
+    return tabs.open(paths);
   });
   ipc("tabs-meta", ({name,busy,handle,attention}) => {
     const tab = tabs.entries.get(sender());
@@ -362,7 +379,17 @@ app.whenReady().then(async () => {
       return [];
     }
   }
-  async function recordRecentFile(file, size = 0) {
+  // Serialize all read/modify/write cycles when several editors open together.
+  let recentWrites = Promise.resolve();
+  function updateRecents(fn) {
+    const result = recentWrites.then(fn);
+    recentWrites = result.catch(() => {});
+    return result;
+  }
+  function recordRecentFile(file, size = 0) {
+    return updateRecents(() => addRecentFile(file, size));
+  }
+  async function addRecentFile(file, size) {
     if (typeof file !== "string" || !/\.(pdf|folio)$/i.test(file)) return;
     try { app.addRecentDocument?.(file); } catch {}
     const list = await readRecentFiles();
@@ -373,14 +400,14 @@ app.whenReady().then(async () => {
     ].slice(0, 12);
     await fs.writeFile(recentFile, JSON.stringify(next, null, 2)).catch(() => {});
   }
-  ipc("recent-files", () => readRecentFiles());
-  ipc("recent-files-remove", async (file) => {
+  ipc("recent-files", () => recentWrites.then(readRecentFiles));
+  ipc("recent-files-remove", file => updateRecents(async () => {
     const list = await readRecentFiles();
     const key = process.platform === "win32" ? String(file || "").toLowerCase() : String(file || "");
     const next = file === "*" ? [] : list.filter((x) => (process.platform === "win32" ? x.path.toLowerCase() : x.path) !== key);
     await fs.writeFile(recentFile, JSON.stringify(next, null, 2)).catch(() => {});
     return next;
-  });
+  }));
   ipc("open", async (kind = "pdf") => {
     const exts =
       kind === "pdf"
@@ -405,7 +432,7 @@ app.whenReady().then(async () => {
     return {
       name: path.basename(file),
       bytes,
-      handle: fileStore.grant(file, bytes),
+      handle: await fileStore.grantRead(file, bytes),
     };
   });
   async function readDocument(file) {
@@ -424,7 +451,7 @@ app.whenReady().then(async () => {
     return {
       name: path.basename(file),
       bytes,
-      handle: fileStore.grant(file, bytes),
+      handle: await fileStore.grantRead(file, bytes),
     };
   }
   ipc("open-drop", readDocument);
@@ -571,6 +598,13 @@ app.whenReady().then(async () => {
     return softwareGraphics;
   });
   win.loadURL("folio://app/index.html");
+  openInWindow = files => {
+    if (win.isDestroyed()) return;
+    if (win.isMinimized()) win.restore();
+    if (process.env.FOLIO_TEST_BACKGROUND !== "1") win.focus();
+    if (files.length) void tabs.open(files);
+  };
+  if (startupFiles.length) openInWindow(startupFiles.splice(0));
 });
 app.on("window-all-closed", async () => {
   native.cancel();

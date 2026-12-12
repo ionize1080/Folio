@@ -21,13 +21,14 @@ export function installRibbon() {
   home.classList.add('ribbon-home'); home.id = 'ribbon-home'; home.setAttribute('role', 'tabpanel');
   home.setAttribute('aria-labelledby', 'ribbon-tab-home');
   const definitions = [
-    ['home', '常用', 'Home', []], ['read', '阅读', 'Read', []],
-    ['edit', '编辑', 'Edit', ['flow-edit', 'edit-content', 'table-structure', 'font-tools', 'undo', 'redo']],
-    ['photo', '图像', 'Image', ['photo-studio', 'edit-image', 'graphics-editor']],
-    ['vector', '矢量', 'Vector', ['vector-studio', 'graphics-editor', 'edit-content']],
-    ['bookmarks', '书签', 'Bookmarks', ['bookmark-qc', 'bookmark-every', 'bookmark-sort', 'smart-toc', 'generate', 'calibrate', 'calibrate-pages', 'whitespace', 'batch', 'exchange']],
-    ['organize', '组织', 'Organize', ['insert-blank-page', 'page-organizer', 'document-assembly', 'pages']],
-    ['export', '导出', 'Export', ['export-word', 'export-excel', 'save-as', 'save-project', 'exchange', 'office-import', 'document-utilities']],
+    ['home', '常用', 'Home', []],
+    ['read', '阅读与批注', 'Read', ['annotate', 'ocr-preview']],
+    ['edit', '编辑', 'Edit', ['flow-edit', 'edit-content', 'table-structure', 'font-tools', 'ocr', 'undo', 'redo']],
+    ['photo', '图像', 'Image', ['edit-image', 'photo-studio']],
+    ['vector', '矢量', 'Vector', ['graphics-editor', 'vector-studio']],
+    ['bookmarks', '目录与书签', 'Bookmarks', ['smart-toc', 'generate', 'bookmark-every', 'bookmark-sort', 'batch', 'bookmark-qc', 'calibrate', 'calibrate-pages', 'whitespace', 'exchange']],
+    ['organize', '页面整理', 'Pages', ['page-organizer', 'insert-blank-page', 'pages', 'document-assembly', 'office-import', 'web-pdf']],
+    ['export', '保存与导出', 'Export', ['save-as', 'save-project', 'export-word', 'export-excel', 'document-utilities', 'page-diff', 'print-document']],
   ];
   const selection = document.querySelector('.selection-toolbar');
   const originals = new Map([...document.querySelectorAll('button')].map(b => [b.id || b.dataset.action, b]).filter(([id]) => id));
@@ -64,7 +65,11 @@ export function installRibbon() {
       tab.tabIndex = 0;
       current = id;
     }
-    if (focus) buttons.get(id).focus({ preventScroll: true });
+    if (focus) {
+      const button = buttons.get(id);
+      button.focus({ preventScroll: true });
+      button.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
   }
   let isCollapsed = false;
   function setCollapsed(off, persist = true) {
@@ -73,6 +78,7 @@ export function installRibbon() {
     isCollapsed = next;
     if (changed) {
       header.classList.toggle('ribbon-collapsed', next);
+      labelToggle();
       collapse.setAttribute('aria-expanded', String(!next));
       // Only hit synchronous localStorage when collapsed state actually changed.
       if (persist) { try { localStorage.setItem('folio-ribbon-collapsed', String(next)); } catch {} }
@@ -92,7 +98,7 @@ export function installRibbon() {
       group.id = 'ribbon-panel-' + id; group.hidden = true; group.setAttribute('role', 'tabpanel');
       group.setAttribute('aria-labelledby', 'ribbon-tab-' + id);
       if (id === 'read') { selection.hidden = false; group.append(selection); }
-      else group.append(...commands.map(key => originals.get(key)).filter(Boolean).map(proxy));
+      group.append(...commands.map(key => originals.get(key)).filter(Boolean).map(proxy));
       panel.append(group); groups.set(id, group);
     }
     const b = document.createElement('button'); b.id = 'ribbon-tab-' + id; b.dataset.category = id;
@@ -106,11 +112,39 @@ export function installRibbon() {
     b.onclick = () => activate(id);
     tabs.append(b); buttons.set(id, b);
   }
+  function labelToggle() {
+    collapse.title = t(isCollapsed ? '展开功能区 Ctrl+F1' : '收起功能区 Ctrl+F1');
+    collapse.setAttribute('aria-label', collapse.title);
+  }
+  // The category already supplies context. Keep the full command in the
+  // tooltip and accessible name, and use concise labels on the strip.
+  const shortLabels = {
+    'smart-toc':['智能目录','Smart TOC','智慧目錄'], generate:['自动书签','Generate','自動書籤'],
+    'bookmark-every':['每 N 页','Every N pages','每 N 頁'], 'bookmark-sort':['排序','Sort','排序'],
+    batch:['批量规则','Rules','批次規則'], 'bookmark-qc':['检查','Check','檢查'],
+    calibrate:['目标校准','Targets','目標校準'], 'calibrate-pages':['校准页码','Page numbers','校準頁碼'],
+    whitespace:['跳转留白','Offset','跳轉留白'], exchange:['导入导出','Import / export','匯入匯出'],
+    'insert-blank-page':['插入空白页','Blank page','插入空白頁'],
+    'document-assembly':['合并 / 拆分','Merge / split','合併 / 分割'],
+    'document-utilities':['文档工具','PDF tools','文件工具'],
+    'page-diff':['比较页面','Compare','比較頁面'],
+  };
   const labels = () => {
+    labelToggle();
     for (const [id, zh, en] of definitions) buttons.get(id).textContent = getLanguage() === 'en' ? en : t(zh);
     // Originals have already been localized. Copy only on language changes.
     for (const { button, original } of proxies) {
-      button.innerHTML = original.innerHTML; button.title = original.title || original.textContent;
+      button.innerHTML = original.innerHTML;
+      button.title = original.title || original.textContent.trim();
+      const label = shortLabels[button.dataset.ribbonCommand];
+      if (label) {
+        const glyph = button.querySelector('svg');
+        const span = document.createElement('span');
+        span.translate = false;
+        span.textContent = label[{ 'zh-Hans':0, en:1, 'zh-Hant':2 }[getLanguage()]];
+        button.setAttribute('aria-label', original.textContent.trim() || button.title);
+        button.replaceChildren(...(glyph ? [glyph,span] : [span]));
+      }
     }
   };
   tabs.onkeydown = e => {

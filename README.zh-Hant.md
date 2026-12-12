@@ -2,15 +2,15 @@
 
 [English](README.md) · [简体中文](README.zh-Hans.md) · **繁體中文**
 
-Folio PDF Studio 2.8.6 是 Windows x64 上的本機 PDF 工作台。可以同時開啟多份文件，整理長文件的書籤、編輯頁面文字與圖片，或把掃描文件處理成可檢索 PDF。需要模型協助時，從工具列開啟 Chatbox。
+Folio PDF Studio 2.9.0 是 Windows x64 上的本機 PDF 工作台。可以同時開啟多份文件，整理長文件的書籤、編輯頁面文字與圖片，或把掃描文件處理成可檢索 PDF。需要模型協助時，從工具列開啟 Chatbox。
 
-**Folio 2.8.6** 修正「更多工具」搜尋欄遭功能區遮擋的問題，並在偏好設定加入可調整的連續圓角。在頁面、分頁或搜尋結果上按右鍵，可直接操作該項目。[歷史版本](docs/HISTORY.md)
+**Folio 2.9.0** 支援在目前視窗繼續開啟多份檔案。按一下等待中的分頁，即可優先開啟想看的那一份。「開啟」與「儲存」並排顯示。按 `F8` 隱藏功能區與側欄，按 `Esc` 還原。[歷史版本](docs/HISTORY.md)
 
-[下載 Windows x64 可攜版](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-portable-win-x64.zip) · [本版說明](docs/RELEASE-2.8.6.zh-Hant.md) · [AI 使用指南](docs/AI.zh-Hant.md) · [文件索引](docs/README.md)
+[下載 Windows x64 可攜版](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-portable-win-x64.zip) · [本版說明](docs/RELEASE-2.9.0.zh-Hant.md) · [AI 使用指南](docs/AI.zh-Hant.md) · [文件索引](docs/README.md)
 
-![Folio 2.8.4 命令面板列出篩選後的書籤命令](docs/images/2.8.4/command-palette.webp)
+![Folio 2.9.0 閱讀介面，左側是書籤，底部可切換頁面](docs/images/2.9.0/read.png)
 
-開啟 PDF，按 `Ctrl+Shift+P`，輸入 `bookmark`。按 ↑ 或 ↓ 選取命令，按 Enter 執行。輸入 `tone` 還可以切換閱讀時的紙張色調。[圖解功能導覽](docs/FEATURES.zh-Hant.md) · [開啟示範 PDF](docs/examples/Folio-Demo.pdf)
+開啟[示範 PDF](docs/examples/Folio-Demo.pdf)，按 `Ctrl+Shift+P`，輸入 `3` 跳到第 3 頁，或輸入 `#review` 搜尋書籤。按 `Ctrl+Shift+K` 可依分類瀏覽工具。[圖解功能導覽](docs/FEATURES.zh-Hant.md) · [效能實測](docs/PERFORMANCE-2.9.0.md)
 
 ## 開啟第一組檔案
 
@@ -23,7 +23,7 @@ Folio PDF Studio 2.8.6 是 Windows x64 上的本機 PDF 工作台。可以同時
 
 開啟「關於與使用說明 → 檢查更新」，下載完成後選擇「安裝並重啟」。手動升級時，結束 Folio，將新版 ZIP 完整解壓縮到另一個資料夾，執行其中的 `Folio.exe`，在「關於」中核對版本。
 
-同一釋出頁也提供[原始碼包](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-source.zip)、[校驗值](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-SHA256.txt)和[驗收報告](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-validation.json)。
+同一釋出頁也提供[原始碼包](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-source.zip)、[校驗值](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-SHA256.txt)和[驗收報告](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-validation.json)。
 
 ## 用 AI 閱讀與編輯
 

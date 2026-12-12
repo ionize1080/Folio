@@ -1,9 +1,10 @@
 # Documentation archive
 
-[Current documentation](README.md) · [2.8.6 release notes](RELEASE-2.8.6.md). Versioned records preserve their original evidence and scope; old setup commands and downloads are historical.
+[Current documentation](README.md) · [2.9.0 release notes](RELEASE-2.9.0.md). Versioned records preserve their original evidence and scope; old setup commands and downloads are historical.
 
 | Record | Original topic |
 | --- | --- |
+| [Folio 2.8.6](RELEASE-2.8.6.md) | Tool search visibility, adjustable corners and selection menus |
 | [Folio 2.8.5](RELEASE-2.8.5.md) | Thumbnail navigation, mixed-size pages and fixed-zoom canvas reuse |
 | [Folio 2.8.4](RELEASE-2.8.4.md) | In-place paragraph input and Reader XI incremental-save compatibility |
 | [ARCHITECTURE-0.6.md](ARCHITECTURE-0.6.md) | 0.6.0 架构增量 |

@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob: data:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
     />
-    <title>Folio PDF Studio 2.8.6</title>
+    <title>Folio PDF Studio 2.9.0</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="vendor/pdf_viewer.css" />
     <link rel="stylesheet" href="chrome.css" />
@@ -20,13 +20,16 @@
     <link rel="stylesheet" href="bookmarks.css" />
     <link rel="stylesheet" href="organizer.css" />
     <link rel="stylesheet" href="squircle.css" />
+    <link rel="stylesheet" href="workspace.css" />
+    <link rel="stylesheet" href="editing.css" />
+    <link rel="stylesheet" href="find.css" />
   </head>
   <body>
     <header class="appbar">
       <div class="brand">
         <img class="logo" src="brand.svg" alt="Folio">
         <div>Folio <b>PDF Studio</b></div>
-        <span class="version">2.8.6</span>
+        <span class="version">2.9.0</span>
       </div>
       <div class="doc-tab">
         <i data-icon="file"></i><span id="doc-name">未打开文档</span
@@ -39,7 +42,6 @@
           </button>
           <button
             data-action="save"
-            class="primary"
             data-doc
             title="保存 Ctrl+S"
           >
@@ -76,7 +78,7 @@
         </div>
 
         <div class="toolgroup">
-          <button data-action="smart-toc" data-doc><i data-icon="contents"></i><span>智能目录识别</span></button>
+          <button data-action="smart-toc" title="智能目录识别" aria-label="智能目录识别" data-doc><i data-icon="contents"></i><span>智能目录识别</span></button>
           <button
             data-action="generate"
             data-doc
@@ -92,7 +94,7 @@
           </summary>
           <div class="more-tools-menu">
             <button data-action="pages" data-doc>
-              <i data-icon="pages"></i>页面</button
+              <i data-icon="pages"></i>页面操作</button
             ><button data-action="edit-content" data-doc>
               <i data-icon="cursor"></i>编辑对象</button
             ><button data-action="save-as" data-doc title="另存为 Ctrl+Shift+S">
@@ -114,7 +116,7 @@
               <i data-icon="rules"></i>批量规则
             </button>
             <button data-action="exchange" data-doc>
-              <i data-icon="exchange"></i>导入 / 导出
+              <i data-icon="exchange"></i>书签导入 / 导出
             </button>
             <button data-action="table-structure" data-doc>
               <i data-icon="table"></i>表格结构
@@ -394,7 +396,7 @@
             <option value="horizontal">连续 · 横向</option>
           </select>
           <details class="view-options">
-            <summary>显示设置</summary>
+            <summary title="显示设置" aria-label="显示设置"><i data-icon="sliders"></i><span>显示设置</span></summary>
             <div>
               <label class="view-check"
                 ><input id="cover" type="checkbox" checked />封面单独显示</label
@@ -422,21 +424,24 @@
           >
             <i data-icon="rotate"></i>
           </button>
+          <button data-action="focus-reading" data-doc aria-pressed="false" title="专注阅读 F8" aria-label="专注阅读">
+            <i data-icon="expand"></i>
+          </button>
           <button data-action="right-mode" title="属性侧栏：展开 / 窄列 / 隐藏">
             <i data-icon="sidebar-right"></i>
           </button>
         </div>
         <div id="findbar" hidden>
           <div class="findbar-row">
-            <input id="find-text" placeholder="在全文中查找…" aria-label="全文查找" />
+            <input id="find-text" aria-controls="find-results" placeholder="在全文中查找…" aria-label="全文查找" />
             <button type="button" id="find-case" aria-pressed="false" title="区分大小写" aria-label="区分大小写">Aa</button>
             <button type="button" id="find-word" aria-pressed="false" title="整词匹配" aria-label="整词匹配">ab</button>
             <button type="button" id="find-regex" aria-pressed="false" title="正则表达式" aria-label="正则表达式">.*</button>
             <button data-action="find-run">搜索</button>
             <button data-action="find-prev" title="上一处 Shift+F3" aria-label="上一处">‹</button>
             <button data-action="find-next" title="下一处 F3" aria-label="下一处">›</button>
-            <span id="find-count"></span>
-            <button type="button" id="find-list-toggle" aria-expanded="false" hidden title="展开或收起结果列表">列表</button>
+            <span id="find-count" role="status" aria-atomic="true"></span>
+            <button type="button" id="find-list-toggle" aria-controls="find-results" aria-expanded="false" hidden title="展开或收起结果列表">列表</button>
             <button data-action="find-close" aria-label="关闭搜索">×</button>
           </div>
           <div id="find-results" class="find-results" role="listbox" aria-label="搜索结果" hidden></div>
@@ -457,38 +462,43 @@
         </div>
         <div id="canvas-host">
           <div id="welcome">
-            <img class="welcome-mark" src="brand.svg" alt="Folio">
-            <span class="eyebrow">LOCAL PDF WORKBENCH</span>
-            <h1>每一页，都有章可循。</h1>
-            <p>
-              阅读 · 书签规则 · 页面编辑 · 离线 OCR
-            </p>
-            <div class="welcome-cta">
-              <button class="primary large" data-action="open">
-                <i data-icon="folder"></i>打开 PDF 或工程
-              </button>
-              <span class="welcome-hint">拖入文件即可开始 · <kbd>Ctrl+O</kbd> · <kbd>Ctrl+Shift+P</kbd> 命令面板</span>
-            </div>
+            <section class="start-banner" aria-labelledby="start-title">
+              <div class="start-copy">
+                <h1 id="start-title" translate="no">Folio <span>PDF Studio</span></h1>
+                <p>将 PDF 或 .folio 工程拖到窗口中，或从本机打开。</p>
+                <div class="start-actions">
+                  <button class="primary" data-action="open">
+                    <i data-icon="folder"></i>打开文件 <kbd>Ctrl+O</kbd>
+                  </button>
+                  <button type="button" data-command-palette title="命令面板 Ctrl+Shift+P">
+                    <i data-icon="search"></i>查找工具
+                  </button>
+                </div>
+              </div>
+              <img class="start-art" src="folio-pages.svg" alt="" draggable="false">
+            </section>
+            <nav class="start-tools" aria-label="常用工具">
+              <button data-start-tool="office-import"><i data-icon="file"></i>文件转 PDF</button>
+              <button data-start-tool="document-assembly"><i data-icon="merge-pages"></i>合并文件</button>
+              <button data-start-tool="web-pdf"><i data-icon="globe"></i>网页转 PDF</button>
+              <button data-action="recover-drafts"><i data-icon="history"></i>恢复草稿</button>
+            </nav>
             <section id="welcome-recents" class="welcome-recents" hidden aria-label="最近打开">
               <div class="welcome-recents-head">
                 <h2>最近打开</h2>
+                <input type="search" id="recent-filter" placeholder="按文件名或路径筛选" aria-label="筛选最近文件" autocomplete="off" />
                 <button type="button" id="welcome-recents-clear">清空记录</button>
               </div>
               <div id="welcome-recents-list" class="welcome-recents-list"></div>
+              <p id="recent-empty" role="status" hidden>没有匹配的文件</p>
             </section>
-            <div class="welcome-cards">
-              <div>
-                <i data-icon="sliders"></i><b>精确书签与规则</b
-                ><small>多级正则 · 目标坐标 · 留白校准</small>
-              </div>
-              <div>
-                <i data-icon="scan"></i><b>离线 OCR 与双层 PDF</b
-                ><small>逐页校对 · 保留原图 · 本地可检索</small>
-              </div>
-              <div>
-                <i data-icon="shield"></i><b>本地优先 · 保护原件</b
-                ><small>增量保存 · 独立工程 · 按需 AI</small>
-              </div>
+            <div class="start-tips">
+              <h2>常用快捷键</h2>
+              <dl>
+                <div><dt>命令面板</dt><dd><kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>P</kbd></dd></div>
+                <div><dt>全文搜索</dt><dd><kbd>Ctrl</kbd> <kbd>F</kbd></dd></div>
+                <div><dt>专注阅读</dt><dd><kbd>F8</kbd></dd></div>
+              </dl>
             </div>
           </div>
           <div id="page-shell" hidden>
@@ -582,15 +592,26 @@
           <i data-icon="shield"></i>本地编辑 · AI 按需辅助
         </div>
         <div class="panel-rail">
-          <button data-action="right-expand" title="展开属性">
+          <button data-action="right-expand" title="展开属性" aria-label="展开属性">
             <i data-icon="sliders"></i></button
-          ><span>属性</span>
+          >
+          <hr />
+          <button type="button" data-rail="flow-edit" title="页面编辑" aria-label="页面编辑" data-doc><i data-icon="text"></i></button>
+          <button type="button" data-rail="edit-image" title="编辑图像" aria-label="编辑图像" data-doc><i data-icon="image-edit"></i></button>
+          <button type="button" data-rail="annotate" title="添加批注" aria-label="添加批注" data-doc><i data-icon="pen"></i></button>
+          <hr />
+          <button type="button" data-rail="ocr" title="文字识别" aria-label="文字识别" data-doc><i data-icon="scan"></i></button>
+          <button type="button" data-rail="page-organizer" title="组织页面" aria-label="组织页面" data-doc><i data-icon="page-grid"></i></button>
         </div>
       </aside>
     </main>
     <footer class="statusbar">
-      <span class="status-led"></span><span id="status">就绪</span
-      ><span class="spacer"></span><span id="performance">按需页面渲染</span
+      <span class="status-led"></span><span id="status">就绪</span>
+      <label class="read-progress" hidden>
+        <input type="range" id="read-position" min="1" value="1" step="1" aria-label="阅读进度">
+        <output for="read-position" translate="no"></output>
+      </label>
+      <span class="spacer"></span><span id="performance">按需页面渲染</span
       ><span>Windows · x64</span>
     </footer>
     <dialog aria-labelledby="modal-title" id="modal">
@@ -606,7 +627,7 @@
       <div id="modal-footer"></div>
     </dialog>
     <div id="toast" role="status"></div>
-    <div id="busy" hidden>
+    <div id="busy" role="status" aria-live="polite" hidden>
       <div class="spinner"></div>
       <progress id="busy-progress" hidden style="width:240px"></progress><span id="busy-text">处理中…</span>
     </div>

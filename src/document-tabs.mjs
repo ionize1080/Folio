@@ -24,6 +24,7 @@ export function installDocumentTabs({open, confirmClose, toast}) {
   function draw(value = state) {
     if (!value) return;
     const previousActive = state?.activeDocumentId;
+    const previousTarget = state?.requestedDocumentId;
     state = value;
     document.body.classList.toggle("inactive-document-view", !!state.self && state.self !== state.activeDocumentId);
     strip.hidden = !state.documents.length;
@@ -45,7 +46,7 @@ export function installDocumentTabs({open, confirmClose, toast}) {
         title.translate = false;
         tab.append(title);
         const selectTab = () => {
-          if (state?.activeDocumentId !== documentId) select(documentId);
+          if (state?.activeDocumentId !== documentId || state.requestedDocumentId) select(documentId);
         };
         tab.onpointerdown = e => {
           if (e.button === 0 && e.pointerType !== "touch") selectTab();
@@ -85,6 +86,7 @@ export function installDocumentTabs({open, confirmClose, toast}) {
       const active = documentId === state.activeDocumentId;
       group.classList.toggle("active",active);
       group.classList.toggle("loading", !!loading);
+      group.classList.toggle("requested", state.requestedDocumentId === documentId);
       tab.setAttribute("aria-selected",String(active));
       tab.setAttribute("aria-busy", String(!!loading));
       tab.tabIndex = active ? 0 : -1;
@@ -96,7 +98,9 @@ export function installDocumentTabs({open, confirmClose, toast}) {
       x.setAttribute("aria-label",x.title);
     }
     // Dirty/busy updates must not destroy focused buttons or restart animations.
-    if (previousActive !== state.activeDocumentId)
+    if (state.requestedDocumentId && previousTarget !== state.requestedDocumentId)
+      nodes.get(state.requestedDocumentId)?.tab.scrollIntoView({inline:"nearest",block:"nearest"});
+    else if (previousActive !== state.activeDocumentId)
       nodes.get(state.activeDocumentId)?.tab.scrollIntoView({inline:"nearest",block:"nearest"});
   }
   api.onTabs(draw);

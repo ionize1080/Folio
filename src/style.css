@@ -541,67 +541,6 @@ h2 span {
   font-size: 10px;
   color: var(--muted);
 }
-#welcome {
-  max-width: 680px;
-  text-align: center;
-  margin: 8vh auto 0;
-}
-.welcome-mark {
-  width: 67px;
-  height: 77px;
-  background: var(--accent-soft);
-  border: 1px solid #dce2fb;
-  border-radius: 18px;
-  display: grid;
-  place-items: center;
-  margin: 0 auto 27px;
-  transform: rotate(-7deg);
-  color: var(--accent);
-}
-.welcome-mark svg {
-  width: 30px;
-  height: 36px;
-}
-#welcome > .eyebrow {
-  font-size: 8px;
-  letter-spacing: 2px;
-  color: #8794b8;
-}
-h1 {
-  font-size: 30px;
-  letter-spacing: -1px;
-  font-weight: 550;
-  margin: 14px 0;
-}
-#welcome p {
-  font-size: 13px;
-  line-height: 1.9;
-  color: var(--muted);
-  margin: 0 0 28px;
-}
-.welcome-cards {
-  display: flex;
-  justify-content: center;
-  margin-top: 58px;
-  gap: 34px;
-}
-.welcome-cards > div {
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  align-items: center;
-}
-.welcome-cards svg {
-  color: #8c9bba;
-}
-.welcome-cards b {
-  font-size: 11px;
-  font-weight: 500;
-}
-.welcome-cards small {
-  font-size: 9px;
-  color: var(--muted);
-}
 #inspector-empty {
   padding: 65px 26px;
   text-align: center;
@@ -971,12 +910,6 @@ a {
   }
   .brand {
     min-width: 230px;
-  }
-  .welcome-cards {
-    gap: 15px;
-  }
-  .welcome-cards small {
-    font-size: 8px;
   }
   h1 {
     font-size: 25px;

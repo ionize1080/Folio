@@ -1,4 +1,5 @@
 const { storageBudget } = require("./storage-budget.cjs");
+const { setImmediate: nextTurn } = require("node:timers/promises");
 const fs = require("node:fs/promises"),
   syncFS = require("node:fs"),
   path = require("node:path"),
@@ -12,13 +13,41 @@ class FileStore {
     this.tickets = new Map();
     this.streams = new Map();
     this.versions = new Map();
+    this.versionOrder = new WeakMap();
+    this.versionSequence = 0;
+  }
+  recordVersion(file, stat, sha256, order = ++this.versionSequence) {
+    // Async reads can finish out of order. A later open or completed save
+    // owns the path's version, even if an older, larger read finishes last.
+    const current = this.versions.get(file);
+    if (current && this.versionOrder.get(current) > order) return;
+    const version = { identity: this.identity(stat), sha256 };
+    this.versionOrder.set(version, order);
+    this.versions.set(file, version);
+  }
+  async grantRead(file, bytes) {
+    if (!Buffer.isBuffer(bytes)) throw new TypeError("Expected a file buffer");
+    file = path.resolve(file);
+    const order = ++this.versionSequence;
+    const stat = await fs.stat(file, { bigint: true });
+    const hash = crypto.createHash("sha256");
+    // The IPC caller owns the buffer until this resolves. Hash views into the
+    // original read instead of copying it or reopening a possibly changed file.
+    const chunk = 2 * 1024 ** 2;
+    for (let at = 0; at < bytes.length; at += chunk) {
+      if (at) await nextTurn();
+      hash.update(bytes.subarray(at, at + chunk));
+    }
+    const id = crypto.randomUUID();
+    this.recordVersion(file, stat, hash.digest("hex"), order);
+    this.handles.set(id, file);
+    return id;
   }
   grant(file, bytes) {
     const id = crypto.randomUUID();
     file = path.resolve(file);
     this.handles.set(id, file);
     if (bytes || !this.versions.has(file)) {
-      // Opening IPC supplies the bytes already read, avoiding another full read.
       const stat = syncFS.statSync(file, {bigint:true});
       const hash = crypto.createHash("sha256");
       if (bytes) hash.update(bytes);
@@ -33,10 +62,7 @@ class FileStore {
           syncFS.closeSync(fd);
         }
       }
-      this.versions.set(file, {
-        identity: this.identity(stat),
-        sha256: hash.digest("hex"),
-      });
+      this.recordVersion(file, stat, hash.digest("hex"));
     }
     return id;
   }
@@ -83,10 +109,7 @@ class FileStore {
     return actual;
   }
   async savedVersion(file, sha256) {
-    this.versions.set(file, {
-      identity: this.identity(await fs.stat(file, {bigint:true})),
-      sha256,
-    });
+    this.recordVersion(file, await fs.stat(file, {bigint:true}), sha256);
   }
   async prepare({
     name,

@@ -15117,7 +15117,10 @@ class PDFPageProxy {
     isEditing = false,
     recordImages = false,
     recordOperations = false,
-    operationsFilter = null
+    operationsFilter = null,
+    // Folio: allow hidden editors to render with normal display semantics
+    // independently of Chromium's throttled compositor clock.
+    useRequestAnimationFrame = true
   }) {
     this._stats?.time("Overall");
     const intentArgs = this._transport.getRenderingIntent(intent, annotationMode, printAnnotationStorage, isEditing);
@@ -15208,7 +15211,7 @@ class PDFPageProxy {
       pageIndex: this._pageIndex,
       canvasFactory: this._transport.canvasFactory,
       filterFactory: this._transport.filterFactory,
-      useRequestAnimationFrame: !intentPrint,
+      useRequestAnimationFrame: !intentPrint && useRequestAnimationFrame,
       pdfBug: this._pdfBug,
       pageColors,
       enableHWA: this._transport.enableHWA,

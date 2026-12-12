@@ -14,10 +14,14 @@ import {
   getLanguage,
   setLanguage,
 } from "./i18n.mjs";
+import { installWorkspace } from "./workspace.mjs";
 import { installCommandPalette } from "./command-palette.mjs";
 import { installThumbnailSidebar } from "./thumbnail-sidebar.mjs";
 import { showContextMenu, installTextContextMenu } from "./context-menu.mjs";
 import { findPattern, findRanges, regexPages } from "./find-matches.mjs";
+import { FIND_LIMIT, FindPageCache, scanPages } from "./find-index.mjs";
+import { drawFindMarks } from "./find-highlights.mjs";
+import { installFindResults } from "./find-results.mjs";
 import { selectedPageBands } from "./selection-rects.mjs";
 import { installObjectSelection } from "./object-selection-ui.mjs";
 import { installPageImages } from "./image-page-ui.mjs";
@@ -356,6 +360,7 @@ function fitPanels() {
 window.addEventListener("resize", fitPanels);
 let thumbnailSidebar = null;
 function applyPanelLayout(refreshViewer = true) {
+  if (document.body.classList.contains("focus-reading")) actions["focus-reading"]();
   document.documentElement.style.setProperty("--sidebar", settings.sidebar + "px");
   document.documentElement.style.setProperty("--inspector-width", settings.inspectorWidth + "px");
   document.body.dataset.left = settings.leftMode;
@@ -688,7 +693,7 @@ async function loadPDF(
     S.flowEdit?.destroy();
     S.imageEdit?.destroy();
     S.objectSelection?.destroy();
-    cancelFind();
+    cancelFind(true);
     renderToken++;
     renderTask?.cancel();
     textTask?.cancel();
@@ -740,6 +745,9 @@ async function loadPDF(
     clipboardNodes = null;
     clipboardCut = null;
     $("#filter").value = "";
+    $("#filter-page").value = S.filterPage = "";
+    S.activeId = S.anchor = null;
+    clearTimeout(filterTimer);
     $("#zoom").value = "width";
     $("#doc-name").dataset.file = "true";
     $("#doc-name").textContent = name;
@@ -802,8 +810,15 @@ async function loadPDF(
     syncLayout();
     // The first visible page is already rendered. Discovery is file-backed,
     // cancellable and preempted by editing in the main-process coordinator.
-    if (window.desktop?.registerSource)
-      void nativeRequest({ command: 'font-warm-document', bytes, page: S.page }).catch(() => {});
+    if (window.desktop?.registerSource && bytes.byteLength <= 96 * 1024 ** 2) {
+      // Source registration copies the whole file across IPC. Let the first
+      // frame reach the user first. Large PDFs register on first native use.
+      const sessionId = S.sessionId;
+      setTimeout(() => {
+        if (S.sessionId === sessionId && !document.body.classList.contains("inactive-document-view"))
+          void nativeRequest({ command: 'font-warm-document', bytes: S.bytes, page: S.page }).catch(() => {});
+      }, 650);
+    }
     status(
       `${info.pageCount} 页 · ${info.nodes.length.toLocaleString()} 个书签`,
     );
@@ -1018,16 +1033,23 @@ function requestFilter() {
     },
   });
 }
+// Commits and undo replace the node array. Collapsing or filtering only
+// changes its projection, so reuse the index until the document changes.
+let indexedNodes, visiblePositions = new Map();
 function rebuild() {
-  S.index = new Map(S.nodes.map((n) => [n.id, n]));
-  S.depth = depths(S.nodes);
-  S.children = childrenMap(S.nodes);
-  // Position among siblings, used by every rendered row (indexOf was O(siblings) per row).
-  S.position = new Map();
-  for (const list of S.children.values()) list.forEach((n, i) => S.position.set(n.id, i));
+  if (indexedNodes !== S.nodes) {
+    const index = new Map(), positions = new Map();
+    for (const node of S.nodes) index.set(node.id, node);
+    const children = childrenMap(S.nodes);
+    for (const list of children.values()) list.forEach((n, i) => positions.set(n.id, i));
+    S.index = index;
+    S.depth = depths(S.nodes);
+    S.children = children;
+    S.position = positions;
+    indexedNodes = S.nodes;
+  }
   S.selected = new Set([...S.selected].filter((id) => S.index.has(id)));
-  const visible = [],
-    hidden = new Set(),
+  const hidden = new Set(),
     q = filterActive();
   $(".filter-actions").hidden = !q;
   $("#clear-filter").hidden = !q;
@@ -1051,7 +1073,10 @@ function rebuild() {
   }
   $("#filter-select").disabled = !filterReady();
   $("#filter-batch").disabled = !filterReady();
-  for (const n of S.nodes) {
+  // Reuse the complete list when every row is visible, including flat outlines.
+  const flat = S.children.size <= 1;
+  const visible = !q && (flat || !S.collapsed.size) ? S.nodes : [];
+  if (visible !== S.nodes) for (const n of S.nodes) {
     if (!q && (hidden.has(n.parent) || S.collapsed.has(n.parent))) {
       hidden.add(n.id);
       continue;
@@ -1059,10 +1084,16 @@ function rebuild() {
     if (q && !allowed.has(n.id)) continue;
     visible.push(n);
   }
-  S.visible = visible;
+  if (S.visible !== visible) {
+    visiblePositions = new Map();
+    visible.forEach((node, i) => visiblePositions.set(node.id, i));
+    S.visible = visible;
+  }
   updateTreeLayout();
   $("#tree-empty").hidden = !!visible.length;
   $("#tree-empty .tree-empty-actions").hidden = !!S.nodes.length;
+  $("#tree-empty p").textContent = q ? "没有匹配的书签" : "把长文档变得有条理";
+  $("#tree-empty small").textContent = q ? "试试其他关键词或清空筛选" : "打开 PDF 后，创建或生成书签";
   $("#node-count").textContent = S.nodes.length.toLocaleString();
   $("#selection-count").textContent = S.selected.size
     ? `已选 ${S.selected.size.toLocaleString()} 项`
@@ -1149,6 +1180,7 @@ function renderTree() {
   for (const row of [...rows.children])
     if (nextCache.get(row.dataset.id)?.row !== row) row.remove();
   rowCache = nextCache;
+  markReadingPage();
   const active = document.getElementById(
     "tree-node-" + (S.activeId || S.selected.values().next().value),
   );
@@ -1158,11 +1190,19 @@ function renderTree() {
   }
   else $("#tree").removeAttribute("aria-activedescendant");
 }
+function markReadingPage() {
+  for (const [id, { row }] of rowCache) {
+    const current = S.index.get(id)?.target?.page === S.page;
+    if (current === row.hasAttribute("aria-current")) continue;
+    if (current) row.setAttribute("aria-current", "page");
+    else row.removeAttribute("aria-current");
+  }
+}
 function selectNode(id, event = {}) {
   S.activeId = id;
   if (event.shiftKey && S.anchor) {
-    const a = S.visible.findIndex((n) => n.id === S.anchor),
-      b = S.visible.findIndex((n) => n.id === id);
+    const a = visiblePositions.get(S.anchor) ?? -1,
+      b = visiblePositions.get(id) ?? -1;
     if (a >= 0 && b >= 0) {
       if (!event.ctrlKey) S.selected.clear();
       for (let i = Math.min(a, b); i <= Math.max(a, b); i++)
@@ -1325,13 +1365,13 @@ function addNode(child = false) {
   $("#prop-title").select();
 }
 function reveal(id) {
-  let n = S.index.get(id);
+  let n = S.index.get(id), changed = false;
   while (n?.parent) {
-    S.collapsed.delete(n.parent);
+    if (S.collapsed.delete(n.parent)) changed = true;
     n = S.index.get(n.parent);
   }
-  rebuild();
-  const at = S.visible.findIndex((n) => n.id === id);
+  if (changed) rebuild();
+  const at = visiblePositions.get(id) ?? -1;
   if (at >= 0) $("#tree").scrollTop = updateTreeLayout().top(at);
 }
 async function deleteNodes() {
@@ -2292,7 +2332,7 @@ function metadataDialog() {
 function renderMarksOnPage(page, layer, view) {
   if (!layer || !view) return;
   const hasAnnotations = S.annotations.length > 0;
-  const hasHits = S.hits.length > 0;
+  const hasHits = hitsByPage.has(page);
   if (!hasAnnotations && !hasHits) {
     if (layer.childElementCount) layer.replaceChildren();
     return;
@@ -2362,34 +2402,8 @@ function renderMarksOnPage(page, layer, view) {
     };
     layer.append(el);
   }
-  const query = $("#find-text").value.trim();
-  const activeHit = S.hitIndex >= 0 ? S.hits[S.hitIndex] : null;
-  if (query && S.hits.some((h) => h.page === page)) {
-    const activeItems = new Set(activeHit?.page === page ? activeHit.items || [] : []);
-    for (const item of [
-      ...new Map(
-        S.hits
-          .filter((h) => h.page === page)
-          .flatMap((h) => h.items || [])
-          .map((i) => [JSON.stringify(i.transform) + i.str, i]),
-      ).values(),
-    ]) {
-      const a = view.convertToViewportPoint(item.transform[4], item.transform[5]),
-        b = view.convertToViewportPoint(
-          item.transform[4] + item.width,
-          item.transform[5] + item.height,
-        ),
-        el = document.createElement("div");
-      el.className = "search-mark" + (activeItems.has(item) ? " current" : "");
-      Object.assign(el.style, {
-        left: Math.min(a[0], b[0]) + "px",
-        top: Math.min(a[1], b[1]) + "px",
-        width: Math.abs(b[0] - a[0]) + "px",
-        height: Math.max(8, Math.abs(b[1] - a[1])) + "px",
-      });
-      layer.append(el);
-    }
-  }
+  if (hasHits) drawFindMarks(hitsByPage.get(page), S.hits[S.hitIndex],
+    surface.entries.get(page)?.textTask, layer, view);
 }
 function renderMarks() {
   if (surface?.entries?.size) {
@@ -2497,61 +2511,28 @@ function stopDraw() {
   status("就绪");
 }
 const searchTextCache = new WeakMap();
-function getDocSearchCache() {
-  if (!S.pdf) return null;
-  let map = searchTextCache.get(S.pdf);
-  if (!map) {
-    map = new Map();
-    searchTextCache.set(S.pdf, map);
-  }
-  return map;
-}
-function renderFindResults() {
-  const list = $("#find-results"), toggle = $("#find-list-toggle");
-  if (!list || !toggle) return;
-  toggle.hidden = !S.hits.length;
-  if (!S.hits.length) {
-    list.hidden = true;
-    toggle.setAttribute("aria-expanded", "false");
-    list.replaceChildren();
-    return;
-  }
-  const frag = document.createDocumentFragment();
-  S.hits.slice(0, 200).forEach((h, idx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "find-result-item";
-    btn.setAttribute("role", "option");
-    btn.setAttribute("aria-selected", String(idx === S.hitIndex));
-    btn.dataset.hitIndex = idx;
-    const pageSpan = document.createElement("span");
-    pageSpan.className = "fr-page";
-    pageSpan.textContent = `p.${h.page}`;
-    const snippet = document.createElement("span");
-    snippet.className = "fr-snippet";
-    snippet.setAttribute("translate", "no");
-    if (h.snip) {
-      const mark = document.createElement("mark");
-      mark.textContent = h.snip[1];
-      snippet.append(h.snip[0], mark, h.snip[2]);
-    } else snippet.textContent = h.snippet || "";
-    btn.append(pageSpan, snippet);
-    frag.append(btn);
-  });
-  if (S.hits.length > 200) {
-    const note = document.createElement("div");
-    note.className = "find-results-note";
-    note.textContent = "仅列出前 200 处，其余可用 F3 / Shift+F3 逐个浏览";
-    frag.append(note);
-  }
-  list.replaceChildren(frag);
-}
-let lastFindKey = "", findTimer = 0, findController;
-function cancelFind() {
+const findResults = installFindResults($("#find-results"), $("#find-list-toggle"),
+  index => guarded(() => jumpToHit(index)));
+let hitsByPage = new Map(), lastFindKey = "", findTimer = 0, findController;
+function cancelFind(close = false) {
   clearTimeout(findTimer);
   findToken++;
   findController?.abort();
+  findController = null;
   lastFindKey = "";
+  $("#findbar").removeAttribute("aria-busy");
+  $("#find-text").removeAttribute("aria-invalid");
+  $("#find-count").textContent = "";
+  if (close) {
+    $("#findbar").hidden = true;
+    $("#find-text").value = "";
+  }
+  const hasHits = S.hits.length > 0;
+  S.hits = [];
+  S.hitIndex = -1;
+  hitsByPage.clear();
+  findResults.reset(S.hits, close);
+  if (hasHits) renderMarks();
 }
 function currentFindKey() {
   const p = (id) => $("#" + id)?.getAttribute("aria-pressed") === "true";
@@ -2564,128 +2545,58 @@ async function searchText() {
   const pressed = id => $("#" + id).getAttribute("aria-pressed") === "true";
   const useRegex = pressed("find-regex");
   const key = currentFindKey(), token = findToken;
-  S.hits = [];
-  S.hitIndex = -1;
-  input.removeAttribute("aria-invalid");
   let pattern;
   try {
     pattern = findPattern(rawQuery, { useRegex, caseSensitive: pressed("find-case"), wholeWord: pressed("find-word") });
   } catch (error) {
     input.setAttribute("aria-invalid", "true");
     $("#find-count").textContent = "正则语法错误：" + error.message.replace(/^Invalid regular expression:\s*/, "").slice(0, 80);
-    renderFindResults();
-    renderMarks();
     return;
   }
   const controller = new AbortController();
   findController = controller;
+  $("#findbar").setAttribute("aria-busy", "true");
   try {
     const getRanges = useRegex ? regexPages(pattern, controller.signal) : text => findRanges(text, pattern, true);
-    await scanText(getRanges, token);
-    if (token === findToken) lastFindKey = key;
+    if (!searchTextCache.has(S.pdf)) searchTextCache.set(S.pdf, new FindPageCache(S.pdf));
+    const pageCount = S.info.pageCount;
+    const results = await scanPages(searchTextCache.get(S.pdf), pageCount, getRanges, controller.signal,
+      page => { $("#find-count").textContent = `扫描 ${page}/${pageCount}`; });
+    if (token !== findToken) return;
+    // Publish atomically. F3 and the context menu must not see a partial or stale scan.
+    S.hits = results.hits;
+    hitsByPage = results.byPage;
+    lastFindKey = key;
+    findResults.reset(S.hits);
+    if (S.hits.length) await jumpToHit(0);
+    else $("#find-count").textContent = "无匹配";
   } catch (error) {
     if (controller.signal.aborted) return;
-    S.hits = [];
-    S.hitIndex = -1;
+    cancelFind();
     $("#find-count").textContent = error.message;
-    renderFindResults();
-    renderMarks();
   } finally {
     controller.abort();
-    if (findController === controller) findController = null;
-  }
-}
-async function scanText(getRanges, token) {
-  const cache = getDocSearchCache();
-  let yielded = performance.now();
-  for (let page = 1; page <= S.info.pageCount; page++) {
-    if (token !== findToken) return;
-    let entry = cache?.get(page);
-    if (!entry) {
-      $("#find-count").textContent = `扫描 ${page}/${S.info.pageCount}`;
-      const p = await S.pdf.getPage(page),
-        t = await p.getTextContent();
-      if (token !== findToken) return;
-      let text = "",
-        items = [],
-        prev = null;
-      for (const item of t.items) {
-        const str = item.str || "";
-        if (prev && str && !/\s$/.test(text) && !/^\s/.test(str)) {
-          const sameLine = Math.abs((item.transform?.[5] ?? 0) - (prev.transform?.[5] ?? 0)) < Math.max(4, (item.height || 10) * 0.5);
-          const gap = (item.transform?.[4] ?? 0) - ((prev.transform?.[4] ?? 0) + (prev.width || 0));
-          if (!sameLine || gap > Math.max(1.5, (item.height || 10) * 0.25)) text += " ";
-        }
-        items.push({ start: text.length, end: text.length + str.length, item });
-        text += str;
-        if (str) prev = item;
-      }
-      entry = { text, items };
-      cache?.set(page, entry);
-    }
-    let firstItem = 0;
-    const pushHit = (at, len) => {
-      // Matches and PDF text runs are ordered. Advance once through the page.
-      while (firstItem < entry.items.length && entry.items[firstItem].end <= at) firstItem++;
-      const range = [];
-      for (let i = firstItem; i < entry.items.length && entry.items[i].start < at + len; i++) {
-        if (entry.items[i].end > entry.items[i].start) range.push(entry.items[i]);
-      }
-      if (!range.length) return;
-      const item = range[0].item;
-      const start = Math.max(0, at - 24), end = Math.min(entry.text.length, at + len + 44);
-      const match = entry.text.slice(at, at + len);
-      const snip = [(start ? "…" : "") + entry.text.slice(start, at).trimStart(), match,
-        entry.text.slice(at + len, end).trimEnd() + (end < entry.text.length ? "…" : "")];
-      S.hits.push({
-        page, match, snip,
-        x: item.transform[4],
-        y: item.transform[5] + (item.height || 10) + 12,
-        items: range.map((x) => x.item),
-        snippet: snip.join(""),
-      });
-    };
-    const ranges = await getRanges(entry.text, 20000 - S.hits.length);
-    if (token !== findToken) return;
-    for (const [at, length] of ranges) {
-      pushHit(at, length);
-      if (S.hits.length >= 20000) break;
-    }
-    if (S.hits.length >= 20000) break;
-    if (performance.now() - yielded > 24) {
-      await new Promise((r) => setTimeout(r, 0));
-      yielded = performance.now();
+    if (findController === controller) {
+      findController = null;
+      $("#findbar").removeAttribute("aria-busy");
     }
   }
-  if (token !== findToken) return;
-  $("#find-count").textContent = S.hits.length >= 20000 ? `${S.hits.length} 处匹配（已达上限）` : S.hits.length ? `${S.hits.length} 处匹配` : "无匹配";
-  renderFindResults();
-  if (S.hits.length) {
-    S.hitIndex = -1;
-    await nextHit(1);
-  } else renderMarks();
 }
 async function jumpToHit(index) {
   if (!S.hits.length) return;
   S.hitIndex = ((index % S.hits.length) + S.hits.length) % S.hits.length;
   const h = S.hits[S.hitIndex], token = findToken;
+  findResults.select(S.hitIndex);
   await surface.go(h.page, { mode: "XYZ", args: [h.x, h.y, null] });
   if (token !== findToken || S.hits[S.hitIndex] !== h) return;
-  $("#find-count").textContent = `${S.hitIndex + 1}/${S.hits.length} 处匹配`;
+  const position = `${S.hitIndex + 1}/${S.hits.length}`;
+  $("#find-count").textContent = S.hits.length >= FIND_LIMIT
+    ? `${position} 处匹配（已达上限）` : `${position} 处匹配`;
   renderMarks();
-  const list = $("#find-results");
-  if (list && !list.hidden) {
-    list.querySelector('[aria-selected="true"]')?.setAttribute("aria-selected", "false");
-    const active = list.querySelector(`[data-hit-index="${S.hitIndex}"]`);
-    if (active) {
-      active.setAttribute("aria-selected", "true");
-      active.scrollIntoView({ block: "nearest" });
-    }
-  }
 }
 async function nextHit(dir) {
-  if (!S.hits.length) return;
-  await jumpToHit(S.hitIndex + dir);
+  if (S.hits.length) await jumpToHit(S.hitIndex + dir);
+  else if (!findController && $("#find-text").value.trim()) await searchText();
 }
 async function cacheDialog() {
   if (!window.desktop?.ocrJob) throw Error("任务缓存管理需要桌面运行包");
@@ -2823,15 +2734,27 @@ async function settingsDialog() {
   // Sanitization intentionally removes inline SVG. Add trusted icons afterward.
   const prefsPane = $(".prefs-scroll"), prefsNav = [...$$("[data-pref-nav]")];
   const sections = [...$$("[data-pref-section]")];
+  const prefIcons = { general: "settings", reading: "book", bookmarks: "bookmark", saving: "save", performance: "sliders", ai: "spark", advanced: "globe" };
+  for (const button of prefsNav) {
+    if (!button.querySelector("svg")) button.insertAdjacentHTML("afterbegin", icon(prefIcons[button.dataset.prefNav]));
+  }
+  const noSettings = document.createElement("p");
+  noSettings.className = "pref-empty";
+  noSettings.setAttribute("role", "status");
+  noSettings.textContent = "找不到相关设置";
+  noSettings.hidden = true;
+  prefsPane.append(noSettings);
   const mark = (id) => prefsNav.forEach((b) => b.setAttribute("aria-current", String(b.dataset.prefNav === id)));
   let spyFrame = 0, jumping = false, jumpTimer = 0;
   const spy = () => {
     spyFrame = 0;
     if (jumping) return;
     const top = prefsPane.getBoundingClientRect().top + 24;
-    let current = sections[0];
-    for (const s of sections) if (s.getBoundingClientRect().top <= top) current = s;
-    if (prefsPane.scrollTop + prefsPane.clientHeight >= prefsPane.scrollHeight - 2) current = sections.at(-1);
+    const visible = sections.filter(s => !s.hidden);
+    let current = visible[0];
+    if (!current) return;
+    for (const s of visible) if (s.getBoundingClientRect().top <= top) current = s;
+    if (prefsPane.scrollTop + prefsPane.clientHeight >= prefsPane.scrollHeight - 2) current = visible.at(-1);
     mark(current.dataset.prefSection);
   };
   prefsPane.addEventListener("scroll", () => { spyFrame ||= requestAnimationFrame(spy); }, { passive: true });
@@ -2874,11 +2797,22 @@ async function settingsDialog() {
   $("#set-wheel-preset").onchange=e=>{if(e.target.value!=="custom")$("#set-wheel-lines").value=e.target.value;};
   $("#set-wheel-lines").oninput=()=>$("#set-wheel-preset").value="custom";
   $("#prefs-search").oninput = (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    for (const s of sections) {
-      const hit = !q || s.textContent.toLowerCase().includes(q);
-      s.hidden = !hit;
+    const terms = e.target.value.trim().toLowerCase().split(/\s+/);
+    for (const section of sections) {
+      const label = section.querySelector("h3")?.textContent || "";
+      let matches = 0;
+      for (const row of section.children) {
+        if (row.tagName === "H3") continue;
+        const text = (label + " " + row.textContent).toLowerCase();
+        row.hidden = !terms.every(term => text.includes(term));
+        if (!row.hidden) matches++;
+      }
+      section.hidden = !matches;
     }
+    const first = sections.find(section => !section.hidden);
+    noSettings.hidden = !!first;
+    prefsPane.scrollTop = 0;
+    mark(first?.dataset.prefSection);
     for (const b of prefsNav) {
       const target = sections.find((s) => s.dataset.prefSection === b.dataset.prefNav);
       b.hidden = !!target?.hidden;
@@ -2970,13 +2904,11 @@ const surface = new PageSurface(
     $("#page-label").textContent =
       `第 ${S.page} 页${S.labels?.[S.page - 1] ? " · 页标签 " + S.labels[S.page - 1] : ""} · ${Math.round(entry.page.view[2] - entry.page.view[0])} × ${Math.round(entry.page.view[3] - entry.page.view[1])} pt`;
     $("#render-info").textContent = `${Math.round(S.scale * 100)}%`;
-    const pixels = [...surface.entries.values()].reduce(
-      (v, e) => v + e.canvas.width * e.canvas.height,
-      0,
-    );
+    markReadingPage();
+    workspace.syncPage();
     $("#performance").textContent = "本地处理";
     $("#performance").title =
-      `诊断：画布 ${((pixels * 4) / 1048576).toFixed(1)} MB · ${surface.entries.size} 页缓存`;
+      `诊断：画布 ${(surface.canvasBytes() / 1048576).toFixed(1)} MB · ${surface.entries.size} 页缓存`;
     syncZoom();
     syncLayout();
     renderMarks();
@@ -3190,7 +3122,7 @@ function treeNavigate(e) {
     } else if (n.parent) selectNode(n.parent);
     return;
   }
-  const i = S.visible.findIndex((v) => v.id === n?.id),
+  const i = visiblePositions.get(n?.id) ?? -1,
     next =
       S.visible[
         Math.max(
@@ -3200,7 +3132,7 @@ function treeNavigate(e) {
       ];
   if (next) {
     selectNode(next.id, e);
-    const at=S.visible.indexOf(next),layout=updateTreeLayout(),height=layout.height(at),pos=layout.top(at),
+    const at=visiblePositions.get(next.id),layout=updateTreeLayout(),height=layout.height(at),pos=layout.top(at),
       tree = $("#tree");
     if (pos < tree.scrollTop) tree.scrollTop = pos;
     else if (pos + height > tree.scrollTop + tree.clientHeight)
@@ -4107,6 +4039,7 @@ const actions = {
   save: () => savePDF(false),
   "save-as": () => savePDF(true),
   recover: () => recoveryDialog(),
+  "recover-drafts": () => recoveryDialog(),
   undo: () => restoreHistory("undo"),
   redo: () => restoreHistory("redo"),
   add: () => addNode(false),
@@ -4128,7 +4061,8 @@ const actions = {
     rebuild();
   },
   collapse: () => {
-    S.collapsed = new Set(S.nodes.map((n) => n.id));
+    S.collapsed = new Set(S.children.keys());
+    S.collapsed.delete(null);
     rebuild();
   },
   prev: () => goPage(S.page - 1),
@@ -4160,23 +4094,8 @@ const actions = {
   "find-next": () => nextHit(1),
   "find-prev": () => nextHit(-1),
   "find-close": () => {
-    cancelFind();
-    $("#find-text").removeAttribute("aria-invalid");
     const restoreFocus = $("#findbar").contains(document.activeElement);
-    $("#findbar").hidden = true;
-    $("#find-text").value = "";
-    $("#find-count").textContent = "";
-    if ($("#find-results")) {
-      $("#find-results").hidden = true;
-      $("#find-results").replaceChildren();
-    }
-    if ($("#find-list-toggle")) {
-      $("#find-list-toggle").hidden = true;
-      $("#find-list-toggle").setAttribute("aria-expanded", "false");
-    }
-    S.hits = [];
-    S.hitIndex = -1;
-    renderMarks();
+    cancelFind(true);
     if (restoreFocus) $('[data-action="find"]')?.focus();
   },
   "page-tone": (tone) => applyPageTone(tone),
@@ -4249,32 +4168,26 @@ $("#zoom").onchange = () => {
 };
 $("#find-text").onkeydown = (e) => {
   if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "ArrowDown" && S.hits.length && !e.ctrlKey && !e.shiftKey && !e.metaKey) {
+    e.preventDefault();
+    if ($("#find-results").hidden) $("#find-list-toggle").click();
+    $("#find-results").focus({ preventScroll: true });
+    return;
+  }
   if (e.key !== "Enter") return;
   e.preventDefault();
   clearTimeout(findTimer);
-  // Enter repeats the same search by stepping to the next match; Shift+Enter goes back.
+  // Enter repeats a completed query. Do not restart an in-flight scan.
   if (S.hits.length && lastFindKey === currentFindKey()) guarded(() => nextHit(e.shiftKey ? -1 : 1));
-  else guarded(searchText);
+  else if (!findController) guarded(searchText);
 };
-$("#find-text").addEventListener("input", (e) => {
+function scheduleFind(event) {
   cancelFind();
-  if (e.isComposing) return;
-  if (!$("#find-text").value.trim()) {
-    S.hits = [];
-    S.hitIndex = -1;
-    lastFindKey = "";
-    $("#find-text").removeAttribute("aria-invalid");
-    $("#find-count").textContent = "";
-    renderFindResults();
-    renderMarks();
-    return;
-  }
+  if (event.isComposing || !$("#find-text").value.trim()) return;
   findTimer = setTimeout(() => guarded(searchText), 350);
-});
-$("#find-text").addEventListener("compositionend", () => {
-  clearTimeout(findTimer);
-  findTimer = setTimeout(() => guarded(searchText), 350);
-});
+}
+$("#find-text").addEventListener("input", scheduleFind);
+$("#find-text").addEventListener("compositionend", scheduleFind);
 let filterComposing = false;
 const updateFilter = () => {
   clearTimeout(filterTimer);
@@ -4609,6 +4522,7 @@ async function refreshNative(
       throw e;
     }
     const old = S.pdf;
+    cancelFind(); // A preview replacement may change the searchable text.
     surface.cancel(true);
     S.pdf = pdf;
     surface.signature = "";
@@ -4796,7 +4710,7 @@ Object.assign(actions, {
       esc,
       choose,
       writeFile,
-      applySettings,
+      applySettings: redraw => { applySettings(redraw); workspace.labels(); },
     }),
   add: () => createBookmark("after"),
   "add-child": () => createBookmark("child"),
@@ -4834,7 +4748,7 @@ installShortcuts({
   S,
   guarded,
   treeNavigate,
-  isModal: () => $("#modal").open,
+  isModal: () => !!document.querySelector("dialog[open]"),
 });
 $("#tree").addEventListener("contextmenu", (e) => {
   const row = e.target.closest(".tree-row");
@@ -5136,6 +5050,7 @@ document.addEventListener(
         "zoom-out",
         "theme",
         "fullscreen",
+        "focus-reading",
         "toggle-bookmarks",
         "toggle-inspector",
       ].includes(a)
@@ -5277,13 +5192,9 @@ for (const id of ["find-case", "find-regex", "find-word"]) {
     if ($("#find-text").value.trim()) guarded(searchText);
   };
 }
-$("#find-list-toggle")?.addEventListener("click", () => {
-  const list = $("#find-results"), btn = $("#find-list-toggle");
-  list.hidden = !list.hidden;
-  btn.setAttribute("aria-expanded", String(!list.hidden));
-});
-$("#find-results")?.addEventListener("contextmenu", (e) => {
-  const item = e.target.closest("[data-hit-index]");
+$("#find-results").addEventListener("contextmenu", (e) => {
+  const item = e.target.closest("[data-hit-index]") ||
+    (e.target === e.currentTarget && !e.button && e.currentTarget.querySelector('[aria-selected="true"]'));
   if (!item) return;
   const index = +item.dataset.hitIndex, h = S.hits[index];
   if (!h) return;
@@ -5298,11 +5209,6 @@ $("#find-results")?.addEventListener("contextmenu", (e) => {
     ["从匹配创建书签", () => createBookmark("after", { page: h.page, text: (h.match || "").replace(/\s+/g, " ").trim().slice(0, 120), point: [h.x, h.y] })],
   ]);
 });
-$("#find-results")?.addEventListener("click", (e) => {
-  const item = e.target.closest("[data-hit-index]");
-  if (item) guarded(() => jumpToHit(+item.dataset.hitIndex));
-});
-
 // ── Floating text-selection quick annotation bar ──
 {
   const qb = $("#selection-quickbar");
@@ -5401,7 +5307,7 @@ async function renderWelcomeRecents() {
     if (!items?.length) { listEl.replaceChildren(); return; }
     const fmtSize = (bytes) => !bytes ? "" : bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(bytes / 1024)) + " KB";
     const frag = document.createDocumentFragment();
-    for (const item of items.slice(0, 6)) {
+    for (const item of items) {
       const row = document.createElement("div");
       row.className = "recent-row";
       const openBtn = document.createElement("button");
@@ -5418,8 +5324,8 @@ async function renderWelcomeRecents() {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "recent-remove";
-      delBtn.title = "从最近记录移除";
-      delBtn.setAttribute("aria-label", "从最近记录移除");
+      delBtn.title = t("从最近记录移除");
+      delBtn.setAttribute("aria-label", delBtn.title + " · " + item.name);
       delBtn.innerHTML = icon("close");
       delBtn.onclick = (e) => {
         e.stopPropagation();
@@ -5436,6 +5342,7 @@ async function renderWelcomeRecents() {
       frag.append(row);
     }
     listEl.replaceChildren(frag);
+    workspace.filterRecents();
   } catch {
     host.hidden = true;
   }
@@ -5443,6 +5350,7 @@ async function renderWelcomeRecents() {
 $("#welcome-recents-clear")?.addEventListener("click", () => {
   window.desktop?.removeRecentFile?.("*").then(renderWelcomeRecents).catch(() => {});
 });
+const workspace = installWorkspace({ S, settings, actions, goPage, guarded, getSidebar: () => thumbnailSidebar });
 void renderWelcomeRecents();
 installTextContextMenu({ guard: guarded });
 
@@ -5467,4 +5375,12 @@ thumbnailSidebar = installThumbnailSidebar({
 });
 
 // ── Global Command Palette (Ctrl+Shift+P) ──
-installCommandPalette({ S, actions, guarded, toast });
+installCommandPalette({
+  S, actions, guarded, settings, goPage,
+  async goBookmark(node) {
+    if (!node.target.page) return jump(node);
+    selectNode(node.id);
+    reveal(node.id);
+    await jump(node);
+  },
+});

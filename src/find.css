@@ -1,0 +1,82 @@
+/* Stable search bar width and a single scroll surface at every zoom level. */
+#findbar {
+  width: 552px;
+  top: 64px;
+  max-height: calc(100% - 80px);
+  padding: 8px;
+  align-items: stretch;
+  gap: 8px;
+  overflow: auto;
+}
+#findbar .findbar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(3, 32px) auto 32px 32px auto 32px;
+  align-items: center;
+  gap: 4px;
+}
+#findbar #find-text { width: 100%; min-width: 0; height: 32px; }
+#findbar .findbar-row button {
+  min-width: 0;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 6px;
+  justify-content: center;
+  font-size: 12px;
+}
+#findbar .findbar-row :is([data-action=find-prev], [data-action=find-next], [data-action=find-close]) {
+  font-size: 19px;
+  line-height: 1;
+}
+#findbar [data-action=find-close] { grid-column: -2; grid-row: 1; }
+#findbar [data-action=find-run] { color: var(--accent); background: var(--accent-soft); }
+#findbar #find-list-toggle { font-size: 12px; }
+#find-count {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  padding: 3px 4px 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+#find-count:empty { display: none; }
+#find-results {
+  display: block;
+  min-height: 0;
+  max-height: min(252px, 36vh);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overscroll-behavior: contain;
+  border-radius: var(--r-sm);
+  overflow-anchor: none;
+  scrollbar-gutter: stable;
+}
+#find-results[hidden] { display: none; }
+#find-results:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.find-results-track { position: relative; }
+.find-results-track .find-result-item {
+  position: absolute;
+  left: 0;
+  cursor: pointer;
+  grid-template-columns: 54px minmax(0, 1fr);
+  font-size: 13px;
+}
+.find-results-track .fr-page { font-size: 12px; }
+.find-results-track .find-result-item[aria-selected=true] .fr-page { color: var(--accent); }
+
+@container (max-width: 526px) {
+  #findbar .findbar-row {
+    grid-template-columns: repeat(3, 30px) minmax(44px, 1fr) 30px 30px minmax(42px, auto);
+  }
+  #findbar #find-text { grid-column: 1 / -2; }
+  #findbar [data-action=find-close] { justify-self: end; width: 32px; }
+  #find-count { grid-row: 3; }
+}
+@container (max-width: 315px) {
+  #findbar { right: 4px; max-width: calc(100% - 8px); padding: 4px; }
+  #findbar .findbar-row { display: flex; flex-wrap: wrap; }
+  #findbar #find-text { flex: 1 1 calc(100% - 40px); }
+  #findbar #find-text, #findbar [data-action=find-close] { order: -1; }
+  #findbar .findbar-row button { min-width: 30px; }
+  #find-count { flex-basis: 100%; order: 1; }
+}

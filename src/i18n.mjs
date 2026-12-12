@@ -82,7 +82,7 @@ const contentSelector = [
  '#table-grid','[data-list]','[data-name]','.large-workspace [data-preview]',
  '#open-password-file','#decrypt-file','#rule-nav button','#gen-toc','#raw-current','#raw-original','#update-notes',
  '#rule-list input','#rule-list textarea',
- '.font-tools-dialog [data-info]','.document-tools [data-result]','.welcome-recents-list',
+ '.document-tools [data-result]','.welcome-recents-list',
 ].join(',');
 const excluded = el => !el || !!el.closest(contentSelector) || ['SCRIPT','STYLE','SVG','CANVAS'].includes(el.tagName);
 const textSources = new WeakMap(), attrSources = new WeakMap();

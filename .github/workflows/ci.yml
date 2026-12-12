@@ -69,5 +69,7 @@ jobs:
       - run: native/runtime/python.exe tests/creative-native.py
       - run: node tests/ribbon-280.cjs
       - run: node tests/tabs-280.cjs
+      - run: node tests/multi-open-290.cjs
+      - run: node tests/shell-open-290.cjs
       - run: node tests/modern-280.cjs
       - run: node tests/organizer-features.cjs

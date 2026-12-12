@@ -1958,8 +1958,8 @@ export function installFlowUI(ctx) {
             : r.bottom > v.bottom - 8
               ? r.bottom - v.bottom + 8
               : 0;
-        if (dx || dy)
-          surface.host.scrollBy({ left: dx, top: dy, behavior: "instant" });
+        if (dx) surface.scrollLeft += dx;
+        if (dy) surface.scrollTop += dy;
       });
     }
     // Splice soft breaks and style runs for the textarea's new value; shared by
@@ -2677,7 +2677,7 @@ export function installFlowUI(ctx) {
       input.focus({ preventScroll: true });
       input.setSelectionRange(model.text.length, model.text.length);
       selection();
-      caret.scrollIntoView({ block: "nearest", inline: "nearest" });
+      surface.reveal(caret);
     });
     listen(bar.querySelector("#pe-full-diff"), "click", () =>
       guarded(() => ctx.openPageDiff()),

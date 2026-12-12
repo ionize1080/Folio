@@ -1,5 +1,30 @@
 import {installTextSelection} from './text-selection.mjs';
 import {scrollDelta} from './scroll-preferences.mjs';
+import {boundedCanvasScale} from './canvas-budget.mjs';
+import {MAX_SCROLL_LENGTH, virtualAxis} from './scroll-axis.mjs';
+
+// Both pages of a spread share its trailing edge, so this stays monotone
+// even for a tall foldout next to a short page.
+function firstRowAt(boxes, coord) {
+  let lo = 0, hi = boxes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (boxes[mid].rowEnd < coord) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+function entryBytes(entry) {
+  let pixels = entry.canvas.width * entry.canvas.height;
+  for (const { canvas } of entry.tiles.values()) pixels += canvas.width * canvas.height;
+  return pixels * 4;
+}
+
+function intersects(b, x, y, w, h) {
+  return b.x + b.w > x && b.x < x + w && b.y + b.h > y && b.y < y + h;
+}
+
 // Virtual page surface. PDF coordinates are always transformed by PDF.js viewports.
 export class PageSurface {
   constructor(pdfjs, host, state, settings, onActive, onError) {
@@ -39,13 +64,13 @@ export class PageSurface {
     host.addEventListener("pointerdown", (e) => {
       if (!(this.space || this.hand) || e.button !== 0) return;
       e.preventDefault();
-      this.drag = [e.clientX, e.clientY, host.scrollLeft, host.scrollTop];
+      this.drag = [e.clientX, e.clientY, this.scrollLeft, this.scrollTop];
       host.setPointerCapture(e.pointerId);
     });
     host.addEventListener("pointermove", (e) => {
       if (!this.drag) return;
-      host.scrollLeft = this.drag[2] + this.drag[0] - e.clientX;
-      host.scrollTop = this.drag[3] + this.drag[1] - e.clientY;
+      this.scrollLeft = this.drag[2] + this.drag[0] - e.clientX;
+      this.scrollTop = this.drag[3] + this.drag[1] - e.clientY;
     });
     host.addEventListener("pointerup", () => (this.drag = null));
     host.addEventListener("pointercancel", () => (this.drag = null));
@@ -58,6 +83,8 @@ export class PageSurface {
     this.past = [];
     this.future = [];
     this.viewRotation = 0;
+    this.virtualX = this.virtualY = null;
+    this.originX = this.originY = 0;
     this.boxes = [];
     this.boxByPage = new Map();
     this.signature = "";
@@ -69,12 +96,21 @@ export class PageSurface {
     this.stage.id = "page-stage";
     this.host.append(this.stage);
   }
-  dispose(e) {
+  stopRendering(e) {
+    if (e.cancelled) return;
     e.cancelled = true;
+    // getPage and getTextContent have no abort signal. Wake the queue now
+    // and let their guarded continuations exit when the worker responds.
+    e.interrupt?.();
     e.task?.cancel();
     e.textTask?.cancel();
     for (const t of e.tiles?.values() || []) t.task?.cancel();
+  }
+  dispose(e) {
+    this.stopRendering(e);
     e.shell.remove();
+    // The base canvas is detached until the first render succeeds.
+    if (!e.canvas.parentNode) e.canvas.width = e.canvas.height = 0;
     for (const c of e.shell.querySelectorAll("canvas")) {
       c.width = 0;
       c.height = 0;
@@ -84,12 +120,10 @@ export class PageSurface {
     this.epoch++;
     this.tileSerial++;
     for (const [p, e] of this.entries) {
-      e.cancelled = true;
-      e.task?.cancel();
-      e.textTask?.cancel();
-      for (const t of e.tiles?.values() || []) t.task?.cancel();
+      this.stopRendering(e);
       if (keep && e.shell.dataset.ready === "true") {
         if (this.fallback.has(p)) this.dispose(this.fallback.get(p));
+        e.canvas.style.opacity = "1";
         for (const el of [e.shell, ...e.shell.querySelectorAll("[id]")])
           el.removeAttribute("id");
         e.text.hidden = true;
@@ -104,9 +138,67 @@ export class PageSurface {
     this.entries.clear();
     this.activated = null;
     if (!keep) {
+      this.navigation++;
+      this.navigating = null;
+      // A queued scroll callback may arrive while the old PDF is being
+      // destroyed. It must not remount pages from that document.
+      this.boxes = [];
+      this.boxByPage = new Map();
+      this.signature = "";
+      this.updateAgain = false;
       for (const e of this.fallback.values()) this.dispose(e);
       this.fallback.clear();
     }
+  }
+  get scrollLeft() {
+    return this.virtualX?.value ?? this.host.scrollLeft;
+  }
+  set scrollLeft(x) {
+    if (!this.virtualX) this.host.scrollLeft = x;
+    else {
+      this.virtualX.value = x;
+      this.schedule();
+    }
+  }
+  get scrollTop() {
+    return this.virtualY?.value ?? this.host.scrollTop;
+  }
+  set scrollTop(y) {
+    if (!this.virtualY) this.host.scrollTop = y;
+    else {
+      this.virtualY.value = y;
+      this.schedule();
+    }
+  }
+  reveal(element, block = "nearest") {
+    if (!this.virtualX && !this.virtualY)
+      return element.scrollIntoView({ block, inline: "nearest" });
+    // Native scrollIntoView moves the compressed scrollbar by screen pixels,
+    // which would overshoot a caret or placement handle in a long document.
+    const view = this.host.getBoundingClientRect(), r = element.getBoundingClientRect();
+    const nearest = (start, end) =>
+      start * end <= 0 ? 0 : Math.abs(start) < Math.abs(end) ? start : end;
+    const dx = nearest(r.left - view.left, r.right - view.left - this.host.clientWidth);
+    const dy = block === "center"
+      ? (r.top + r.bottom - this.host.clientHeight) / 2 - view.top
+      : nearest(r.top - view.top, r.bottom - view.top - this.host.clientHeight);
+    if (dx) this.scrollLeft += dx;
+    if (dy) this.scrollTop += dy;
+    this.positionPages();
+  }
+  // Rebase only mounted pages when scrolling a compressed strip.
+  positionPages(force = false) {
+    const x = this.virtualX ? this.scrollLeft - this.host.scrollLeft : 0;
+    const y = this.virtualY ? this.scrollTop - this.host.scrollTop : 0;
+    if (!force && x === this.originX && y === this.originY) return;
+    this.originX = x;
+    this.originY = y;
+    const position = (e, b) => {
+      e.shell.style.left = b.x - x + "px";
+      e.shell.style.top = b.y - y + "px";
+    };
+    for (const e of this.entries.values()) position(e, e.b);
+    for (const [p,e] of this.fallback) position(e, this.boxByPage.get(p));
   }
   rotation(p) {
     return (
@@ -129,19 +221,11 @@ export class PageSurface {
     const sx =
         clientX === undefined ? this.host.clientWidth / 2 : clientX - r.left,
       sy = clientY === undefined ? this.host.clientHeight / 2 : clientY - r.top;
-    const x = this.host.scrollLeft + sx,
-      y = this.host.scrollTop + sy;
+    const x = this.scrollLeft + sx,
+      y = this.scrollTop + sy;
     const boxes = this.boxes, axis = this.boxAxis;
     const coord = axis === "x" ? x : y;
-    // Each spread shares a trailing edge. These edges are monotone even when
-    // facing pages differ in height or a foldout is followed by small pages.
-    let lo = 0, hi = boxes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (boxes[mid].rowEnd < coord) lo = mid + 1;
-      else hi = mid;
-    }
-    const first = Math.min(lo, boxes.length - 1);
+    const first = Math.min(firstRowAt(boxes, coord), boxes.length - 1);
     let b = boxes[first], best = this.distance(b, x, y);
     for (let i = first - 1; i >= 0; i--) {
       const gap = Math.max(0, coord - boxes[i].rowEnd);
@@ -180,8 +264,8 @@ export class PageSurface {
     if (!a) return;
     const b = this.boxByPage.get(a.page);
     if (!b) return;
-    this.host.scrollLeft = b.x + a.rx * b.w - a.sx;
-    this.host.scrollTop = b.y + a.ry * b.h - a.sy;
+    this.scrollLeft = b.x + a.rx * b.w - a.sx;
+    this.scrollTop = b.y + a.ry * b.h - a.sy;
   }
   remember() {
     const a = this.capture();
@@ -207,22 +291,24 @@ export class PageSurface {
   async refresh(anchor = this.capture(), render = true) {
     if (!this.s.pdf) return;
     const { s, host } = this;
+    const width = host.clientWidth, height = host.clientHeight;
     const facing = this.layout === "two" || this.layout === "two-continuous",
       horizontal = this.layout === "horizontal",
       single = this.layout === "single" || this.layout === "two";
+    const spread = (p) => Math.floor((this.cover ? p : p - 1) / 2);
     const base = this.geometry(s.page),
       margin = this.gaps ? 24 : 0,
       gap = this.gaps ? 16 : 0;
     let scale = Number(s.zoom);
     if (s.zoom === "width")
       scale =
-        (host.clientWidth - margin * 2 - (facing ? gap : 0)) /
+        (width - margin * 2 - (facing ? gap : 0)) /
         (base.w * (facing ? 2 : 1));
     if (s.zoom === "fit")
       scale = Math.min(
-        (host.clientWidth - margin * 2 - (facing ? gap : 0)) /
+        (width - margin * 2 - (facing ? gap : 0)) /
           (base.w * (facing ? 2 : 1)),
-        (host.clientHeight - margin * 2) / base.h,
+        (height - margin * 2) / base.h,
       );
     scale = Math.max(0.1, Math.min(12, scale || 1));
     s.scale = scale;
@@ -236,54 +322,62 @@ export class PageSurface {
       this.settings.quality || 2,
       s.rotation,
       this.viewRotation,
-      single ? s.page : 0,
+      single ? (facing ? spread(s.page) : s.page) : 0,
     ]);
-    const key = `${renderKey}|${host.clientWidth}x${host.clientHeight}`;
-    if (key !== this.signature) {
+    const key = `${renderKey}|${width}x${height}`;
+    const changed = key !== this.signature;
+    if (changed) {
       const needsRerender = !this.signature || renderKey !== this.renderSignature;
       this.signature = key;
       this.renderSignature = renderKey;
       if (needsRerender) this.cancel(true);
-      const spread = (p) => this.cover ? Math.floor(p / 2) : Math.floor((p - 1) / 2);
       let firstPage = single ? s.page : 1;
       let lastPage = single ? s.page : s.info.pageCount;
       if (this.layout === "two") {
         if (firstPage > 1 && spread(firstPage - 1) === spread(s.page)) firstPage--;
         if (lastPage < s.info.pageCount && spread(lastPage + 1) === spread(s.page)) lastPage++;
       }
-      const rows = [];
-      for (let page = firstPage; page <= lastPage; page++) {
-        let row = rows.at(-1);
-        if (!row || !facing || spread(row[0]) !== spread(page))
-          rows.push((row = []));
-        row.push(page);
+      // Zoom and splitter drags change geometry, not page membership. Keep
+      // the page index and write each box once; mounted entries hold copies.
+      const count = lastPage - firstPage + 1;
+      if (this.boxes?.length !== count || this.boxes[0]?.page !== firstPage) {
+        this.boxes = new Array(count);
+        this.boxByPage = new Map();
+        for (let i = 0; i < count; i++) {
+          const page = firstPage + i;
+          const b = {page, rowEnd: 0, x: 0, y: 0, w: 0, h: 0};
+          this.boxes[i] = b;
+          this.boxByPage.set(page, b);
+        }
       }
-      this.boxes = [];
-      this.boxByPage = new Map();
       let y = margin,
         x = margin,
-        totalW = host.clientWidth,
-        totalH = host.clientHeight;
-      for (const row of rows) {
-        const sizes = row.map((p) => this.geometry(p)),
-          w =
-            sizes.reduce((v, b) => v + b.w * scale, 0) + gap * (row.length - 1),
-          h = Math.max(...sizes.map((b) => b.h * scale));
-        let xx = horizontal ? x : Math.max(margin, (host.clientWidth - w) / 2);
-        for (let i = 0; i < row.length; i++) {
-          const b = {
-            page: row[i],
-            rowEnd: horizontal ? x + w : y + h,
-            x: xx,
-            y: horizontal ? margin : y,
-            w: sizes[i].w * scale,
-            h: sizes[i].h * scale,
-          };
-          this.boxes.push(b);
-          this.boxByPage.set(b.page, b);
-          xx += b.w + gap;
-          totalW = Math.max(totalW, xx - gap + margin);
+        totalW = width,
+        totalH = height;
+      for (let i = 0; i < count;) {
+        const left = this.boxes[i++];
+        const pair = facing && i < count && spread(left.page) === spread(left.page + 1);
+        const right = pair ? this.boxes[i++] : null;
+        const a = this.geometry(left.page);
+        left.w = a.w * scale;
+        left.h = a.h * scale;
+        let w = left.w, h = left.h;
+        if (right) {
+          const b = this.geometry(right.page);
+          right.w = b.w * scale;
+          right.h = b.h * scale;
+          w += right.w + gap;
+          h = Math.max(h, right.h);
         }
+        left.x = horizontal ? x : Math.max(margin, (width - w) / 2);
+        left.y = y;
+        left.rowEnd = horizontal ? x + w : y + h;
+        if (right) {
+          right.x = left.x + left.w + gap;
+          right.y = y;
+          right.rowEnd = left.rowEnd;
+        }
+        totalW = Math.max(totalW, left.x + w + margin);
         if (horizontal) {
           x += w + gap;
           totalH = Math.max(totalH, h + 2 * margin);
@@ -292,15 +386,14 @@ export class PageSurface {
           totalH = Math.max(totalH, y - gap + margin);
         }
       }
-      this.stage.style.width = totalW + "px";
-      this.stage.style.height = totalH + "px";
+      this.virtualX = virtualAxis(host, totalW, true);
+      this.virtualY = virtualAxis(host, totalH);
+      this.stage.style.width = Math.min(totalW, MAX_SCROLL_LENGTH) + "px";
+      this.stage.style.height = Math.min(totalH, MAX_SCROLL_LENGTH) + "px";
+      this.stage.style.overflow = this.virtualX || this.virtualY ? "clip" : "";
       // Boxes are laid out in page order along one axis; updateVisible()
       // binary-searches that axis instead of scanning every page per frame.
       this.boxAxis = horizontal ? "x" : "y";
-      this.boxExtent = this.boxes.reduce(
-        (v, b) => Math.max(v, horizontal ? b.w : b.h),
-        0,
-      );
       if (!needsRerender) {
         // Viewport resized without changing render scale/layout: reposition
         // mounted pages in place without discarding or re-rendering canvases.
@@ -312,8 +405,6 @@ export class PageSurface {
             continue;
           }
           e.b = { ...b };
-          e.shell.style.left = b.x + "px";
-          e.shell.style.top = b.y + "px";
         }
       }
     }
@@ -324,12 +415,11 @@ export class PageSurface {
         this.fallback.delete(p);
         continue;
       }
-      e.shell.style.left = b.x + "px";
-      e.shell.style.top = b.y + "px";
       e.shell.style.transformOrigin = "0 0";
       e.shell.style.transform = `scale(${b.w / e.b.w},${b.h / e.b.h})`;
     }
     this.restoreAnchor(anchor);
+    this.positionPages(changed);
     if (render) await this.update();
   }
   schedule() {
@@ -344,7 +434,20 @@ export class PageSurface {
   async update(force = true) {
     if (force) this.forceActivate = true;
     this.updateAgain = true;
-    if (this.updatePromise) return this.updatePromise;
+    if (this.updatePromise) {
+      // A scrollbar jump can otherwise sit behind an expensive, obsolete
+      // page fetch, render or text-layer pass. Preserve nearby prefetches.
+      const pending = this.pendingPage, entry = this.entries.get(pending);
+      if (entry && !(this.navigating && pending === this.s.page) && !this.isEditing(pending)) {
+        const {clientWidth: w, clientHeight: h} = this.host;
+        const x = this.scrollLeft, y = this.scrollTop;
+        if (!intersects(entry.b, x - 150, y - h * 0.65, w + 300, h * 2.3)) {
+          this.dispose(entry);
+          this.entries.delete(pending);
+        }
+      }
+      return this.updatePromise;
+    }
     this.updatePromise = (async () => {
       while (this.updateAgain) {
         this.updateAgain = false;
@@ -357,35 +460,25 @@ export class PageSurface {
       this.updatePromise = null;
     }
   }
-  async updateVisible() {
-    if (!this.boxes.length) return;
-    const { host } = this,
-      x = host.scrollLeft,
-      y = host.scrollTop,
-      w = host.clientWidth,
-      h = host.clientHeight;
-    const near = (b) =>
-      b.x + b.w > x - 150 &&
-      b.x < x + w + 150 &&
-      b.y + b.h > y - h * 0.65 &&
-      b.y < y + h * 1.65;
+  isEditing(page) {
+    return this.s.flowEdit?.editing && this.s.flowEdit.page === page;
+  }
+  boxesIn(x, y, w, h) {
     const boxes = this.boxes,
       axis = this.boxAxis || "y",
-      low = axis === "x" ? x - 150 : y - h * 0.65,
-      high = axis === "x" ? x + w + 150 : y + h * 1.65,
-      extent = this.boxExtent ?? Infinity;
-    // First box whose leading edge could still reach the window.
-    let lo = 0,
-      hi = boxes.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      if (boxes[mid][axis] + extent > low) hi = mid;
-      else lo = mid + 1;
-    }
+      low = axis === "x" ? x : y,
+      high = axis === "x" ? x + w : y + h;
     const candidates = [];
-    for (let i = lo; i < boxes.length && boxes[i][axis] < high; i++)
-      if (near(boxes[i])) candidates.push(boxes[i]);
-    const wanted = candidates
+    for (let i = firstRowAt(boxes, low); i < boxes.length && boxes[i][axis] < high; i++)
+      if (intersects(boxes[i], x, y, w, h)) candidates.push(boxes[i]);
+    return candidates;
+  }
+  async updateVisible() {
+    if (!this.boxes.length) return;
+    this.positionPages();
+    const {clientWidth: w, clientHeight: h} = this.host;
+    const x = this.scrollLeft, y = this.scrollTop;
+    const wanted = this.boxesIn(x - 150, y - h * 0.65, w + 300, h * 2.3)
       .sort(
         (a, b) =>
           this.distance(a, x + w / 2, y + h / 2) -
@@ -413,11 +506,16 @@ export class PageSurface {
     // Sequential render prioritizes center; already running work is shared by its promise.
     const epoch = this.epoch;
     for (const b of wanted) {
-      if (epoch !== this.epoch) return;
-      await this.ensure(b);
-      this.scheduleTiles();
+      if (epoch !== this.epoch || this.updateAgain) return;
+      const promise = this.ensure(b);
+      this.pendingPage = b.page;
+      try {
+        await promise;
+      } finally {
+        this.pendingPage = null;
+      }
     }
-    if (epoch !== this.epoch) return;
+    if (epoch !== this.epoch || this.updateAgain) return;
     const visible = wanted.filter(
       (b) => this.distance(b, x + w / 2, y + h / 2) === 0,
     );
@@ -437,7 +535,7 @@ export class PageSurface {
     const shell = document.createElement("div");
     shell.className = "pdf-page";
     shell.dataset.page = b.page;
-    shell.style.cssText = `left:${b.x}px;top:${b.y}px;width:${b.w}px;height:${b.h}px;--scale-factor:${this.s.scale};--total-scale-factor:${this.s.scale};--user-unit:1`;
+    shell.style.cssText = `left:${b.x - this.originX}px;top:${b.y - this.originY}px;width:${b.w}px;height:${b.h}px;--scale-factor:${this.s.scale};--total-scale-factor:${this.s.scale};--user-unit:1`;
     const canvas = document.createElement("canvas"),
       text = document.createElement("div"),
       marks = document.createElement("div"),
@@ -470,7 +568,8 @@ export class PageSurface {
     this.entries.set(b.page, e);
     const pdf = this.s.pdf,
       scale = this.s.scale;
-    e.promise = (async () => {
+    const interrupted = new Promise(resolve => { e.interrupt = resolve; });
+    const rendering = (async () => {
       const p = await pdf.getPage(b.page);
       if (e.cancelled) return;
       e.page = p;
@@ -481,10 +580,9 @@ export class PageSurface {
         e.viewport.scale * e.viewport.userUnit,
       );
       const vp = e.viewport,
-        ratio = Math.min(
-          devicePixelRatio || 1,
-          this.settings.quality || 2,
-          Math.sqrt(6000000 / (vp.width * vp.height)),
+        ratio = boundedCanvasScale(
+          vp.width, vp.height,
+          Math.min(devicePixelRatio || 1, this.settings.quality || 2),
         );
       e.ratio = ratio;
       e.lastUsed = performance.now();
@@ -492,7 +590,12 @@ export class PageSurface {
       canvas.height = Math.max(1, Math.ceil(vp.height * ratio));
       canvas.style.width = vp.width + "px";
       canvas.style.height = vp.height + "px";
+      // A prepared tab can get just one animation frame per second on
+      // Windows. Keep the screen intent (fonts, layers and annotations)
+      // while letting this isolated renderer run the first paint off-clock.
+      const preparing = document.body.classList.contains("inactive-document-view");
       e.task = p.render({
+        useRequestAnimationFrame: !preparing,
         canvasContext: canvas.getContext("2d", { alpha: false }),
         viewport: vp,
         transform: ratio !== 1 ? [ratio, 0, 0, ratio, 0, 0] : null,
@@ -525,13 +628,14 @@ export class PageSurface {
         viewport: vp,
       });
       await e.textTask.render();
-      this.textSelection.schedule();
       if (e.cancelled) return;
+      this.textSelection.schedule();
       shell.dataset.ready = "true";
     })().catch((err) => {
       if (!e.cancelled && err.name !== "RenderingCancelledException")
         this.onError(err);
     });
+    e.promise = Promise.race([rendering, interrupted]).finally(() => { e.interrupt = null; });
     return e.promise;
   }
   scheduleTiles() {
@@ -553,25 +657,31 @@ export class PageSurface {
       }
     }, 16);
   }
+  canvasBytes() {
+    let bytes = 0;
+    for (const e of this.entries.values()) bytes += entryBytes(e);
+    for (const e of this.fallback.values()) bytes += entryBytes(e);
+    return bytes;
+  }
   async renderTiles(serial) {
     const ratio = Math.min(devicePixelRatio || 1, this.settings.quality || 2),
       size = 512,
+      budget = 128 * 1024 * 1024,
       h = this.host;
     const desired = [],
       visibleKeys = new Map();
-    const vx = h.scrollLeft,
-      vy = h.scrollTop,
+    const vx = this.scrollLeft,
+      vy = this.scrollTop,
       vw = h.clientWidth,
       vh = h.clientHeight;
     for (const e of this.entries.values()) {
-      if (!e.page || e.cancelled || !e.viewport || !e.ratio) continue;
+      if (e.cancelled || e.shell.dataset.ready !== "true") continue;
       const b = e.b,
         v = e.viewport;
-      const visible =
-        b.x + b.w > vx && b.x < vx + vw && b.y + b.h > vy && b.y < vy + vh;
+      const visible = intersects(b, vx, vy, vw, vh);
       if (visible) e.lastUsed = performance.now();
       if (e.ratio >= ratio - 0.001) {
-        e.shell.dataset.sharp = "true";
+        if (!e.shell.dataset.sharp) e.shell.dataset.sharp = "true";
         continue;
       }
       const keys = new Set();
@@ -627,8 +737,9 @@ export class PageSurface {
       // Scroll updates reprioritize after the current tile, without discarding completed work.
       if (this.tilesAgain) break;
       const w = Math.min(size, v.width - x),
-        hh = Math.min(size, v.height - y),
-        c = document.createElement("canvas");
+        hh = Math.min(size, v.height - y);
+      if (q.priority && this.canvasBytes() + Math.ceil(w * ratio) * Math.ceil(hh * ratio) * 4 > budget) break;
+      const c = document.createElement("canvas");
       c.width = Math.ceil(w * ratio);
       c.height = Math.ceil(hh * ratio);
       c.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${hh}px`;
@@ -657,8 +768,14 @@ export class PageSurface {
         if (err.name !== "RenderingCancelledException") throw err;
       }
     }
+    // A canceled tile can finish after the next zoom has installed its own
+    // fallback. Never evict that fallback using an obsolete visibility map.
+    if (serial !== this.tileSerial) return;
     for (const [e, keys] of visibleKeys) {
-      if (keys.size && [...keys].every((key) => e.tiles.get(key)?.ready)) {
+      if (e.cancelled) continue;
+      // Once a page leaves the viewport, its current base render suffices
+      // for prefetch. Retaining a second full-size fallback wastes memory.
+      if ([...keys].every((key) => e.tiles.get(key)?.ready)) {
         const old = this.fallback.get(e.b.page);
         if (old) {
           this.dispose(old);
@@ -666,47 +783,37 @@ export class PageSurface {
         }
         e.canvas.style.opacity = "1";
         e.shell.style.background = "white";
-        e.shell.dataset.sharp = "true";
+        if (keys.size && !e.shell.dataset.sharp) e.shell.dataset.sharp = "true";
       }
     }
     // Byte-based LRU includes base canvases, tiles and fallback canvases, not just a page count.
-    const memory = (e) =>
-      e.canvas.width * e.canvas.height * 4 +
-      [...e.tiles.values()].reduce(
-        (n, t) => n + t.canvas.width * t.canvas.height * 4,
-        0,
-      );
-    let bytes = [...this.entries.values(), ...this.fallback.values()].reduce(
-      (n, e) => n + memory(e),
-      0,
-    );
-    const budget = 128 * 1024 * 1024;
-    const offscreen = [...this.entries.values()]
-      .filter(
-        (e) =>
-          e.b.x + e.b.w <= vx ||
-          e.b.x >= vx + vw ||
-          e.b.y + e.b.h <= vy ||
-          e.b.y >= vy + vh,
-      )
-      .sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
-    for (const e of offscreen) {
-      if (bytes <= budget) break;
-      bytes -= memory(e);
-      this.dispose(e);
-      this.entries.delete(e.b.page);
+    let bytes = this.canvasBytes();
+    if (bytes > budget) {
+      // Prefer dropping old high-resolution tiles to discarding whole text
+      // layers and base renders. Never unmount the page being edited.
+      const stale = [];
+      for (const e of this.entries.values())
+        for (const [key, t] of e.tiles)
+          if (!visibleKeys.get(e)?.has(key) && t.ready) stale.push({ e, key, t });
+      stale.sort((a, b) => a.t.lastUsed - b.t.lastUsed);
+      for (const { e, key, t } of stale) {
+        if (bytes <= budget) break;
+        bytes -= t.canvas.width * t.canvas.height * 4;
+        t.canvas.remove();
+        t.canvas.width = 0;
+        e.tiles.delete(key);
+      }
     }
-    const stale = [];
-    for (const e of this.entries.values())
-      for (const [key, t] of e.tiles)
-        if (!visibleKeys.get(e)?.has(key) && t.ready) stale.push({ e, key, t });
-    stale.sort((a, b) => a.t.lastUsed - b.t.lastUsed);
-    for (const { e, key, t } of stale) {
-      if (bytes <= budget) break;
-      bytes -= t.canvas.width * t.canvas.height * 4;
-      t.canvas.remove();
-      t.canvas.width = 0;
-      e.tiles.delete(key);
+    if (bytes > budget) {
+      const offscreen = [...this.entries.values()]
+        .filter(e => !this.isEditing(e.b.page) && !intersects(e.b, vx, vy, vw, vh))
+        .sort((a, b) => (a.lastUsed || 0) - (b.lastUsed || 0));
+      for (const e of offscreen) {
+        if (bytes <= budget) break;
+        bytes -= entryBytes(e);
+        this.dispose(e);
+        this.entries.delete(e.b.page);
+      }
     }
     this.tileBytes = [...this.entries.values()].reduce(
       (n, e) =>
@@ -755,8 +862,8 @@ export class PageSurface {
     this.onActive(e);
   }
   context() {
-    const {host}=this,x=host.scrollLeft,y=host.scrollTop,w=host.clientWidth,h=host.clientHeight;
-    const visible=this.boxes.map(b=>{
+    const {host}=this,x=this.scrollLeft,y=this.scrollTop,w=host.clientWidth,h=host.clientHeight;
+    const visible=this.boxesIn(x,y,w,h).map(b=>{
       const left=Math.max(x,b.x),top=Math.max(y,b.y),right=Math.min(x+w,b.x+b.w),bottom=Math.min(y+h,b.y+b.h);
       return {page:b.page,region:[(left-b.x)/b.w,(top-b.y)/b.h,(right-left)/b.w,(bottom-top)/b.h],area:Math.max(0,right-left)*Math.max(0,bottom-top)};
     }).filter(b=>b.area>0).sort((a,b)=>b.area-a.area);
@@ -781,14 +888,16 @@ export class PageSurface {
       else if(['FitV','FitBV'].includes(target?.mode))point=vp.convertToViewportPoint(a[0]??v[0],v[3]);
       else if(target?.mode==='FitR'){const r=vp.convertToViewportRectangle(a);point=[Math.min(r[0],r[2]),Math.min(r[1],r[3])];}
       this.marker=point?{page,point,native:vp.convertToPdfPoint(...point)}:null;
-      this.host.scrollLeft=Math.max(0,b.x+(point?.[0]||0)-(point?16:24));
-      this.host.scrollTop=Math.max(0,b.y+(point?.[1]||0)-(point?16:0));
+      this.scrollLeft=Math.max(0,b.x+(point?.[0]||0)-(point?16:24));
+      this.scrollTop=Math.max(0,b.y+(point?.[1]||0)-(point?16:0));
+      this.positionPages();
       await this.ensure(b);if(nav!==this.navigation)return;
       await this.update();if(nav===this.navigation)this.activate(page);
     }finally{if(this.navigating===nav)this.navigating=null;}
   }
   async zoom(value, cx, cy) {
     this.navigation++;
+    this.navigating = null;
     const a = this.capture(cx, cy);
     this.s.zoom = value;
     await this.refresh(a);
@@ -822,15 +931,22 @@ export class PageSurface {
     const delta=scrollDelta(e,this.settings.wheelLines||3);
     if (e.shiftKey) {
       e.preventDefault();
-      this.host.scrollLeft += delta || e.deltaX;
+      this.scrollLeft += delta || e.deltaX;
       return;
     }
     if (this.layout === "horizontal" && !e.deltaX) {
       e.preventDefault();
-      this.host.scrollLeft += delta;
+      this.scrollLeft += delta;
       return;
     }
-    if (!["single", "two"].includes(this.layout)) {if(delta!==e.deltaY){e.preventDefault();this.host.scrollTop+=delta;}return;}
+    if (!["single", "two"].includes(this.layout)) {
+      if (delta !== e.deltaY || this.virtualY || this.virtualX) {
+        e.preventDefault();
+        this.scrollTop += delta;
+        if (e.deltaX) this.scrollLeft += e.deltaX;
+      }
+      return;
+    }
     const down = e.deltaY > 0,
       at = down
         ? this.host.scrollTop + this.host.clientHeight >=
@@ -860,8 +976,8 @@ export class PageSurface {
           if (dir < 0) h.scrollTop = h.scrollHeight;
         },
       );
-    if (this.layout === "horizontal") h.scrollLeft += dir * h.clientWidth * 0.9;
-    else h.scrollTop += dir * h.clientHeight * 0.9;
+    if (this.layout === "horizontal") this.scrollLeft += dir * h.clientWidth * 0.9;
+    else this.scrollTop += dir * h.clientHeight * 0.9;
   }
   point() {
     const e = this.entries.get(this.s.page);

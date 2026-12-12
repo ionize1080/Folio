@@ -1,7 +1,28 @@
 import { icon } from "./icons.mjs";
 import { t } from "./i18n.mjs";
 
-export function installCommandPalette({ S, actions, guarded, toast }) {
+// A bounded projection keeps even a six-figure outline out of the DOM.
+// All labels, including bookmark titles, are inserted as text below.
+export function navigationMatches(query, nodes, pageCount, limit = 60) {
+  const input = query.trim();
+  if (/^[0-9]+$/.test(input)) {
+    const page = Number(input);
+    return page >= 1 && page <= pageCount ? [{ page }] : [];
+  }
+  if (!input.startsWith("#")) return null;
+  const words = input.slice(1).toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = [];
+  for (const node of nodes) {
+    if (!node.target?.page) continue;
+    const label = node.title.toLowerCase();
+    if (!words.every(word => label.includes(word))) continue;
+    matches.push({ page: node.target.page, node });
+    if (matches.length >= limit) break;
+  }
+  return matches;
+}
+
+export function installCommandPalette({ S, actions, guarded, goPage, goBookmark, settings }) {
   let dialog = null;
 
   function collectCommands() {
@@ -17,7 +38,7 @@ export function installCommandPalette({ S, actions, guarded, toast }) {
         label,
         group,
         run,
-        shortcut,
+        shortcut: settings.shortcuts[id] ?? shortcut,
         doc,
         symbol,
         search: `${label} ${localLabel} ${group} ${localGroup} ${id} ${keywords}`.toLowerCase(),
@@ -40,6 +61,10 @@ export function installCommandPalette({ S, actions, guarded, toast }) {
     add("toggle-thumbnails", "页面缩略图", "阅读", () => actions["toggle-thumbnails"]?.(), { shortcut: "Ctrl+T", symbol: "thumbs", keywords: "thumbnails sidebar pages preview" });
     add("toggle-bookmarks", "切换书签侧栏", "阅读", () => actions["toggle-bookmarks"]?.(), { shortcut: "Ctrl+B", symbol: "bookmark", keywords: "sidebar outline" });
     add("toggle-inspector", "切换属性侧栏", "阅读", () => actions["toggle-inspector"]?.(), { shortcut: "Ctrl+`", symbol: "sidebar-right", keywords: "inspector properties" });
+    add("focus-reading", "专注阅读", "阅读", () => actions["focus-reading"](), { shortcut: "F8", doc: true, symbol: "expand", keywords: "focus reading" });
+    add("recover", "恢复草稿", "文件", () => actions.recover(), { symbol: "history", keywords: "restore recover drafts" });
+    add("office-import", "文件转 PDF", "文件", clickEl("#office-import"), { symbol: "file", keywords: "office convert word" });
+    add("web-pdf", "网页转 PDF", "文件", clickEl("#web-pdf"), { symbol: "globe", keywords: "web html" });
     add("theme", "切换明暗外观", "视图", () => actions.theme?.(), { symbol: "sun", keywords: "dark light theme mode" });
     add("tone-default", "页面色调：原色纸张", "视图", () => actions["page-tone"]?.("default"), { symbol: "book", keywords: "tone white paper" });
     add("tone-warm", "页面色调：暖色护眼纸", "视图", () => actions["page-tone"]?.("warm"), { symbol: "book", keywords: "tone warm sepia eye care" });
@@ -78,7 +103,9 @@ export function installCommandPalette({ S, actions, guarded, toast }) {
     add("settings", "偏好设置", "设置", () => actions.settings?.(), { shortcut: "Ctrl+K", symbol: "settings", keywords: "settings preferences" });
     add("shortcuts", "自定义快捷键", "设置", () => actions.shortcuts?.(), { symbol: "sliders", keywords: "shortcuts keybindings" });
 
-    return items.filter((item) => !item.doc || !!S.pdf);
+    const desktopOnly = new Set(["print", "office-import", "web-pdf", "font-tools", "ai", "document-assembly", "photo-studio", "vector-studio", "save-project", "export-word", "export-excel", "document-utilities", "page-organizer", "insert-blank-page"]);
+    return items.filter(item => (!item.doc || S.pdf) && (!desktopOnly.has(item.id) || window.desktop?.aiOpen)
+      && (item.id !== "focus-reading" || !document.querySelector('[data-action="focus-reading"]').hidden));
   }
 
   function openPalette() {
@@ -88,85 +115,96 @@ export function installCommandPalette({ S, actions, guarded, toast }) {
     dialog = document.createElement("dialog");
     dialog.className = "command-palette-dialog";
     dialog.setAttribute("aria-label", "命令面板");
-    dialog.innerHTML = `<div class="cmd-search">${icon("search")}<input type="search" id="cmd-input" placeholder="输入命令名称、功能或关键词…" autocomplete="off" aria-label="搜索命令"><kbd>Esc</kbd></div><div class="cmd-list" role="listbox" aria-label="匹配命令"></div><div class="cmd-foot"><span>↑ ↓ 选择</span><span>Enter 执行</span><span>Ctrl+Shift+P 打开命令面板</span></div>`;
+    dialog.innerHTML = `<div class="cmd-search">${icon("search")}<input type="search" id="cmd-input" role="combobox"
+      aria-autocomplete="list" aria-controls="cmd-list" aria-expanded="true" autocomplete="off" aria-label="搜索命令"><kbd>Esc</kbd></div>
+      <div id="cmd-list" class="cmd-list" role="listbox" aria-label="匹配命令"></div>
+      <div class="cmd-foot"><span>↑ ↓ 选择</span><span>Enter 执行</span><span role="status"></span></div>`;
     document.body.append(dialog);
-    dialog.showModal();
-
     const input = dialog.querySelector("#cmd-input");
-    const listEl = dialog.querySelector(".cmd-list");
-    let matches = all;
-    let active = 0;
-
+    const list = dialog.querySelector(".cmd-list");
+    const status = dialog.querySelector('[role="status"]');
+    input.placeholder = S.pdf ? "查找命令，输入页码或 #书签标题" : "输入命令名称、功能或关键词…";
+    let matches = [], active = -1;
+    function select(index, scroll = true) {
+      if (!matches.length || active === index) return;
+      list.children[active]?.setAttribute("aria-selected", "false");
+      active = (index + matches.length) % matches.length;
+      const option = list.children[active];
+      option.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", option.id);
+      if (scroll) option.scrollIntoView({ block: "nearest" });
+    }
     function render() {
-      const q = input.value.trim().toLowerCase();
-      const terms = q ? q.split(/\s+/) : [];
-      matches = !terms.length ? all : all.filter((item) => terms.every((term) => item.search.includes(term)));
-      active = Math.max(0, Math.min(active, matches.length - 1));
-      if (!matches.length) {
-        listEl.innerHTML = `<p class="cmd-empty">没有找到匹配的命令</p>`;
-        return;
+      const query = input.value.trim().toLowerCase();
+      const navigation = S.pdf ? navigationMatches(query, S.nodes, S.info.pageCount, 61) : null;
+      if (navigation) {
+        matches = navigation.slice(0, 60).map(({ page, node }) => ({
+          symbol: node ? "bookmark" : "page-target",
+          label: node ? node.title : t("转到第 {0} 页", [page]),
+          group: node ? "p. " + page : t("阅读"),
+          run: () => node ? goBookmark(node) : goPage(page),
+        }));
+      } else {
+        const terms = query.split(/\s+/);
+        matches = all.filter(item => terms.every(term => item.search.includes(term)));
       }
+      active = -1;
+      input.removeAttribute("aria-activedescendant");
+      status.textContent = !matches.length ? "没有匹配项" : navigation?.length > 60
+        ? "输入更具体的书签标题可缩小范围"
+        : S.pdf ? "输入页码或 # 查找书签" : "Ctrl+Shift+P 打开命令面板";
       const frag = document.createDocumentFragment();
       matches.forEach((item, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cmd-item";
-        btn.setAttribute("role", "option");
-        btn.setAttribute("aria-selected", String(idx === active));
-        btn.dataset.idx = idx;
-        btn.innerHTML = `${icon(item.symbol)}<span class="cmd-label">${item.label}</span><span class="cmd-group">${item.group}</span>${item.shortcut ? `<kbd>${item.shortcut}</kbd>` : ""}`;
-        btn.onmouseenter = () => {
-          if (active !== idx) {
-            listEl.children[active]?.setAttribute("aria-selected", "false");
-            active = idx;
-            btn.setAttribute("aria-selected", "true");
-          }
-        };
-        btn.onclick = () => execute(idx);
-        frag.append(btn);
+        const option = document.createElement("div");
+        option.id = "cmd-result-" + idx;
+        option.className = "cmd-item";
+        option.setAttribute("role", "option");
+        option.setAttribute("aria-selected", "false");
+        option.translate = false;
+        option.dataset.idx = idx;
+        option.innerHTML = icon(item.symbol) + '<span class="cmd-label"></span><span class="cmd-group"></span>';
+        option.querySelector(".cmd-label").textContent = navigation ? item.label : t(item.label);
+        option.querySelector(".cmd-group").textContent = navigation ? item.group : t(item.group);
+        if (item.shortcut) {
+          const shortcut = document.createElement("kbd");
+          shortcut.textContent = item.shortcut;
+          option.append(shortcut);
+        }
+        frag.append(option);
       });
-      listEl.replaceChildren(frag);
-      listEl.children[active]?.scrollIntoView({ block: "nearest" });
+      list.replaceChildren(frag);
+      list.scrollTop = 0;
+      select(0, false);
     }
-
     function execute(idx) {
       const item = matches[idx];
-      if (!item) return;
+      if (!item || S.busy) return;
       closePalette();
-      guarded(async () => {
-        await item.run();
-      });
+      guarded(item.run);
     }
-
-    input.oninput = () => { active = 0; render(); };
-    dialog.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        if (!matches.length) return;
-        listEl.children[active]?.setAttribute("aria-selected", "false");
-        active = (active + 1) % matches.length;
-        listEl.children[active]?.setAttribute("aria-selected", "true");
-        listEl.children[active]?.scrollIntoView({ block: "nearest" });
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        if (!matches.length) return;
-        listEl.children[active]?.setAttribute("aria-selected", "false");
-        active = (active - 1 + matches.length) % matches.length;
-        listEl.children[active]?.setAttribute("aria-selected", "true");
-        listEl.children[active]?.scrollIntoView({ block: "nearest" });
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        execute(active);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        closePalette();
-      }
+    list.onmousemove = e => {
+      const option = e.target.closest("[data-idx]");
+      if (option && (e.movementX || e.movementY)) select(+option.dataset.idx, false);
+    };
+    list.onclick = e => {
+      const option = e.target.closest("[data-idx]");
+      if (option) execute(+option.dataset.idx);
+    };
+    input.oninput = e => { if (!e.isComposing) render(); };
+    input.oncompositionend = render;
+    dialog.addEventListener("keydown", e => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!["ArrowDown", "ArrowUp", "Enter", "Escape"].includes(e.key)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "ArrowDown") select(active + 1);
+      if (e.key === "ArrowUp") select(active - 1);
+      if (e.key === "Enter") execute(active);
+      if (e.key === "Escape") closePalette();
     });
-    dialog.addEventListener("click", (e) => {
-      if (e.target === dialog) closePalette();
-    });
-    dialog.oncancel = (e) => { e.preventDefault(); closePalette(); };
-
+    dialog.addEventListener("click", e => { if (e.target === dialog) closePalette(); });
+    dialog.oncancel = e => { e.preventDefault(); closePalette(); };
+    dialog.showModal();
     render();
     input.focus();
   }
@@ -188,5 +226,8 @@ export function installCommandPalette({ S, actions, guarded, toast }) {
     }
   });
 
+  for (const trigger of document.querySelectorAll("[data-command-palette]")) {
+    trigger.addEventListener("click", openPalette);
+  }
   return { open: openPalette, close: closePalette };
 }

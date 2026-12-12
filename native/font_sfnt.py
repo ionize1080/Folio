@@ -6,12 +6,17 @@ Keep PDF character/CID/GID maps separate from the Unicode cmap built for editing
 import math
 import struct
 import hashlib
+from collections import OrderedDict
 
 MAGIC = (b'\0\1\0\0', b'OTTO', b'true')
+_validated_outlines = OrderedDict()
+_MAX_OUTLINES = 64
 
 def checksum(data):
-    data += b'\0' * (-len(data) % 4)
-    return sum(struct.unpack('>%dI' % (len(data) // 4), data)) & 0xffffffff
+    # Sum byte columns as big-endian words, implicitly padding the last word
+    # with zeros. Avoid a Python tuple of millions of integers for CJK fonts.
+    return ((sum(data[0::4]) << 24) + (sum(data[1::4]) << 16) +
+            (sum(data[2::4]) << 8) + sum(data[3::4])) & 0xffffffff
 
 def tables(blob):
     if len(blob) < 12 or blob[:4] not in MAGIC:
@@ -33,13 +38,18 @@ def build(version, parts):
         raise ValueError('字体 head 表无效')
     parts[b'head'] = parts[b'head'][:8] + b'\0'*4 + parts[b'head'][12:]
     n = len(parts); power = 1 << (n.bit_length()-1); offset = 12+16*n
-    directory = []; chunks = []; head = None
+    directory = []; chunks = []; head = None; table_sum = 0
     for tag, data in sorted(parts.items()):
-        directory.append(struct.pack('>4sIII', tag, checksum(data), offset, len(data)))
+        value = checksum(data)
+        table_sum += value
+        directory.append(struct.pack('>4sIII', tag, value, offset, len(data)))
         if tag == b'head': head = offset
         padded = data + b'\0'*(-len(data) % 4); chunks.append(padded); offset += len(padded)
-    out = bytearray(version + struct.pack('>HHHH', n, power*16, int(math.log2(power)), n*16-power*16) + b''.join(directory) + b''.join(chunks))
-    struct.pack_into('>I', out, head+8, (0xb1b0afba-checksum(bytes(out))) & 0xffffffff)
+    header = version + struct.pack('>HHHH', n, power*16, int(math.log2(power)), n*16-power*16) + b''.join(directory)
+    # Every table starts on a 32-bit boundary. Reuse the sums computed for
+    # the directory instead of scanning and copying the entire font again.
+    out = bytearray().join([header, *chunks])
+    struct.pack_into('>I', out, head+8, (0xb1b0afba-checksum(header)-table_sum) & 0xffffffff)
     return bytes(out)
 
 def glyph_flags(parts):
@@ -53,6 +63,14 @@ def glyph_flags(parts):
     short=struct.unpack_from('>h',parts[b'head'],50)[0]==0
     size=2 if short else 4
     if len(parts[b'loca'])<(count+1)*size:raise ValueError('字体 loca 表不完整')
+    # PDF fonts can share outlines while using different Unicode maps and
+    # advances. Only reuse validation of the exact, already-clean glyph bytes.
+    # No font data, glyphs or mutable dictionaries are kept in the cache.
+    shape=(count,short,hashlib.sha256(parts[b'loca']).digest())
+    key=(*shape,hashlib.sha256(parts[b'glyf']).digest())
+    if key in _validated_outlines:
+        _validated_outlines.move_to_end(key)
+        return
     offsets=struct.unpack_from('>'+('H' if short else 'I')*(count+1),parts[b'loca'])
     if short:offsets=[v*2 for v in offsets]
     data=bytearray(parts[b'glyf'])
@@ -77,7 +95,12 @@ def glyph_flags(parts):
             if seen>points:raise ValueError('字体重复点数量无效')
             coordinates+=repeat*((1 if flag&2 else 0 if flag&16 else 2)+(1 if flag&4 else 0 if flag&32 else 2))
         if pos+coordinates>b:raise ValueError('字体字形坐标不完整')
-    parts[b'glyf']=bytes(data)
+    if data!=parts[b'glyf']:
+        parts[b'glyf']=bytes(data)
+        key=(*shape,hashlib.sha256(data).digest())
+    _validated_outlines[key]=None
+    if len(_validated_outlines)>_MAX_OUTLINES:
+        _validated_outlines.popitem(last=False)
 
 def normalize(blob):
     parts = tables(blob)

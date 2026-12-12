@@ -12,7 +12,7 @@ export function installFontTools(){
    +'<div class="ft-presets" role="group" aria-label="样本文字预设">'+SAMPLES.map(([n],i)=>`<button type="button" data-preset="${i}" aria-pressed="${i===0}">${n}</button>`).join('')+'</div>'
    +'<label>样本文字<textarea data-sample rows="2" maxlength="400"></textarea></label>'
    +'<label class="ft-size">预览字号<input type="range" data-size min="12" max="72" value="28"><output data-size-out>28 pt</output></label>'
-   +'<p data-status role="status" aria-live="polite"></p><div class="ft-stage"><img data-image alt="字体样本预览" hidden><p data-empty class="ft-empty">从左侧选择一款字体，立即预览并检查字符覆盖。</p></div><dl data-info translate="no"></dl></section></div>'
+   +'<p data-status role="status" aria-live="polite"></p><div class="ft-stage"><img data-image alt="字体样本预览" hidden><p data-empty class="ft-empty">从左侧选择一款字体，立即预览并检查字符覆盖。</p></div><dl data-info></dl></section></div>'
    +'<footer><span>字体更改通过编辑器应用；AI 可使用相同字体能力</span><button data-close>完成</button></footer>';
   document.body.append(d);d.showModal();let closed=false,serial=0,pserial=0,selection=0,key=null,offset=0,total=0,selected='',first=true,loadingMore=false;
   const q=s=>d.querySelector(s),fontList=q('[data-fonts]'),close=()=>{closed=true;moreObserver?.disconnect();d.close();d.remove();button.focus();};d.querySelectorAll('[data-close]').forEach(b=>b.onclick=close);d.oncancel=e=>{e.preventDefault();close();};
@@ -47,7 +47,16 @@ export function installFontTools(){
     const restricted=!!(info.embeddingFlags&2),badge=q('[data-badge]');badge.hidden=false;badge.textContent=restricted?'受限嵌入':'可嵌入';badge.dataset.state=restricted?'warn':'ok';
     const dl=q('[data-info]');dl.replaceChildren();
     const feats=[...new Set(Object.values(info.features||{}).flat())];
-    for(const [label,value] of [['字体家族',info.family],['字体样式',info.style],['PostScript 名称',info.postScriptName],['字形数',info.glyphs],['Unicode 字符',info.unicodeCharacters],['字体表',info.tables.map(t=>t.tag).join(', ')],['OpenType 特性',feats.join(', ')||'无'],['可变轴',info.axes.map(a=>`${a.tag} ${a.min}–${a.max}`).join(', ')||'无']]){if(value===undefined||value==='')continue;const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=String(value);dl.append(dt,dd);}
+    for(const [label,value] of [['字体家族',info.family],['字体样式',info.style],['PostScript 名称',info.postScriptName],['字形数',info.glyphs],['Unicode 字符',info.unicodeCharacters],['字体表',info.tables.map(t=>t.tag).join(', ')],['OpenType 特性',feats.join(', ')||null],['可变轴',info.axes.map(a=>`${a.tag} ${a.min}–${a.max}`).join(', ')||null]]){
+      if(value===undefined||value==='')continue;
+      const dt=document.createElement('dt'),dd=document.createElement('dd');
+      dt.textContent=label;
+      // The labels and absence indicator belong to Folio. Actual font
+      // metadata may coincide with UI copy and must remain verbatim.
+      if(value!==null)dd.translate=false;
+      dd.textContent=String(value??'无');
+      dl.append(dt,dd);
+    }
    }catch(e){if(!closed&&captured===key&&run===pserial)q('[data-status]').textContent=e.message;}
   };
   fontList.onclick=e=>{const r=e.target.closest('[role=option]');if(r)choose(r.dataset.id);};

@@ -19,7 +19,7 @@ export async function editPlacementOnPage({S,surface,info,apply,done}) {
     if(layer.parentElement!==entry.shell)entry.shell.append(layer);
     const v=entry.viewport;layer.setAttribute('viewBox',`0 0 ${v.width} ${v.height}`);layer.style.width=v.width+'px';layer.style.height=v.height+'px';
     const [a,b,c,d,e,f]=matrix,points=corners.map(([u,w])=>v.convertToViewportPoint(a*u+c*w+e,b*u+d*w+f));
-    shape.setAttribute('points',points.map(p=>p.join(',')).join(' '));if(!located){located=true;shape.scrollIntoView({block:'center',inline:'nearest'});}handles.forEach((h,i)=>{h.setAttribute('cx',points[i][0]);h.setAttribute('cy',points[i][1]);});
+    shape.setAttribute('points',points.map(p=>p.join(',')).join(' '));if(!located){located=true;surface.reveal(shape, "center");}handles.forEach((h,i)=>{h.setAttribute('cx',points[i][0]);h.setAttribute('cy',points[i][1]);});
   }
   const point=e=>{const r=layer.getBoundingClientRect();return surface.entries.get(page).viewport.convertToPdfPoint(e.clientX-r.left,e.clientY-r.top);};
   layer.onpointerdown=e=>{if(busy||e.button!==0||surface.space)return;e.preventDefault();e.stopPropagation();gesture={base:[...matrix],start:point(e),corner:e.target.dataset.corner===undefined?null:corners[Number(e.target.dataset.corner)]};layer.setPointerCapture(e.pointerId);};

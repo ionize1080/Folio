@@ -4,13 +4,13 @@
 
 A local-first PDF workspace for Windows x64, built for **long-document bookmarks, in-page text and image editing, OCR review, and optional Chatbox AI assistance**. The portable package includes its runtime, fonts and models. No separate Python or Node.js installation is needed.
 
-**Folio 2.8.6** keeps the More Tools search field visible and adds adjustable continuous corners in Preferences. Right-click a page, tab or search result for actions on that item. [Release history](docs/HISTORY.md).
+**Folio 2.9.0** lets you add several documents to the current window and click a waiting tab to open it next. Open and Save sit side by side. Press `F8` to hide the ribbon and sidebars, then `Esc` to bring them back. [Release history](docs/HISTORY.md)
 
-[Download the Windows x64 portable ZIP](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-portable-win-x64.zip) · [2.8.6 release notes](docs/RELEASE-2.8.6.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
+[Download the Windows x64 portable ZIP](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-portable-win-x64.zip) · [2.9.0 release notes](docs/RELEASE-2.9.0.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
 
-![The Folio 2.8.4 command palette showing filtered bookmark commands](docs/images/2.8.4/command-palette.webp)
+![Reading a PDF with the bookmark sidebar and page controls in Folio 2.9.0](docs/images/2.9.0/read.png)
 
-Open a PDF, press `Ctrl+Shift+P` and type `bookmark`. Use ↑ or ↓ to select a command and Enter to run it. Try `tone` to change the paper color while reading. [Illustrated feature tour](docs/FEATURES.md) · [Open the demo PDF](docs/examples/Folio-Demo.pdf)
+Open the [demo PDF](docs/examples/Folio-Demo.pdf) and press `Ctrl+Shift+P`. Type `3` to jump to page 3 or `#review` to find a bookmark. Press `Ctrl+Shift+K` to browse tools by category. [Feature tour](docs/FEATURES.md) · [Performance measurements](docs/PERFORMANCE-2.9.0.md)
 
 ## Open your first documents
 
@@ -23,7 +23,7 @@ Open a PDF, press `Ctrl+Shift+P` and type `bookmark`. Use ↑ or ↓ to select a
 
 In **About → Check for updates**, download the update and choose **Install and restart**. To upgrade manually, close Folio, extract the entire new ZIP into a separate folder, launch its `Folio.exe` and check the version in **About**.
 
-The release also includes a [source archive](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-source.zip), [checksums](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-SHA256.txt) and a [validation report](https://github.com/ionize1080/Folio/releases/download/v2.8.6/Folio-PDF-Studio-2.8.6-validation.json).
+The release also includes a [source archive](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-source.zip), [checksums](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-SHA256.txt) and a [validation report](https://github.com/ionize1080/Folio/releases/download/v2.9.0/Folio-PDF-Studio-2.9.0-validation.json).
 
 ## Work with Chatbox
 
