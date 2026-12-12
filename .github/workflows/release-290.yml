@@ -1,0 +1,194 @@
+name: Folio 2.9.0 parallel Windows release
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: folio-release-290
+  cancel-in-progress: false
+
+# Freeze the candidate. Changes to workflow orchestration do not retarget a
+# tested binary or change the source commit recorded in its validation file.
+env:
+  CANDIDATE: c5627dbb10dbe74571715f74366908fc451a14f4
+  ARCHIVE_SHA: 31b3b813d20d34b8a209c365cc77829ec4d55697c8ef7f02984b680f7d0e6ce2
+  ZIP: Folio-PDF-Studio-2.9.0-portable-win-x64.zip
+jobs:
+  packaged:
+    name: Windows ZIP / ${{ matrix.suite }}
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1', '2', '3', '4', '5', '6', documents, navigation, updater]
+    # Draft downloads require write access. Expose the token to the asset
+    # download only. Never pass credentials to a renderer, fixture or test.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          submodules: recursive
+      - name: Retrieve the exact candidate and verify SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force deliverables | Out-Null
+          $zip = Join-Path 'deliverables' $env:ZIP
+          gh release download v2.9.0 --repo ionize1080/Folio --pattern $env:ZIP --dir deliverables
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip).Hash -ne $env:ARCHIVE_SHA) { throw 'Unexpected archive' }
+      - name: Unpack without rebuilding Electron or the document engines
+        shell: pwsh
+        run: |
+          7z x -bd -y -odist "deliverables/$env:ZIP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item -LiteralPath dist/Folio-PDF-Studio -NewName Folio-PDF-Studio-win-x64
+          $base = (Resolve-Path dist/Folio-PDF-Studio-win-x64).Path
+          "FOLIO_EXE=$base\Folio.exe" >> $env:GITHUB_ENV
+          "FOLIO_UPDATE_ZIP=$PWD\deliverables\$env:ZIP" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: ${{ matrix.suite == '2' || matrix.suite == '3' || matrix.suite == '4' }}
+      - name: Prepare isolated editing fixtures
+        if: matrix.suite != 'updater' && matrix.suite != 'documents' && matrix.suite != 'navigation'
+        shell: pwsh
+        run: |
+          native/runtime/python.exe tests/creative-native.py && native/runtime/python.exe tests/page-organization.py && native/runtime/python.exe tests/workflow-250-fixture.py && native/runtime/python.exe tests/image-studio-geometry.py && native/runtime/python.exe tests/pdf-loading-fixtures.py && node --test tests/studio-270.test.mjs && native/runtime/python.exe tests/studio-270-native.py && native/runtime/python.exe tests/save-281-native.py prepare
+      - name: Run original package acceptance group
+        if: matrix.suite != 'updater' && matrix.suite != 'documents' && matrix.suite != 'navigation'
+        run: node scripts/package-shard-283.cjs ${{ matrix.suite }}
+      - name: Concurrent documents, shell forwarding and workspace
+        if: matrix.suite == 'documents'
+        run: node tests/multi-open-290.cjs && node tests/multi-open-290.cjs --split && node tests/shell-open-290.cjs && node tests/workspace-290.cjs
+      - name: Long-document navigation, search and fonts
+        if: matrix.suite == 'navigation'
+        run: node tests/viewer-290.cjs && node tests/find-290.cjs && native/runtime/python.exe tests/font-sfnt-290.py
+      - name: Resource identity, real update and rollback
+        if: matrix.suite == 'updater'
+        run: node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-290-${{ matrix.suite }}
+          path: |
+            tests/output/packaged-*-283.json
+            tests/output/*-290.json
+            tests/output/*-280.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  documents:
+    name: Public PDF / ${{ matrix.suite }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1', '2', '3', '4', incremental, save, bookmarks]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: 'false'
+      - name: Public editing corpus shard
+        if: matrix.suite != 'incremental' && matrix.suite != 'save' && matrix.suite != 'bookmarks'
+        run: native/runtime/python.exe tests/editing-260-public.py --shard ${{ matrix.suite }}
+      - name: Independent readers and incremental save
+        if: matrix.suite == 'incremental'
+        run: native/runtime/python.exe tests/incremental-corpus-270.py prepare && node tests/incremental-corpus-270.mjs && native/runtime/python.exe tests/incremental-corpus-270.py verify && node tests/save-performance-270.mjs
+      - name: Unprotected save and reopen
+        if: matrix.suite == 'save'
+        run: native/runtime/python.exe tests/save-281-native.py prepare && node tests/save-corpus-281.mjs && node tests/save-performance-281.mjs
+      - name: Bookmark destinations after paragraph edits
+        if: matrix.suite == 'bookmarks'
+        run: node tests/bookmark-source-282.mjs && node tests/bookmark-save-282.cjs
+
+  native:
+    name: Native / ${{ matrix.shard }} of 6
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --ignore-scripts
+      - run: python -m pip install PyMuPDF==1.26.6 pypdf==6.10.0 pypdfium2==5.13.0 pikepdf==10.13.0.post1 fonttools==4.61.1 Pillow numpy
+      - run: node scripts/acceptance.mjs native
+        env:
+          FOLIO_TEST_SHARD: ${{ matrix.shard }}/6
+
+  publish:
+    name: Publish verified Windows release
+    needs: [packaged, documents, native]
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify source, CI run, draft and every attachment before publishing
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, subprocess
+          repo = 'ionize1080/Folio'
+          target = os.environ['CANDIDATE']
+          def request(endpoint):
+              return json.loads(subprocess.check_output(['gh','api','repos/'+repo+'/'+endpoint]))
+          ci = request('actions/runs/48987387314')
+          assert ci['head_sha'] == target and ci['conclusion'] == 'success'
+          expected = {
+              os.environ['ZIP']: os.environ['ARCHIVE_SHA'],
+              'Folio-PDF-Studio-2.9.0-source.zip': 'bb633edd2203538a5b591ac627df54e2269104e83d6caa806f49efd07ed8a15f',
+              'Folio-PDF-Studio-2.9.0-validation.json': '00f1c65a8cfaa9a6fdfa621afff06818dfe223691222f3ba8828c5d4e91efcf6',
+              'Folio-PDF-Studio-2.9.0-SHA256.txt': '3a1f1850f3dd789d79c65bd0f38c1354f20ac98f144df4d783405d8f136e68c4',
+          }
+          def verify():
+              release = request('releases/479554602')
+              assert release['tag_name'] == 'v2.9.0' and release['target_commitish'] == target
+              assets = {a['name']:a for a in release['assets']}
+              assert set(assets) == set(expected)
+              for name, sha in expected.items():
+                  assert assets[name]['state'] == 'uploaded' and assets[name]['digest'] == 'sha256:'+sha
+              return release
+          release = verify()
+          if release['draft']:
+              assert request('git/ref/heads/main')['object']['sha'] == os.environ['GITHUB_SHA']
+              subprocess.run(['gh','release','edit','v2.9.0','--repo',repo,'--draft=false','--prerelease=false','--latest'],check=True)
+          release = verify()
+          assert not release['draft'] and not release['prerelease']
+          assert request('git/ref/tags/v2.9.0')['object']['sha'] == target
+          print(release['html_url'])
+          PY
