@@ -1,12 +1,31 @@
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 (async()=>{const {app,page}=await require('./creative-harness.cjs')();try{
+ await app.evaluate(({BrowserWindow})=>{
+  const win=BrowserWindow.getAllWindows()[0];
+  win.setSize(1280,850);
+  win.showInactive();
+ });
  await page.evaluate(async()=>(await import('./i18n.mjs')).setLanguage('zh-Hans'));
  const file=process.env.FOLIO_SELECTION_PDF||'tests/output/workflow-250-source.pdf';
  await app.evaluate(({dialog},p)=>dialog.showOpenDialog=async()=>({canceled:false,filePaths:[p]}),path.resolve(file));await page.locator('[data-action=open]').first().click();
  await page.locator('.pdf-page .textLayer span').first().waitFor();
  if(process.env.FOLIO_SELECTION_PDF){await page.locator('#page-number').fill('14');await page.locator('#page-number').press('Enter');await page.locator('.pdf-page[data-page="14"] .textLayer span').first().waitFor();}
+ // A mounted span can still belong to the outgoing fallback layer. Wait
+ // for actual selectable text in the viewport after the initial fit.
+ await page.locator('#busy').waitFor({state:'hidden'});
+ await page.waitForFunction(()=>{
+  const host=document.querySelector('#canvas-host').getBoundingClientRect();
+  const el=[...document.querySelectorAll('.pdf-page:not(.page-fallback) .textLayer span')].find(el=>{
+   const r=el.getBoundingClientRect();
+   return el.firstChild?.nodeType===3 && el.textContent.trim().length>10 &&
+     r.width>0 && r.top>host.top+20 && r.bottom<host.bottom-20;
+  });
+  if (!el) return false;
+  el.dataset.selectionTest='1';
+  return true;
+ });
  const target=await page.evaluate(()=>{
-  const host=document.querySelector('#canvas-host').getBoundingClientRect();const el=[...document.querySelectorAll('.pdf-page:not(.page-fallback) .textLayer span')].find(el=>{const r=el.getBoundingClientRect();return el.firstChild?.nodeType===3&&el.textContent.trim().length>10&&r.top>host.top+20&&r.bottom<host.bottom-20;});if(!el)throw Error('No visible text fixture');el.dataset.selectionTest='1';
+  const el=document.querySelector('[data-selection-test]');
   const range=document.createRange();range.setStart(el.firstChild,1);range.setEnd(el.firstChild,2);const a=range.getBoundingClientRect();range.setStart(el.firstChild,5);range.setEnd(el.firstChild,6);const b=range.getBoundingClientRect();return {start:[a.left+1,(a.top+a.bottom)/2],end:[b.right-1,(b.top+b.bottom)/2],text:el.textContent};
  });
  await page.mouse.move(...target.start);await page.mouse.down();await page.mouse.move(...target.end,{steps:12});await page.mouse.up();await page.waitForTimeout(100);

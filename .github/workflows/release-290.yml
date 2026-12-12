@@ -30,6 +30,11 @@ jobs:
       pdf: ${{ steps.plan.outputs.pdf }}
       native: ${{ steps.plan.outputs.native }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CANDIDATE }}
+          persist-credentials: false
+          sparse-checkout: scripts
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,16 +70,99 @@ jobs:
               for job in get('/attempts/1/jobs?per_page=100')['jobs']:
                   if job['conclusion'] == 'success' and job['status'] == 'completed':
                       passed.add(job['name'])
-              print('Carried forward from run 48988265887:', sorted(passed))
+              # The independently completed updater job used the same ZIP.
+              updater = json.loads(subprocess.check_output(
+                  ['gh','api','repos/ionize1080/Folio/actions/jobs/150678451203']))
+              assert updater['run_id'] == 48988840464 and updater['name'] == 'Windows ZIP / updater'
+              assert updater['head_sha'] == 'a12e7e52d6e5e6f68d6c206a7e3ae2a0985d6b19'
+              assert updater['conclusion'] == 'success' and updater['status'] == 'completed'
+              # Inspect the original per-test receipts. The controls matrix
+              # reruns exactly the two incomplete checks on the identical ZIP.
+              from pathlib import Path
+              groups = json.loads(subprocess.check_output(['node','-e',
+                  "console.log(JSON.stringify(require('./scripts/package-shard-283.cjs').groups))"]))
+              for group, retry in [(2,'design-251.cjs'),(3,'selection-270.cjs')]:
+                  folder = Path('receipts') / str(group)
+                  subprocess.run(['gh','run','download','48988265887','--repo','ionize1080/Folio',
+                                  '-n','windows-290-'+str(group),'-D',str(folder)],check=True)
+                  record, = folder.rglob(f'packaged-{group}-283.json')
+                  receipt = json.loads(record.read_text())
+                  assert receipt['packageSha256'] == os.environ['ARCHIVE_SHA']
+                  assert receipt['sourceCommit'] == run['head_sha'] and receipt['runId'] == str(run['id'])
+                  assert receipt['shard'] == group
+                  tasks = receipt['checks']
+                  assert [t['task'] for t in tasks] == ['tests/'+n for n in groups[group-1]]
+                  assert [t['task'] for t in tasks if t['status'] != 'passed'] == ['tests/'+retry]
+                  passed.add(f'Windows ZIP / {group}')
+                  print(f'Group {group}: {len(tasks)-1} passed, {retry} moved to controls matrix')
+              print('Covered by receipts and required controls reruns:', sorted(passed))
           with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
               for key, (label, group) in suites.items():
                   pending = [item for item in group if label.format(item) not in passed]
                   print(key, pending)
                   print(key+'='+json.dumps(pending), file=out)
           PY
+  controls:
+    name: Selection and controls / ${{ matrix.scenario }}
+    if: inputs.resume && github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [en, zh-Hans, zh-Hant, selection]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    # Draft downloads require write access. Expose the token to the asset
+    # download only. Never pass credentials to a renderer, fixture or test.
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 8
+          persist-credentials: false
+          submodules: recursive
+      - name: Retrieve the exact candidate and verify SHA-256
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force deliverables, tests/output | Out-Null
+          $zip = Join-Path 'deliverables' $env:ZIP
+          gh release download v2.9.0 --repo ionize1080/Folio --pattern $env:ZIP --dir deliverables
+          if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $zip).Hash -ne $env:ARCHIVE_SHA) { throw 'Unexpected archive' }
+      - name: Unpack without rebuilding Electron or the document engines
+        shell: pwsh
+        run: |
+          7z x -bd -y -odist "deliverables/$env:ZIP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item -LiteralPath dist/Folio-PDF-Studio -NewName Folio-PDF-Studio-win-x64
+          $base = (Resolve-Path dist/Folio-PDF-Studio-win-x64).Path
+          "FOLIO_EXE=$base\Folio.exe" >> $env:GITHUB_ENV
+          "FOLIO_UPDATE_ZIP=$PWD\deliverables\$env:ZIP" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: 'false'
+      - name: Confirm all product files still match the candidate
+        run: |
+          git diff --exit-code $env:CANDIDATE HEAD -- . ':(exclude).github/workflows/release-290.yml' ':(exclude)tests/design-251.cjs' ':(exclude)tests/selection-270.cjs'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          native/runtime/python.exe tests/workflow-250-fixture.py
+      - name: Character selection in the prepared text layer
+        if: matrix.scenario == 'selection'
+        run: node tests/selection-270.cjs
+      - name: Layout, icons, keyboard filtering and enlarged settings
+        if: matrix.scenario != 'selection'
+        env:
+          FOLIO_DESIGN_LANGUAGE: ${{ matrix.scenario }}
+        run: node tests/design-251.cjs
+
   updater:
     name: Windows ZIP / updater
-    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    if: inputs.resume == false && github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
     runs-on: windows-latest
     timeout-minutes: 30
     # Draft downloads require write access. Expose the token to the asset
@@ -251,9 +339,11 @@ jobs:
 
   publish:
     name: Publish verified Windows release
-    needs: [plan, packaged, documents, native, updater]
+    needs: [plan, packaged, documents, native, updater, controls]
     if: >-
-      always() && !cancelled() && needs.plan.result == 'success' && needs.updater.result == 'success' &&
+      always() && !cancelled() && needs.plan.result == 'success' &&
+      ((inputs.resume && needs.controls.result == 'success') ||
+       (inputs.resume == false && needs.updater.result == 'success')) &&
       github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio' &&
       (needs.packaged.result == 'success' || needs.plan.outputs.windows == '[]') &&
       (needs.documents.result == 'success' || needs.plan.outputs.pdf == '[]') &&

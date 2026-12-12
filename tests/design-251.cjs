@@ -5,7 +5,9 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
   await app.evaluate(({dialog},file)=>dialog.showOpenDialog=async()=>({canceled:false,filePaths:[file]}),path.resolve('tests/output/workflow-250-source.pdf'));
   await page.locator('[data-action=open]').first().click();await page.waitForFunction(()=>document.querySelector('#doc-name').textContent.includes('workflow-250-source'));await page.locator('#busy').waitFor({state:'hidden'});
   async function options(){if(!await page.locator('#bookmark-filter-settings').getAttribute('open').then(v=>v!==null))await page.locator('#bookmark-filter-settings summary').click();}
-  for(const lang of ['zh-Hans','zh-Hant','en'])for(const dark of [false,true])for(const size of [[800,520],[1280,850]]){
+  const languages=['zh-Hans','zh-Hant','en'],requested=process.env.FOLIO_DESIGN_LANGUAGE;
+  if(requested)assert(languages.includes(requested),'Unsupported test language');
+  for(const lang of requested?[requested]:languages)for(const dark of [false,true])for(const size of [[800,520],[1280,850]]){
    console.log('Checking',lang,dark,size);
    await app.evaluate(({BrowserWindow},size)=>BrowserWindow.getAllWindows()[0].setSize(...size),size);
    await page.evaluate(async({lang,dark})=>{(await import('./i18n.mjs')).setLanguage(lang);(await import('./appearance.mjs')).applyAppearance({theme:dark?'dark':'light',palette:'cobalt'});},{lang,dark});
@@ -25,7 +27,13 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
     const selectors=['#zoom','#layout','.view-options summary','.more-tools summary'];
     return selectors.map(s=>{const e=document.querySelector(s);return {s,gap:getComputedStyle(e).gap,arrow:getComputedStyle(e,e.matches('select')?'::picker-icon':'::before').width};});
    });
-   for(const m of metrics)assert.equal(m.gap,'8px',JSON.stringify(m));
+   // View settings now uses a single sliders icon, with no dropdown arrow.
+   // Its label collapses on compact screens, so also verify the icon target.
+   for(const m of metrics)assert.equal(m.gap,m.s==='.view-options summary'?'5px':'8px',JSON.stringify(m));
+   const viewButton=page.locator('.view-options summary');
+   assert(await viewButton.locator('svg').isVisible());
+   assert((await viewButton.getAttribute('aria-label')).trim());
+   assert.equal(await viewButton.evaluate(el=>getComputedStyle(el,'::before').display),'none');
    await page.locator('.tree-row').first().click();
    const selection=await page.locator('.tree-row.selected').first().evaluate(e=>({shadow:getComputedStyle(e).boxShadow,radius:getComputedStyle(e).borderRadius}));
    assert.equal(selection.shadow,'none');
@@ -64,12 +72,12 @@ const path=require('node:path'),fs=require('node:fs'),assert=require('node:asser
    assert.equal(await page.locator('#bookmark-filter-settings').getAttribute('open'),null);
    }
    if(lang==='zh-Hans'&&size[0]===800)await require('./native-capture.cjs')(app,page,`tests/output/design-251-window-bookmarks-idle-${dark?'dark':'light'}.png`);
-   checks.push({lang,dark,width:size[0],height:size[1],actions:4,arrowGap:8});
+   checks.push({lang,dark,width:size[0],height:size[1],actions:4,arrowGap:8,settingsIconGap:5});
   }
   await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(1.25));
   await page.locator('[data-action=settings]').click();await page.locator('#modal[open]').waitFor();
   const bounds=await page.locator('#modal').evaluate(e=>({bottom:e.getBoundingClientRect().bottom,screen:innerHeight,overflow:e.scrollWidth-e.clientWidth}));assert(bounds.bottom<=bounds.screen+1&&bounds.overflow<=1);
   await require('./native-capture.cjs')(app,page,'tests/output/design-251-settings.png');
-  fs.writeFileSync('tests/output/design-251.json',JSON.stringify({status:'passed',checks,settingsAt125Percent:true},null,2));console.log('PASS 48 dialog layouts, three languages, both themes, uniform arrow gaps and enlarged settings');
+  fs.writeFileSync('tests/output/design-251.json',JSON.stringify({status:'passed',checks,settingsAt125Percent:true},null,2));console.log('PASS',checks.length*4,'dialog layouts, both themes, dropdown and view-settings spacing and enlarged settings');
  }finally{await app.evaluate(({app})=>app.exit(0)).catch(()=>{});}
 })().catch(e=>{console.error(e);process.exitCode=1;});
