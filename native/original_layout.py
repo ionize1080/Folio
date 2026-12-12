@@ -43,12 +43,120 @@ def inspect(r,page,tp,objects,height):
         l,rr,b,t=[v.value for v in bounds]
         o.setdefault('glyphs',[]).append({'text':chr(cp),'originX':x.value,'baseline':height-y.value,'x':l,'y':height-t,'w':max(0,rr-l),'h':max(0,t-b)})
 
+def _edit_mapping(old, text):
+    """Map unchanged Unicode scalars and return the affected source interval.
+
+    Match the editor's prefix/suffix policy first. A whole-paragraph longest
+    match can bind a run of equal digits to the wrong physical line. It can
+    also take quadratic time even when just one digit changed.
+    """
+    start = 0
+    old_end, end = len(old), len(text)
+    while start < min(old_end, end) and old[start] == text[start]:
+        start += 1
+    while old_end > start and end > start and old[old_end-1] == text[end-1]:
+        old_end -= 1
+        end -= 1
+    if len(old) == len(text):
+        # Equal-length corrections own their slots, even if letters repeat
+        # across differently formatted spans.
+        mapping = [i if a == b else None for i, (a, b) in enumerate(zip(old, text))]
+    else:
+        mapping = list(range(start)) + [None] * (end - start) + list(range(old_end, len(old)))
+        if old_end > start and end > start:
+            # Multiple edits may leave islands of unchanged text. Search
+            # only inside the changed span, preserving both outer anchors.
+            from difflib import SequenceMatcher
+            matcher = SequenceMatcher(None, old[start:old_end], text[start:end],
+                                      autojunk=(old_end-start)*(end-start) > 1_000_000)
+            for a, b, count in matcher.get_matching_blocks():
+                mapping[start+b:start+b+count] = range(start+a, start+a+count)
+    return mapping, start, old_end
+
+
+def _flat_offsets(value):
+    """Maps between UTF-16 code units before/after removing newline separators."""
+    forward, reverse = [0], []
+    for ch in value:
+        if ch == '\n':
+            forward.append(len(reverse))
+            continue
+        for _ in range(2 if ord(ch) > 0xffff else 1):
+            reverse.append(len(forward) - 1)
+            forward.append(len(reverse))
+    return forward, reverse
+
+
+def _render_lines(m):
+    import re
+    original = m['originalLayout']
+    gs, old, text = original['glyphs'], original['text'], m['text']
+    old_map, _ = _flat_offsets(old)
+    new_map, new_full = _flat_offsets(text)
+    newlines = [i for i in range(len(new_map)-1) if new_map[i] == new_map[i+1]]
+    if 'softBreaks' in original:
+        breaks = {i for i in range(len(old_map)-1) if old_map[i] == old_map[i+1]}
+        soft_source = breaks == set(original['softBreaks'])
+    else:
+        # Older drafts did not store a copy of the original hard/soft breaks.
+        soft_source = bool(newlines) and old.count('\n') == len(newlines)
+    soft = (soft_source and set(newlines) == set(m.get('softBreaks', []))
+            and not re.search(r'[A-Za-z0-9]\n[A-Za-z0-9]', text))
+    if not soft:
+        # Typed paragraphs and English word separators cannot be rewrapped
+        # as one continuous string. Preserve each existing line independently.
+        rows, original_rows = text.split('\n'), old.split('\n')
+        if len(rows) != len(original_rows) or any(
+            len(a) != len(b) or len(a.encode('utf-16-le')) != len(b.encode('utf-16-le'))
+            for a,b in zip(rows, original_rows)
+        ):
+            return None
+
+    # Copy only records whose offsets change. The style dictionaries and
+    # potentially large source metadata are immutable during layout.
+    glyphs = [{**g, 'start':old_map[g['start']], 'end':old_map[g['end']]}
+              for g in gs if g['text'] != '\n']
+    runs = [{**r, 'start':new_map[r['start']], 'end':new_map[r['end']]}
+            for r in m.get('runs', []) if new_map[r['end']] > new_map[r['start']]]
+    clean = {**m, 'text':text.replace('\n',''), 'runs':runs, 'softBreaks':[],
+             'originalLayout':{**original, 'text':old.replace('\n',''), 'glyphs':glyphs, 'softBreaks':[]}}
+    result = render(clean)
+    if not result:
+        return None
+    visible = result['glyphs']
+    if not soft and (len(visible) != len(glyphs) or any(
+        abs(g['baseline'] - source['baseline']) > .01 for g,source in zip(visible, glyphs)
+    )):
+        return None
+    for records in (visible, result.get('fallbackDetails', [])):
+        for g in records:
+            length = g['end'] - g['start']
+            g['start'] = new_full[g['start']]
+            g['end'] = g['start'] + length
+    if soft:
+        # Walk once, including consecutive breaks. Re-scanning the entire
+        # glyph list from both ends for each break is quadratic on long pages.
+        cursor = 0
+        separators = []
+        for pos in newlines:
+            while cursor < len(visible) and visible[cursor]['end'] <= pos:
+                cursor += 1
+            anchor = visible[cursor-1] if cursor else visible[0]
+            x = anchor['x'] + (anchor['w'] if cursor else 0)
+            separators.append({**anchor, 'x':x, 'originX':x, 'w':0, 'start':pos, 'end':pos+1})
+    else:
+        separators = [{**g, 'w':0} for g in gs if g['text'] == '\n']
+    visible.extend(separators)
+    visible.sort(key=lambda g:g['start'])
+    return result
+
+
 def render(m):
     """Conservative incremental layout. Unsupported shaping returns to Story.
     Equal-width corrections keep all anchors. Other edits reflow only affected
     original lines, extending the affected range until it fits or using Story.
     """
-    import base64, difflib, re, unicodedata, fitz
+    import base64, re, unicodedata, fitz
     from font_match import load_font
     from font_similarity import fallback
     original=m.get('originalLayout')
@@ -58,125 +166,98 @@ def render(m):
     if any(abs(m['frame'][k]-original['frame'][k])>.01 for k in ('x','y')) or m['frame']['width']<original['frame']['width']-.01:return None
     text=m['text'];old=original['text'];gs=original['glyphs']
     if '\n' in text or '\n' in old:
-        # Extraction wraps are not hard paragraphs. Keep the original physical
-        # baselines available to local insert/delete layout instead of forcing
-        # every length change through Story's different line-box metrics.
-        soft=set(m.get('softBreaks',[]));offset=0;newlines=[]
-        for ch in text:
-            if ch=='\n':newlines.append(offset)
-            offset+=len(ch.encode('utf-16-le'))//2
-        if newlines and set(newlines)==soft and old.count('\n')==len(newlines) and not re.search(r'[A-Za-z0-9]\n[A-Za-z0-9]',text):
-            from copy import deepcopy
-            def offsets(value):
-                full=flat=0;forward={};reverse={}
-                for ch in value:
-                    n=len(ch.encode('utf-16-le'))//2
-                    for j in range(n):forward[full+j]=flat+(j if ch!='\n' else 0)
-                    if ch!='\n':reverse[flat]=full;flat+=n
-                    full+=n
-                forward[full]=flat
-                return forward,reverse
-            old_map,_=offsets(old);new_map,new_full=offsets(text)
-            clean=deepcopy(m);clean['text']=text.replace('\n','');clean['softBreaks']=[]
-            clean['originalLayout']['text']=old.replace('\n','')
-            clean['originalLayout']['glyphs']=[{**g,'start':old_map[g['start']],'end':old_map[g['end']]} for g in gs if g['text']!='\n']
-            clean['runs']=[{**r,'start':new_map[r['start']],'end':new_map[r['end']]} for r in m.get('runs',[]) if new_map[r['end']]>new_map[r['start']]]
-            result=render(clean)
-            if result:
-                for g in result['glyphs']:
-                    n=g['end']-g['start'];g['start']=new_full[g['start']];g['end']=g['start']+n
-                visible=tuple(result['glyphs'])
-                for pos in newlines:
-                    before=next((g for g in reversed(visible) if g['end']<=pos),None)
-                    after=next((g for g in visible if g['start']>pos),None)
-                    anchor=before or after
-                    if anchor:result['glyphs'].append({**anchor,'x':anchor['x']+(anchor['w'] if before else 0),'w':0,'start':pos,'end':pos+1})
-                result['glyphs'].sort(key=lambda g:g['start'])
-                for d in result.get('fallbackDetails',[]):
-                    n=d['end']-d['start'];d['start']=new_full[d['start']];d['end']=d['start']+n
-                return result
-        # Explicit extraction breaks are semantic boundaries. Equal-length
-        # corrections may reuse the legacy exact anchors without deleting them.
-        if len(text.split('\n'))!=len(old.split('\n')) or any(len(a)!=len(b) for a,b in zip(text.split('\n'),old.split('\n'))):return None
-        if any(len(a.encode('utf-16-le'))!=len(b.encode('utf-16-le')) for a,b in zip(text.split('\n'),old.split('\n'))):return None
-        from copy import deepcopy
-        clean=deepcopy(m);clean['text']=text.replace('\n','');clean['originalLayout']['text']=old.replace('\n','')
-        flat_to_full={};full_to_flat={};full=flat=0
-        for ch in text:
-            n=len(ch.encode('utf-16-le'))//2
-            for j in range(n):full_to_flat[full+j]=flat+(j if ch!='\n' else 0)
-            if ch!='\n':flat_to_full[flat]=full;flat+=n
-            full+=n
-        full_to_flat[full]=flat
-        def stripped_offset(n):return full_to_flat[n]
-        clean['originalLayout']['glyphs']=[{**g,'start':stripped_offset(g['start']),'end':stripped_offset(g['end'])} for g in gs if g['text']!='\n']
-        clean['runs']=[{**r,'start':stripped_offset(r['start']),'end':stripped_offset(r['end'])} for r in m.get('runs',[]) if stripped_offset(r['end'])>stripped_offset(r['start'])]
-        result=render(clean)
-        if not result or result['layoutMode']!='原始字位':return None
-        for g in result['glyphs']:
-            n=g['end']-g['start'];g['start']=flat_to_full[g['start']];g['end']=g['start']+n
-        result['glyphs']+= [{**g,'w':0} for g in gs if g['text']=='\n']
-        result['glyphs'].sort(key=lambda g:g['start'])
-        return result
-    if not text or any(c in text for c in '\r\t'):return None
+        return _render_lines(m)
+    if not text or not gs or any(c in text for c in '\r\t'):return None
     if any(unicodedata.combining(c) or unicodedata.bidirectional(c) in ('R','AL','AN') or 0x900<=ord(c)<=0x109f for c in text):return None
     if len(gs)!=len(old) or any(g['text']!=c for g,c in zip(gs,old)):return None
     # New style runs must equal the inherited source style to retain positions.
     offsets=[];offset=0
-    for ch in text:offsets.append(offset);offset+=len(ch.encode('utf-16-le'))//2
-    fonts={};source_fonts={};source_faces={};details=[];tokens=[]
-    matcher=difflib.SequenceMatcher(None,old,text,autojunk=False);mapping={}
-    for a,b,n in matcher.get_matching_blocks():
-        for j in range(n):mapping[b+j]=a+j
+    for ch in text:offsets.append(offset);offset+=2 if ord(ch)>0xffff else 1
+    offsets.append(offset)
+    fonts={};source_fonts={};widths={};details=[];tokens=[]
+    def measure(path, char, size):
+        if path not in fonts:fonts[path]=fitz.Font(fontfile=path)
+        metric=(path,char,size)
+        if metric not in widths:widths[metric]=fonts[path].text_length(char,fontsize=size)
+        return widths[metric]
+    mapping,change_start,change_end=_edit_mapping(old,text)
     # A subset can contain only the ligature outline, without standalone f/i.
     # Resolve unchanged source clusters before per-character fallback.
-    from ligatures import cluster
+    from ligatures import LIGATURES, cluster
+    initials={s[0] for s in LIGATURES}
+    # PDFium exposes ligatures as several logical letters at one coordinate.
+    # Replacing just one of those letters cannot reuse the shared origin.
+    if len(text)==len(old) and old!=text:
+        for i in range(max(0,change_start-1), min(change_end,len(gs)-1)):
+            if old[i] not in initials or old[i:i+2] not in LIGATURES:continue
+            if (old[i:i+2]!=text[i:i+2] and abs(gs[i]['originX']-gs[i+1]['originX'])<.001
+                    and abs(gs[i]['baseline']-gs[i+1]['baseline'])<.001):return None
     ligature_members=set()
-    inherited=[{**g,**g['style']} for g in gs]
-    for i in range(len(text)):
-        old_index=mapping.get(i)
-        if old_index is None:continue
+    inherited=None
+    for i,old_index in enumerate(mapping):
+        if old_index is None or text[i] not in initials:continue
+        if inherited is None:inherited=[{**g,**g['style']} for g in gs]
         key=gs[old_index]['style'].get('fontKey')
         if key not in source_fonts:source_fonts[key]=load_font(key)
         font=source_fonts[key]
         if not font:continue
         _,_,count=cluster(inherited,old_index,font['coverage'])
-        if count>1 and all(mapping.get(i+j)==old_index+j for j in range(count)):
+        if count>1 and i+count<=len(mapping) and all(mapping[i+j]==old_index+j for j in range(count)):
             ligature_members.update(range(i,i+count))
     runs=sorted(m.get('runs',[]),key=lambda r:r['start']);run_index=0
+    tracking={}
     for i,ch in enumerate(text):
         while run_index<len(runs) and runs[run_index]['end']<=offsets[i]:run_index+=1
         run=runs[run_index] if run_index<len(runs) and runs[run_index]['start']<=offsets[i]<runs[run_index]['end'] else m
-        source=gs[mapping[i]] if i in mapping else gs[min(i,len(gs)-1)]
+        old_index=mapping[i]
+        source=gs[old_index] if old_index is not None else gs[min(i,len(gs)-1)]
         # Geometric word gaps have anchors but no source style run. The
         # paragraph's dominant font may be another face/size; inherit the
         # adjacent glyph style instead of needlessly abandoning local layout.
         if source.get('synthetic') and ch.isspace() and run is m:
             run={**m,**source['style']}
-        key=(run.get('latinFontKey') if ord(ch)<0x300 else run.get('cjkFontKey')) or run.get('fontKey') or m.get('fontKey')
+        script='latinFontKey' if ord(ch)<0x300 else 'cjkFontKey'
+        key=run.get(script,m.get(script)) or run.get('fontKey') or m.get('fontKey')
+        if key!=source['style'].get('fontKey'):return None
+        if run.get('horizontalScale',m.get('horizontalScale',100))!=source['style'].get('horizontalScale',100):return None
         if key not in source_fonts:source_fonts[key]=load_font(key)
         font=source_fonts[key]
         if not font:return None
-        if any(run.get(k,m.get(k))!=source['style'].get(k) for k in ('fontKey','size','color')):return None
+        if any(run.get(k,m.get(k))!=source['style'].get(k) for k in ('fontKey','size')):return None
+        color=run.get('color',m.get('color'))
+        if color!=source['style']['color'] and (i in ligature_members or not re.fullmatch('#[0-9a-fA-F]{6}',color)):return None
         if any(bool(run.get(k,m.get(k)))!=bool(source['style'].get(k)) for k in ('bold','italic')):return None
         if source['style'].get('syntheticBold') or source['style'].get('syntheticItalic'):return None
         actual=font
         if ord(ch) not in font['coverage'] and not (i in ligature_members and key==source['style'].get('fontKey')):
             actual=fallback(key,ch)
             if not actual:return None
-            details.append({'start':offsets[i],'end':offsets[i]+len(ch.encode('utf-16-le'))//2,'text':ch,'original':font['name'],'actual':actual['name'],'match':actual['match'],'confidence':actual['confidence']})
+            details.append({'start':offsets[i],'end':offsets[i+1],'text':ch,'original':font['name'],'actual':actual['name'],'match':actual['match'],'confidence':actual['confidence']})
         path=actual['path']
-        if path not in fonts:fonts[path]=fitz.Font(fontfile=path)
         size=source['style']['size'];scale=source['style'].get('horizontalScale',100)/100
-        width=fonts[path].text_length(ch,fontsize=size)*scale
-        if font['path'] not in source_faces:source_faces[font['path']]=fitz.Font(fontfile=font['path'])
-        reference_width=source_faces[font['path']].text_length(gs[min(i,len(gs)-1)]['text'],fontsize=size)*scale
-        advance=width+source['style'].get('charSpacing',0)+(source['style'].get('wordSpacing',0) if ch==' ' else 0)
-        old_index=mapping.get(i)
+        width=measure(path,ch,size)*scale
+        reference_width=(measure(font['path'],old[i],size)*scale
+                         if len(text)==len(old) and old[i]!=ch else width)
+        spacing=source['style'].get('charSpacing',0)
+        word=source['style'].get('wordSpacing',0) if ch==' ' else 0
+        requested=run.get('charSpacing',m.get('charSpacing',0))
+        requested_word=run.get('wordSpacing',m.get('wordSpacing',0)) if ch==' ' else 0
+        if spacing!=requested or word!=requested_word:
+            # A selected range can override tracking without touching the
+            # paragraph settings. Preserve the PDF's own kerning and add only
+            # the requested difference to its measured advances.
+            from story import number
+            number(requested,min(-5,-size),30)
+            number(requested_word,min(-5,-size),50)
+            if width>0 and width+requested+requested_word<-.01:
+                raise ValueError('负字距超过当前字符宽度，请减小字距压缩；草稿已保留')
+            if i in ligature_members:return None
+            tracking[i]=requested+requested_word-spacing-word
+        advance=width+spacing+word
         if old_index is not None and old_index+1<len(gs) and abs(gs[old_index+1]['baseline']-source['baseline'])<.5:
             original_advance=gs[old_index+1]['originX']-source['originX']
             if original_advance>=0:advance=original_advance
-        tokens.append({'text':ch,'path':path,'size':size,'scale':scale,'color':source['style']['color'],'coverage':actual['coverage'],'advance':advance,'width':width,'referenceWidth':reference_width,'fontKey':key,'fallbackFont':path!=font['path'],'old':mapping.get(i),'synthetic':bool(source.get('synthetic') and ch==source['text'] and i in mapping),'start':offsets[i],'end':offsets[i]+len(ch.encode('utf-16-le'))//2})
+        tokens.append({'text':ch,'path':path,'size':size,'scale':scale,'color':color,'coverage':actual['coverage'],'advance':advance,'width':width,'referenceWidth':reference_width,'fontKey':key,'fallbackFont':path!=font['path'],'old':old_index,'synthetic':bool(source.get('synthetic') and old_index is not None),'start':offsets[i],'end':offsets[i+1]})
     boundaries=set();previous=None
     for i,g in enumerate(gs):
         if not g['text'].strip():continue
@@ -202,12 +283,28 @@ def render(m):
             if t['text']!=g['text'] and t['width']>max(slot,t['referenceWidth'])+.25:exact=False;break
         if exact:
             placement={i:(g['originX'],g['baseline']) for i,g in enumerate(gs)}
+    if tracking:
+        if not exact:return None
+        for line in lines:
+            shift=0
+            for i in line:
+                x,y=placement[i]
+                if shift:
+                    placement[i]=(x+shift,y)
+                    mode='局部行重排'
+                delta=tracking.get(i,0)
+                if delta and i<line[-1] and gs[i+1]['originX']-x+delta<-.01:
+                    raise ValueError('负字距超过当前字符宽度，请减小字距压缩；草稿已保留')
+                shift+=delta
+            next_index=line[-1]+1
+            if next_index in boundaries and any(
+                placement[i][0]>gs[i]['originX'] and placement[i][0]+tokens[i]['width']>gs[next_index]['originX']-.3*m['size']
+                for i in line if tokens[i]['text'].strip()
+            ):
+                raise ValueError('原文含固定列间距；本次修改无法保留各列位置，请缩短修改或明确选择段落重排')
     if not exact:
-        changes=[op for op in matcher.get_opcodes() if op[0]!='equal']
-        if not changes:return None
-        a=min(op[1] for op in changes);b=max(op[2] for op in changes)
-        first=next((j for j,l in enumerate(lines) if l[-1]>=a),len(lines)-1)
-        last=next((j for j,l in enumerate(lines) if l[-1]>=max(a,b-1)),len(lines)-1)
+        first=next((j for j,l in enumerate(lines) if l[-1]>=change_start),len(lines)-1)
+        last=next((j for j,l in enumerate(lines) if l[-1]>=max(change_start,change_end-1)),len(lines)-1)
         # Deleting the first characters of a physical line can expose closing
         # punctuation without creating a new wrap inside that line. Include the
         # preceding line so the punctuation can keep its preceding character.
@@ -251,18 +348,19 @@ def render(m):
     doc=fitz.open();page=doc.new_page(width=m['pageWidth'],height=m['pageHeight']);mapped=[]
     from glyph_writer import GlyphWriter
     writer=GlyphWriter(page)
-    from ligatures import cluster
     painted=0
-    positioned=[{**t,'originX':placement[i][0],'baseline':placement[i][1]} for i,t in enumerate(tokens)]
+    for i,t in enumerate(tokens):
+        t['originX'],t['baseline']=placement[i]
     source_ink={(g['text'],g['style'].get('fontKey'),g['style'].get('size'),g['style'].get('horizontalScale',100)):g for g in gs}
     for i,t in enumerate(tokens):
-        x,y=placement[i];font=fonts[t['path']]
+        x,y=placement[i]
         color=tuple(int(t['color'][j:j+2],16)/255 for j in (1,3,5))
         # Source gaps represented as logical spaces must be emitted explicitly.
         # They paint no ink, but otherwise ActualText on adjacent letters can
         # suppress the reader's geometric word separator on reopening.
         if (not t['synthetic'] or t['text'].isspace()) and i>=painted:
-            scalar,actual,count=cluster(positioned,i,t['coverage']);painted=i+count
+            scalar,actual,count=cluster(tokens,i,t['coverage']) if t['text'] in initials else (t['text'],t['text'],1)
+            painted=i+count
             writer.add(scalar,actual,t['path'],x,y,t['size'],color,t['scale'])
         source=gs[t['old']] if t['old'] is not None else None
         if source and abs(x-source['originX'])<.001 and abs(y-source['baseline'])<.001:

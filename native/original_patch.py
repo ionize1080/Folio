@@ -22,9 +22,16 @@ def correction(page, stream, mapped, description, flow):
         if len(glyphs)!=len(old) or any(g.get('synthetic') or g['text']!=c for g,c in zip(glyphs,old)):return None
         if len({round(g['baseline'],2) for g in glyphs})!=1:return None
         if any(ord(c)<32 or ord(c)>0xffff for c in new):return None
-        for r in model.get('runs',[]):
-            if any(r.get(k,model.get(k))!=glyphs[0]['style'].get(k) for k in ('fontKey','size','color')):return None
-            if any(bool(r.get(k,model.get(k)))!=bool(glyphs[0]['style'].get(k)) for k in ('bold','italic','syntheticBold','syntheticItalic')):return None
+        # A native patch reuses every font and advance from the original show.
+        # A selection can override those properties without changing the base
+        # paragraph settings. In that case keep the rendered fragment instead.
+        source=glyphs[0]['style']
+        for r in model.get('runs') or [model]:
+            if any(r.get(k,model.get(k))!=source.get(k) for k in ('fontKey','size','color')):return None
+            if any(bool(r.get(k,model.get(k)))!=bool(source.get(k)) for k in ('bold','italic','syntheticBold','syntheticItalic')):return None
+            if any(r.get(k,model.get(k,default))!=source.get(k,default)
+                   for k,default in (('charSpacing',0),('wordSpacing',0),('horizontalScale',100))):return None
+            if any(r.get(k,model.get(k)) not in (None,source.get('fontKey')) for k in ('latinFontKey','cjkFontKey')):return None
         state={'font':None,'size':0,'word':0};stack=[]
         at=mapped['at']
         for args,op in stream.operations[:at+1]:
@@ -67,6 +74,9 @@ def correction(page, stream, mapped, description, flow):
         for value in values:
             if not isinstance(value,(str,bytes)):result.append(value);continue
             raw=value.original_bytes if isinstance(value,TextStringObject) else bytes(value)
+            # Keep adjacent codes together until the cursor actually needs
+            # compensation. Preserve the original TJ numbers and boundaries.
+            pending=bytearray()
             for j in range(0,len(raw),step):
                 before=int.from_bytes(raw[j:j+step],'big');after=reverse[new[cursor]][0]
                 wa=adjusted.get(after,widths.get(after,default));wb=widths.get(before,default)
@@ -74,9 +84,13 @@ def correction(page, stream, mapped, description, flow):
                 if step==1:
                     if abs(state['size'])<1e-9:return None
                     delta+=((after==32)-(before==32))*state['word']*1000/state['size']
-                result.append(ByteStringObject(after.to_bytes(step,'big')))
-                if abs(delta)>1e-9:result.append(FloatObject(delta))
+                pending.extend(after.to_bytes(step,'big'))
+                if abs(delta)>1e-9:
+                    result.append(ByteStringObject(bytes(pending)))
+                    pending.clear()
+                    result.append(FloatObject(delta))
                 cursor+=1
+            if pending:result.append(ByteStringObject(bytes(pending)))
         prefix=[]
         if op==b'"':prefix=[([args[0]],b'Tw'),([args[1]],b'Tc')]
         if op in (b"'",b'"'):prefix.append(([],b'T*'))

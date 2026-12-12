@@ -3,7 +3,7 @@ import { pdfLoadingOptions } from './pdf-loading.mjs';
 import * as pdfjs from "./vendor/pdf.mjs";
 import { installImageAdjustments } from "./image-adjustments-ui.mjs";
 import { installCropTools, perspectiveSourcePoint } from "./image-crop-ui.mjs";
-import { nativeRequest } from "./native-source.mjs";
+import { inspectPage, nativeRequest } from "./native-source.mjs";
 export function installPageImages(ctx) {
   const { S, surface, guarded, toast, commit, refreshNative, clone, contextMenu } = ctx;
   let active = null,
@@ -26,7 +26,7 @@ export function installPageImages(ctx) {
       page = options.page || S.page;
     try {
       toast("正在读取当前页图片…");
-      const result = await call("inspect", { page, imagesOnly: true });
+      const result = await inspectPage.artwork(source, page);
       if (source !== S.bytes) return;
       const objects = result.objects
         .filter((o) => o.type === "image")
@@ -542,6 +542,7 @@ export function installPageImages(ctx) {
     q("#image-done").onclick = () => guarded(() => finish(true));
     q("#image-cancel").onclick = () => guarded(() => finish(false));
     return {
+      page,
       overlay,
       selection: () => ({page,indices:batch.length ? batch.map(o=>o.index) : chosen ? [chosen.index] : []}),
       selectInitial: () =>

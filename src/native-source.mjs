@@ -1,4 +1,15 @@
+import { createPageInspectionCache } from "./page-inspection-cache.mjs";
+
 const sources = new WeakMap();
+export const inspectPage = createPageInspectionCache((bytes, page, kind) =>
+  nativeRequest({
+    command: "inspect", bytes, page,
+    ...(kind === "images" ? { imagesOnly: true } : kind === "graphics" ? { graphicsOnly: true } : {}),
+  }),
+);
+export const analyzePage = createPageInspectionCache((bytes, page) =>
+  nativeRequest({ command: "layout", bytes, page }),
+);
 export async function nativeRequest(data) {
   if (!window.desktop?.native) throw Error("此功能需要完整桌面运行包");
   if (
@@ -34,6 +45,8 @@ export async function nativeRequest(data) {
   return window.desktop.native({ ...args, sourceHandle: registered.handle });
 }
 export async function releaseSource(bytes) {
+  inspectPage.release(bytes);
+  analyzePage.release(bytes);
   const entry = bytes && sources.get(bytes);
   if (!entry) return;
   sources.delete(bytes);

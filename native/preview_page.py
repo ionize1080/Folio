@@ -8,25 +8,28 @@ _cache=OrderedDict()
 
 def preview_source(args):
     """Keep a tagged document intact until replacements validate its owners."""
-    number=args.get('page',1)
-    if 'input' in args:
-        path=Path(args['input']);stat=path.stat();key=(str(path),stat.st_size,stat.st_mtime_ns,number)
-    else:key=(hashlib.sha256(args['bytes'].encode()).hexdigest(),number)
-    cached=_cache.pop(key,None)
-    if cached is None:
-        raw=path.read_bytes() if 'input' in args else base64.b64decode(args['bytes'])
-        with pikepdf.open(io.BytesIO(raw)) as original:
-            if not isinstance(number,int) or not 1<=number<=len(original.pages):raise ValueError('页码无效')
-            tagged='/StructTreeRoot' in original.Root or '/StructParents' in original.pages[number-1].obj
-        if tagged:data=reopen(raw,[number])
-        else:
-            # Inspection already prepared this same page in most edit flows.
-            # Expand only the selected page rather than cloning a whole book
-            # before discarding all the neighboring pages.
-            from inspection_source import inspection_source
-            data,_=inspection_source(raw,number)
-        cached=(data,number if tagged else 1,tagged)
-    if len(cached[0])<=32*1024**2:
+    from inspection_source import focused_page
+    number = args.get('page', 1)
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        raise ValueError('页码无效')
+    path = Path(args['input']) if 'input' in args else None
+    digest = args.get('inspectionSourceHash') if path else hashlib.sha256(args['bytes'].encode()).hexdigest()
+    key = (digest, number) if digest else None
+    if key in _cache:
+        _cache.move_to_end(key)
+        return _cache[key]
+    raw = None if path else base64.b64decode(args['bytes'])
+    with pikepdf.open(path or io.BytesIO(raw)) as original:
+        if number > len(original.pages):
+            raise ValueError('页码无效')
+        tagged = '/StructTreeRoot' in original.Root or '/StructParents' in original.pages[number-1].obj
+        if not tagged:
+            data = focused_page(original, number)
+    if tagged:
+        # Source structure ownership must be checked against the complete book.
+        data = reopen(path.read_bytes() if path else raw, [number])
+    cached = (data, number if tagged else 1, tagged)
+    if key and len(data) <= 32*1024**2:
         _cache[key]=cached
         while len(_cache)>2 or sum(len(v[0]) for v in _cache.values())>32*1024**2:_cache.popitem(last=False)
     return cached

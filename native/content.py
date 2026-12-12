@@ -102,7 +102,7 @@ def decoded_texts(page,stream):
             decoded[at]=''.join(out)
     return decoded
 
-def align_text_objects(page,stream,mapped,descriptions):
+def align_text_objects(page,stream,mapped,descriptions,decoded=None):
     """Recover text ownership only when non-path order AND decoded text agree.
     PDFium may coalesce path paints. Those paths remain read-only; no guessed
     operator is ever deleted to make object counts agree.
@@ -112,7 +112,7 @@ def align_text_objects(page,stream,mapped,descriptions):
     right=[d for d in descriptions if d['type']!='path']
     if len(left)!=len(right) or any(a['type']!=b['type'] for a,b in zip(left,right)):
         raise ValueError('页面对象与内容流无法可靠对应，仍可新增文字')
-    decoded=decoded_texts(page,stream)
+    if decoded is None:decoded=decoded_texts(page,stream)
     # PDFium synthesizes spaces from TJ offsets and reverses RTL extraction.
     # Only space-equivalent strings receive writable ownership. Unsupported
     # encodings/RTL objects keep their original stream and remain read-only.
@@ -133,7 +133,7 @@ def check_editable(page,descriptions,parsed=None):
         try:decoded=decoded_texts(page,stream)
         except Exception:decoded={}
         if len(mapped)!=len(descriptions) or any(a['type']!=b['type'] for a,b in zip(mapped,descriptions)):
-            mapped=align_text_objects(page,stream,mapped,descriptions)
+            mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
         for position,(a,b) in enumerate(zip(mapped,descriptions)):
             if a['type']!='text' and a.get('semanticScopes'):
                 b['editable']=False;b['flowEditable']=False;b['reason']='此图形对象属于替代文字语义范围，保留原对象';continue
@@ -150,6 +150,15 @@ def check_editable(page,descriptions,parsed=None):
                 if a.get('complexGraphics'):
                     b['editable']=False;b['flowEditable']=False;b['reason']='此文字含透明度、混合或传递函数，保留原绘制状态';continue
                 source_text=decoded.get(a['at'])
+                # A painted discretionary hyphen can look like a regular dash
+                # to PDFium. Only restore U+00AD when the decoded PDF run
+                # agrees exactly everywhere else. Keep the raw save signature.
+                if (isinstance(source_text,str) and source_text.endswith('\xad')
+                        and b.get('text') == source_text[:-1] + '-'
+                        and a.get('actualText') in (None, source_text) and b.get('glyphs')
+                        and b['glyphs'][-1]['text'] == '-'):
+                    b['text']=source_text
+                    b['glyphs'][-1]['text']='\xad'
                 # PDFium's object extraction can attach a generated separator
                 # between distant calls to the preceding object. It has no
                 # source glyph and can make exact layout mapping fail.

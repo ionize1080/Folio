@@ -1,6 +1,6 @@
 import { sourceStyles } from "./flow-style.mjs";
-import { paragraphCandidates, mergeCandidates } from "./flow-model.mjs";
-import { horizontalRows } from "./flow-regions.mjs";
+import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./flow-model.mjs";
+import { horizontalRows, textDirection, markVerticalColumns } from "./flow-regions.mjs";
 import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
 
@@ -53,6 +53,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
         }
       : o,
   );
+  markVerticalColumns(objects);
   const objectByIndex = new Map(objects.map((o) => [o.index, o]));
   const sortedObstacles = objects
     .map((o) => ({ o, b: topBounds(o, h) }))
@@ -133,7 +134,22 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     if (touched.length > 1) for (const c of touched) unsafe.add(c.id);
   }
   for (const cell of allCells) {
-    const src = textIndex.search(cell.bounds,1);
+    const overlapping = textIndex.search(cell.bounds);
+    // Match the centre-based ownership test below, including punctuation
+    // inside the one-point inset used only for row and grid evidence.
+    const owners = overlapping.filter(o => {
+      const b = topBounds(o, h);
+      const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+      return intersects(cell.bounds, [x, y, x, y]);
+    });
+    if (owners.length > 1) {
+      const first = textDirection(owners[0]);
+      if (owners.some(o => !sameReadingDirection(textDirection(o), first))) {
+        unsafe.add(cell.id);
+        continue;
+      }
+    }
+    const src = overlapping.filter(o => intersects(topBounds(o, h), cell.bounds, 1));
     const rows = horizontalRows(src, h);
     const multi = rows.filter((row, i) =>
       rows.some(
@@ -154,6 +170,8 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
   );
   const groups = new Map();
   const paragraphRight = new Map();
+  const indexedRegions = regions.map((r, i) => ({ ...r, i }));
+  const smallestFirst = [...indexedRegions].sort((a, b) => area(a.bounds) - area(b.bounds));
   const allowedCells=new Set(cellList.map(c=>c.id));
   for (const o of objects.filter((o) => o.type === "text" && o.flowEditable)) {
     const b = topBounds(o, h),
@@ -178,20 +196,15 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       groups.get(key).push(o);
       continue;
     }
-    let r = regions
-      .map((r, i) => ({ ...r, i }))
-      .filter(
+    let r = smallestFirst.find(
         (r) =>
           x >= r.bounds[0] &&
           x <= r.bounds[2] &&
           y >= r.bounds[1] &&
           y <= r.bounds[3],
-      )
-      .sort((a, b) => area(a.bounds) - area(b.bounds))[0];
+      );
     if (!r && /^[·•▪●「『（(【“‘\s]+$/.test(o.text))
-      r = regions
-        .map((r, i) => ({ ...r, i }))
-        .find(
+      r = indexedRegions.find(
           (r) =>
             r.kind === "text" &&
             y >= r.bounds[1] - 2 &&
@@ -230,28 +243,32 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
   const barriers = objects.filter((o) => o.type === "path");
   let candidates = [...groups.values()].flatMap((g) => {
     const cs = paragraphCandidates(g, h, barriers);
+    if (!cs.length || cs.some(c => !sameReadingDirection(c, cs[0]))) return cs;
+    // A tag can survive editing even when its physical lines have rewrapped.
+    // Verified saved text and source order take precedence over X/Y sorting:
+    // a short first line can start entirely to the right of its continuation.
+    if (g[0].flowGroup != null) {
+      const src = [...g].sort((a, b) => a.index - b.index);
+      const saved = savedParagraph(src);
+      if (saved) {
+        return [{
+          ...cs[0],
+          ...mergeCandidates(cs, w, h),
+          text: saved.text,
+          hardLineBreaks: true,
+          lineStarts: [0],
+          savedSoftBreaks: saved.softBreaks,
+          sources: src.map((o) => ({ index: o.index, signature: o.signature })),
+        }];
+      }
+    }
     if (cs.length > 1 && g[0].structureParagraph != null && g.every(o => o.structureParagraph === g[0].structureParagraph)) {
       // The native tag-tree owner certifies one logical paragraph. Keep its
       // physical lines as soft wraps even when per-glyph ink boxes vary.
       const merged = mergeCandidates(cs, w, h);
       return [{ ...cs[0], ...merged, lineStarts: [0, ...Array.from(merged.text.matchAll(/\n/g), m => m.index + 1)], hardLineBreaks: false }];
     }
-    if (!cs.length || g[0].flowGroup == null) return cs;
-    const src = [...g].sort((a, b) => a.index - b.index);
-    const saved = savedParagraph(src);
-    if (!saved) return cs;
-    const merged = mergeCandidates(cs, w, h);
-    return [
-      {
-        ...cs[0],
-        ...merged,
-        text: saved.text,
-        hardLineBreaks: true,
-        lineStarts: [0],
-        savedSoftBreaks: saved.softBreaks,
-        sources: src.map((o) => ({ index: o.index, signature: o.signature })),
-      },
-    ];
+    return cs;
   });
   // Native deletion now preserves advances inside shared BT groups; never merge columns by BT identity.
   candidates = candidates.map((c, i) => {
@@ -264,8 +281,9 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     const src = m.sources
       .map((s) => objectByIndex.get(s.index))
       .filter(Boolean);
+    const lineAxis = m.writingMode?.startsWith("vertical") ? 4 : 5;
     const bases = [
-      ...new Set(src.map((o) => Math.round(o.matrix[5] * 10) / 10)),
+      ...new Set(src.map((o) => Math.round(o.matrix[lineAxis] * 10) / 10)),
     ].sort((a, b) => b - a);
     const gaps = bases
       .slice(1)
@@ -347,6 +365,19 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       };
     }
     sourceStyles(m, src);
+    if (src[0].verticalColumn && m.originalLayout) {
+      const gs = m.originalLayout.glyphs;
+      for (let i = 1; i + 1 < gs.length; i++) {
+        const g = gs[i];
+        if (!g.synthetic || g.text !== " ") continue;
+        const a = gs[i - 1], b = gs[i + 1];
+        const baseline = (a.baseline + b.baseline) / 2;
+        // sourceStyles interpolates missing spaces along a horizontal line.
+        // These unpainted slots instead lie between two vertical origins.
+        Object.assign(g, { x: a.x, y: baseline - m.size, w: 0, h: m.size,
+          originX: a.originX, baseline });
+      }
+    }
     if (src.some((o) => o.structureWarning))
       m.structureWarning = "表格网格不确定，按原始行编辑";
     if (!m.writingMode?.startsWith("vertical"))
@@ -656,31 +687,11 @@ export function growthLimit(model, objects, edits, page, ownId) {
   return Math.max(f.height, Math.min(model.pageHeight - f.y, bottom - f.y));
 }
 
-export function hitOffset(glyphs, x, y, anchors = []) {
-  // Only empty-line anchors bypass glyph hit testing. Fast layout has anchors
-  // for every character: choosing the first anchor in a line loses mouse X.
-  const blank = Object.entries(anchors || {}).find(
-    ([, a]) =>
-      a &&
-      y >= a.y &&
-      y <= a.y + a.h &&
-      !glyphs.some(
-        (g) => g.w > 0.05 && g.h > 0.05 && g.y < a.y + a.h && g.y + g.h > a.y,
-      ),
-  );
-  if (blank) return +blank[0];
-  if (!glyphs.length) return 0;
-  const distance = (g) =>
-    Math.max(g.x - x, 0, x - g.x - g.w) ** 2 +
-    4 * Math.max(g.y - y, 0, y - g.y - g.h) ** 2;
-  const g = glyphs.reduce((a, b) => (distance(b) < distance(a) ? b : a));
-  return (g.vertical ? y > g.y + g.h / 2 : x > g.x + g.w / 2) ? g.end : g.start;
-}
+export { createHitTester, hitGlyph, hitOffset } from "./flow-hit-test.mjs";
 
 export function caretRect(glyphs, offset, model) {
   const next = glyphs.find((g) => g.start >= offset);
-  const before = [...glyphs].reverse().find((g) => g.end <= offset);
-  const glyph = next?.start === offset ? next : before;
+  const glyph = next?.start === offset ? next : glyphs.findLast((g) => g.end <= offset);
   if (glyph) {
     // Ink bounds describe a dot's paint, not the line's insertion caret.
     // Use the local font size and baseline, preserving genuine small text.
@@ -689,10 +700,22 @@ export function caretRect(glyphs, offset, model) {
       model.runs?.find((r) => r.start <= glyph.start && r.end > glyph.start)
         ?.size ||
       model.size;
+    if (glyph.vertical) {
+      const after = (glyph !== next) !== (glyph.rotation === 270 && !glyph.topDown);
+      return {
+        x: glyph.x + (glyph.w - size) / 2,
+        y: after ? glyph.y + glyph.h : glyph.y,
+        w: size,
+        h: size,
+        vertical: true,
+        line: glyph.line,
+      };
+    }
     const baseline = glyph.baseline ?? glyph.y + glyph.h;
+    const reversed = glyph.rotation === 180;
     return {
-      x: glyph === next ? glyph.x : glyph.x + glyph.w,
-      y: baseline - size * 0.85,
+      x: (glyph === next) !== reversed ? glyph.x : glyph.x + glyph.w,
+      y: baseline - size * (reversed ? 0.15 : 0.85),
       h: size,
       line: glyph.line,
     };

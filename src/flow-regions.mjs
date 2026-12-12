@@ -5,6 +5,40 @@ const heading =
 const decimalHeading = /^\d{1,3}(?:[.．]\d{1,3}){1,5}[.．]?\s+\p{L}/u;
 const item = /^[\s]*[□☐☑✓√·•▪●]/u;
 const diamondItem = /^[\s]*[◇◆]/u;
+
+// Some CJK publishers place one 270-degree character per text object, with
+// origins stepping DOWN the page. A normally rotated string advances upwards.
+// Require repeated source-order evidence before separating the two directions.
+export function markVerticalColumns(objects) {
+  let column = [], cjk = 0;
+  const finish = () => {
+    if (column.length >= 3 && cjk >= 2)
+      for (const o of column) o.verticalColumn = true;
+    column = [];
+    cjk = 0;
+  };
+  for (const o of objects) {
+    if (o.type !== "text" || !o.text?.trim()) continue;
+    const m = o.matrix;
+    if (!(m[1] > 0 && m[2] < 0 && Math.abs(m[0]) < m[1] * 0.01 &&
+          Math.abs(m[3]) < -m[2] * 0.01 && o.flowEditable && /^.$/u.test(o.text.trim()))) {
+      if (column.length) finish();
+      continue;
+    }
+    const prev = column.at(-1);
+    if (prev) {
+      const step = prev.matrix[5] - m[5];
+      if (Math.abs(prev.matrix[4] - m[4]) > o.size * 0.15 ||
+          Math.abs(prev.size - o.size) > o.size * 0.1 ||
+          step < o.size * 0.6 || step > o.size * 3)
+        finish();
+    }
+    column.push(o);
+    if (/[\p{Script=Han}\p{Script=Katakana}\p{Script=Hiragana}]/u.test(o.text)) cjk++;
+  }
+  finish();
+}
+
 export function textDirection(o) {
   const m = o.matrix || [1, 0, 0, 1, 0, 0],
     gs = (o.glyphs || []).filter((g) => g.text?.trim());
@@ -14,12 +48,13 @@ export function textDirection(o) {
   const rotation = (((Math.round(angle / 90) * 90) % 360) + 360) % 360;
   const rtl = /[\u0590-\u08ff]/u.test(o.text || "");
   const vertical =
+    o.verticalColumn ||
     o.writingMode === "vertical-rl" ||
     (gs.length > 1 && Math.abs(dy) > Math.abs(dx) * 3 && Math.abs(angle) < 8);
   return {
     writingMode: vertical ? "vertical-rl" : "horizontal-tb",
     direction: rtl ? "rtl" : "ltr",
-    rotation: vertical ? 0 : rotation,
+    rotation: vertical && !o.verticalColumn ? 0 : rotation,
     supported:
       !rtl && (vertical || Math.abs(angle - Math.round(angle / 90) * 90) < 3),
   };
@@ -77,7 +112,9 @@ export function visualRows(items, d, gapEm = 2.1) {
         (r) =>
           Math.abs(r.base - p.base) <= Math.max(1, size * 0.22) &&
           p.u >= r.end - size * 0.3 &&
-          p.u - r.end <= Math.max(3, size * gapEm),
+          (p.u - r.end <= Math.max(3, size * gapEm) ||
+            (p.o.verticalColumn && r.parts.at(-1).o.verticalColumn &&
+             r.parts.at(-1).o.matrix[5] - p.o.matrix[5] <= size * 3)),
       );
     if (!row) {
       row = { base: p.base, u: p.u, end: p.end, size, parts: [], d };
@@ -100,15 +137,12 @@ export function horizontalRows(objects, h) {
   };
   return visualRows(
     objects
-      .filter(
-        (o) =>
-          o.type === "text" &&
-          o.flowEditable &&
-          o.text?.trim() &&
-          o.size > 0 &&
-          textDirection(o).rotation === 0 &&
-          textDirection(o).writingMode === "horizontal-tb",
-      )
+      .filter((o) => {
+        if (o.type !== "text" || !o.flowEditable || !o.text?.trim() || !(o.size > 0))
+          return false;
+        const direction = textDirection(o);
+        return direction.rotation === 0 && direction.writingMode === "horizontal-tb";
+      })
       .map((o) => project(o, h, d)),
     d,
     0.9,
@@ -370,7 +404,12 @@ export function connectedParagraphs(objects, h, barriers = objects) {
         lineStarts.push(text.length);
         row.parts.forEach((p, i) => {
           const prev = row.parts[i - 1];
-          if (
+          if (prev && p.o.verticalColumn && prev.o.verticalColumn) {
+            // Thin Latin glyphs have large side bearings in a full-em cell.
+            // Only a missing physical slot supplies evidence of a space.
+            if (prev.o.matrix[5] - p.o.matrix[5] > p.o.size * 1.8)
+              text += " ";
+          } else if (
             prev &&
             !(
               prev.o.textSpacingExplicit &&
@@ -398,7 +437,7 @@ export function connectedParagraphs(objects, h, barriers = objects) {
         id: "paragraph-" + output.length,
         text,
         lineStarts,
-        hardLineBreaks: p.rows.every((r) => r.code),
+        hardLineBreaks: !!src[0].verticalColumn || p.rows.every((r) => r.code),
         ...d,
         sources: src.map((o) => ({ index: o.index, signature: o.signature })),
         bounds,

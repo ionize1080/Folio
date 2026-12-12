@@ -145,11 +145,10 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
         f=ref.get_object()
         if f.get('/Subtype')=='/Type3':type3_groups.setdefault(type3_identity(f),[]).append(f)
     with fitz.open(stream=data,filetype='pdf') as doc:
-        refs={f[4]:f[0] for f in doc[page_number-1].get_fonts()}
         for resource,ref in fonts.items():
             f=ref.get_object();descriptor=f.get('/FontDescriptor',{});descriptor=descriptor.get_object() if hasattr(descriptor,'get_object') else descriptor
             name=str(f.get('/BaseFont',descriptor.get('/FontName','/Unknown'))).removeprefix('/');key=None;reason='原字体未嵌入；可选择本机或替代字体'
-            embedded=None;intrinsic_style=None
+            embedded=None;intrinsic_style=None;ext=None
             try:_,ext,_,embedded=doc.extract_font(ref.idnum)
             except (ValueError,RuntimeError,AttributeError):pass
             if embedded:reason='原字体已嵌入，但此字体格式或字符映射暂不支持'
@@ -162,7 +161,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
                         except ValueError:restored_type3[identity]=None
                     blob,coverage=restored_type3[identity] or restore(f);embedded=blob
                 elif f.get('/Subtype') in ('/TrueType','/Type1'):
-                    _,ext,_,blob=doc.extract_font(ref.idnum)
+                    blob=embedded
                     if not blob:
                         aliases={'Helvetica':'helv','Helvetica-Bold':'hebo','Helvetica-Oblique':'heit','Helvetica-BoldOblique':'hebi','Times-Roman':'tiro','Times-Bold':'tibo','Times-Italic':'tiit','Times-BoldItalic':'tibi','Courier':'cour','Courier-Bold':'cobo','Courier-Oblique':'coit','Courier-BoldOblique':'cobi'}
                         if name not in aliases:raise ValueError(reason)
@@ -181,7 +180,8 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
                     if f.get('/Subtype')!='/Type0' or f.get('/Encoding') not in ('/Identity-H','/Identity-V'):raise ValueError(reason)
                     cid=f['/DescendantFonts'][0].get_object()
                     if cid.get('/Subtype') not in ('/CIDFontType2','/CIDFontType0'):raise ValueError(reason)
-                    _,ext,_,blob=doc.extract_font(ref.idnum)
+                    blob=embedded
+                    if not blob:raise ValueError(reason)
                     cmap,_=parse_unicode(f)
                     if str(f.get('/ToUnicode')) in ('/Identity-H','/Identity-V'):
                         # Named Identity ToUnicode maps two-byte codes to the
@@ -237,9 +237,6 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
                   'fontEmbedded':bool(embedded),'fontBrowserReady':bool(key)}
             # Only missing streams permit name resolution. Broken embedded cmap is
             # a different failure and must not be silently relabelled as unembedded.
-            try:
-                _,_,_,embedded=doc.extract_font(ref.idnum)
-            except (ValueError,RuntimeError):embedded=None
             if f.get('/Subtype')=='/Type3' and key:embedded=True
             if not embedded:
                 if key:meta['fontResolution']='standard'

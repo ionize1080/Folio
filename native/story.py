@@ -351,7 +351,8 @@ def analyze(data, page_number):
     if '_AI' not in globals():
         _AI = RapidLayout(RapidLayoutInput(model_type=ModelType.PP_LAYOUT_CDLA,
                           model_dir_or_path=str(path), engine_cfg={'intra_op_num_threads': 2}, conf_thresh=.5))
-    with fitz.open(stream=data, filetype='pdf') as doc:
+    # File-backed analysis should fault in only the displayed page's resources.
+    with (fitz.open(data) if isinstance(data, Path) else fitz.open(stream=data, filetype='pdf')) as doc:
         p = doc[page_number-1];p.set_rotation(0); scale = min(1.5, 1600/max(p.rect.width, p.rect.height))
         pix = p.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
         # RapidLayout's ndarray contract is BGR (its loader converts to RGB).

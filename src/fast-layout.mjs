@@ -29,6 +29,7 @@ export function fastLayout(m, measure) {
   const f = m.frame,
     vertical = m.writingMode?.startsWith("vertical"),
     angle = m.rotation || 0,
+    sideways = vertical && angle === 270,
     rl = m.writingMode !== "vertical-lr";
   if (angle && !vertical) {
     const swap = angle === 90 || angle === 270;
@@ -76,8 +77,17 @@ export function fastLayout(m, measure) {
     });
     r.anchors = r.anchors.map((a) => {
       if (!a) return a;
+      // A caret is a segment. Rotating only its top endpoint leaves the
+      // painted caret one whole em outside the line at 90 and 180 degrees.
       const [x, y] = point(a.x, a.y);
-      return { ...a, x, y, vertical: swap, w: swap ? a.h : 1 };
+      const [x2, y2] = point(a.x, a.y + a.h);
+      return {
+        ...a,
+        x: Math.min(x, x2),
+        y: Math.min(y, y2),
+        vertical: swap,
+        w: swap ? a.h : 1,
+      };
     });
     return r;
   }
@@ -114,9 +124,9 @@ export function fastLayout(m, measure) {
     anchors = [],
     original = m.originalLayout?.glyphs || [],
     oldText = m.originalLayout?.text;
-  const unchanged = oldText === m.text;
   const byOffset = new Map(original.map((g) => [g.start, g]));
   let slotCompatible =
+    m.layoutMode !== "reflow" &&
     typeof oldText === "string" && oldText.length === m.text.length;
   if (slotCompatible) {
     let at = 0;
@@ -165,16 +175,19 @@ export function fastLayout(m, measure) {
   // Formatting a paragraph adds runs for its nonpainting newline separators.
   // Compare the actual glyphs and effective defaults, not just run boundaries.
   let geometryRun = 0;
-  const stylesKeepGeometry = original.every((g) => {
+  const stylesKeepGeometry = slotCompatible && original.every((g) => {
     if (g.text === "\n" || g.text === "\r") return true;
     while (geometryRun < runs.length && runs[geometryRun].end <= g.start)
       geometryRun++;
     const run = runs[geometryRun]?.start <= g.start ? runs[geometryRun] : null;
+    // Geometric word gaps have no font run. sourceStyles borrows a neighbour's
+    // style for their anchors, which can differ from the paragraph default.
+    if (!run && g.synthetic && g.text === " ") return true;
     return geometryKeys.every(
       (k) => geometryValue(run, k, m) === geometryValue(g.style, k),
     );
   });
-  const geometrySame =
+  let geometrySame =
     slotCompatible &&
     m.originalLayout &&
     [
@@ -192,14 +205,22 @@ export function fastLayout(m, measure) {
     ) &&
     stylesKeepGeometry;
   const ligatureMetrics = new Map();
-  if (geometrySame && m.layoutMode !== "reflow") {
-    const inherited = original.map((g) => ({ ...g, ...g.style }));
-    for (let i = 0; i < inherited.length; i++) {
-      if (!ligatureStart(inherited[i])) continue;
-      const cluster = sourceLigature(inherited, i, ligatureCoverage);
+  let splitLigature = false;
+  if (geometrySame) {
+    for (let i = 0; i + 1 < original.length; i++) {
+      if (!ligatureStart(original[i]) ||
+          Math.abs(original[i].originX - original[i + 1].originX) > 0.001) continue;
+      // Only co-located f/s clusters can be ligatures. Avoid flattening the
+      // styles of every glyph on every keystroke in a dense PDF paragraph.
+      // A three-letter cluster can also carry a verified C1 marker.
+      const inherited = original.slice(i, i + 4).map((g) => ({ ...g, ...g.style }));
+      const cluster = sourceLigature(inherited, 0, ligatureCoverage);
       if (cluster.count < 2) continue;
-      const group = inherited.slice(i, i + cluster.count);
-      if (group.some((g) => m.text.slice(g.start, g.end) !== g.text)) continue;
+      const group = inherited.slice(0, cluster.count);
+      if (group.some((g) => m.text.slice(g.start, g.end) !== g.text)) {
+        geometrySame = false;
+        break;
+      }
       const styles = group.map((g) => ({
         ...m,
         ...runs.find((r) => r.start <= g.start && r.end > g.start),
@@ -210,12 +231,21 @@ export function fastLayout(m, measure) {
             (k) => s[k] !== styles[0][k],
           ),
         )
-      )
-        continue;
+      ) {
+        geometrySame = false;
+        break;
+      }
       const measured = measure(cluster.text, styles[0]);
-      if (measured.fallback || measured.fontKey !== group[0].fontKey) continue;
+      if (measured.fallback || (measured.sourceKey ?? measured.fontKey) !== group[0].fontKey) {
+        geometrySame = false;
+        break;
+      }
       for (const g of group) ligatureMetrics.set(g.start, measured);
       i += cluster.count - 1;
+    }
+    if (!geometrySame) {
+      splitLigature = true;
+      ligatureMetrics.clear();
     }
   }
   let ri = 0,
@@ -327,44 +357,40 @@ export function fastLayout(m, measure) {
       nextLine();
     // Don't strand an opening bracket, or split an ASCII word when it fits a line.
     if (!vertical && ch !== "\n" && pen > f.x + 0.25) {
-      let needed = width;
-      if (open.test(ch) && tokens[ti + 1] && tokens[ti + 1] !== "\n")
-        needed += measure(tokens[ti + 1], style).width * scale;
-      if (/[A-Za-z0-9]/.test(ch) && !/[A-Za-z0-9]/.test(previous)) {
-        let j = ti + 1;
-        while (
-          j < tokens.length &&
-          j < ti + 128 &&
-          /^[A-Za-z0-9]$/.test(tokens[j])
-        ) {
-          needed += measure(tokens[j], style).width * scale;
-          j++;
+      const bracket = open.test(ch);
+      if (bracket || (/[A-Za-z0-9]/.test(ch) && !/[A-Za-z0-9]/.test(previous))) {
+        // Look ahead with each token's own font, scale and tracking. PDF
+        // subsets often put "（" and "UNEP" in entirely different faces.
+        let needed = width, trailing = advance - width;
+        let at = offset + ch.length, index = ri, active = run, face = style;
+        for (let j = ti + 1; j < tokens.length && j < ti + 128; j++) {
+          const token = tokens[j];
+          if (token === "\n" || (!bracket && !/^[A-Za-z0-9]$/.test(token))) break;
+          while (index < runs.length && runs[index].end <= at) index++;
+          const next = runs[index]?.start <= at ? runs[index] : null;
+          if (active !== next) {
+            active = next;
+            face = { ...m, ...next };
+          }
+          const metric = ligatureMetrics.get(at) || measure(token === "\t" ? " " : token, face);
+          needed += trailing + metric.width * (face.horizontalScale || 100) / 100 *
+            (token === "\t" ? 4 : 1);
+          if (bracket) break;
+          trailing = face.charSpacing || 0;
+          at += token.length;
         }
+        if (needed <= f.width && pen + needed > f.x + f.width + 0.25) nextLine();
       }
-      if (needed <= f.width && pen + needed > f.x + f.width + 0.25) nextLine();
     }
-    const old =
-      geometrySame && m.layoutMode !== "reflow" ? byOffset.get(offset) : null;
+    const old = geometrySame ? byOffset.get(offset) : null;
     let ox = vertical ? col + (size - width) / 2 : pen,
       by = vertical ? pen + size * 0.85 : base;
+    if (sideways) {
+      ox = col + size * 0.85;
+      by = pen + (size + width) / 2;
+    }
     // Reuse each original anchor only when all character/paragraph geometry is unchanged.
-    const settings = m.originalLayout?.settings || {};
-    const preserve =
-      old &&
-      m.layoutMode !== "reflow" &&
-      [
-        "size",
-        "align",
-        "lineHeight",
-        "charSpacing",
-        "wordSpacing",
-        "firstIndent",
-        "paragraphGap",
-      ].every((k) => m[k] === settings[k]) &&
-      Math.abs(f.x - m.originalLayout.frame.x) < 0.01 &&
-      Math.abs(f.y - m.originalLayout.frame.y) < 0.01 &&
-      Math.abs(f.width - m.originalLayout.frame.width) < 0.01 &&
-      size === old.style?.size;
+    const preserve = old && (size === old.style?.size || (old.synthetic && ch === " "));
     if (preserve) {
       ox = old.originX;
       by = old.baseline;
@@ -399,6 +425,16 @@ export function fastLayout(m, measure) {
       rotation: 0,
       vertical: !!vertical,
     };
+    if (sideways) {
+      // Each glyph turns counter-clockwise, but the column reads downward.
+      // Rotate its ink around the PDF origin independently of the advance.
+      g.rotation = 270;
+      g.topDown = true;
+      g.x = ox - (measured.ascent ?? size * 0.85);
+      g.w = measured.inkHeight ?? size;
+      g.h = (measured.inkWidth ?? measured.width) * scale;
+      g.y = by + (measured.inkLeft || 0) * scale - g.h;
+    }
     if (
       preserve &&
       old.text === ch &&
@@ -419,8 +455,8 @@ export function fastLayout(m, measure) {
     }
     gs.push(g);
     anchors[offset] = {
-      x: vertical ? col : ox,
-      y: vertical ? pen : by - size * 0.85,
+      x: sideways ? ox - size * 0.85 : vertical ? col : ox,
+      y: sideways ? by - (size + width) / 2 : vertical ? pen : by - size * 0.85,
       h: size,
       w: vertical ? size : 1,
       vertical: !!vertical,
@@ -452,13 +488,13 @@ export function fastLayout(m, measure) {
   const last = gs.at(-1);
   if (last && last.text !== "\n")
     anchors[offset] = {
-      x: vertical ? last.x : last.originX + last.advance,
-      y: vertical ? last.y + last.size : last.baseline - last.size * 0.85,
+      x: vertical ? anchors[last.start].x : last.originX + last.advance,
+      y: vertical ? anchors[last.start].y + last.advance : last.baseline - last.size * 0.85,
       h: last.size,
       w: vertical ? last.size : 1,
       vertical: !!vertical,
     };
-  const localLine = !geometrySame && preserveLine(m, gs, anchors);
+  const localLine = !geometrySame && !splitLigature && preserveLine(m, gs, anchors);
   if (
     !geometrySame &&
     !localLine &&
@@ -795,6 +831,7 @@ export class FastFonts {
     return {
       ...metrics,
       fontKey: f.key,
+      sourceKey: key,
       fallback,
       match: f.match,
       confidence: f.confidence,

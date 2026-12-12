@@ -1,10 +1,44 @@
 """Rebuild verified simple Type1 Unicode mappings with original cubic outlines.
 No guessed coverage: only PDF ToUnicode -> encoding -> existing glyph mappings.
 """
-import io, tempfile, os, sys
+import hashlib, io, json, tempfile, os, sys
+from collections import OrderedDict
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+
+_restored = OrderedDict()
+_MAX_BYTES = 16 * 1024**2
+
+
 def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None):
+    """Reuse converted outlines without retaining any PDF reader or source."""
+    encoding = pdf_encoding.get_object() if hasattr(pdf_encoding, 'get_object') else pdf_encoding
+    if isinstance(encoding, dict):
+        # The same program may have a different Differences array on every
+        # page. Include resets and glyph names in source order.
+        encoding = (encoding.get('/BaseEncoding'), [
+            int(v) if isinstance(v, int) else str(v)
+            for v in encoding.get('/Differences', [])
+        ])
+    mapping = None if unicode_map is None else [
+        (k, v) for k, v in unicode_map.items()
+        if isinstance(k, str) and len(k) == 1 and isinstance(v, str)
+    ]
+    metadata = json.dumps([name, segments, encoding, mapping], ensure_ascii=True).encode('ascii')
+    key = (hashlib.sha256(blob).digest(), hashlib.sha256(metadata).digest())
+    if key in _restored:
+        _restored.move_to_end(key)
+        program, coverage = _restored[key]
+        return program, set(coverage)
+    program, coverage = _convert(blob, unicode_map, name, segments, pdf_encoding)
+    if len(program) <= _MAX_BYTES:
+        _restored[key] = program, frozenset(coverage)
+        while len(_restored) > 48 or sum(len(v[0]) for v in _restored.values()) > _MAX_BYTES:
+            _restored.popitem(last=False)
+    return program, coverage
+
+
+def _convert(blob,unicode_map,name,segments,pdf_encoding):
     from fontTools.t1Lib import T1Font
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen

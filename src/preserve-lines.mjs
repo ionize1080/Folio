@@ -60,6 +60,15 @@ export function preserveLine(model, glyphs, anchors) {
     Math.abs(source[start].baseline - source[end].baseline) > 0.5
   )
     return false;
+  // A split ligature has no independent source advances. Reusing the shared
+  // origin would overprint the replacement. Keep unrelated lines eligible.
+  for (let i = Math.max(1, start); i <= Math.min(source.length - 1, end + 1); i++) {
+    const left = source[i - 1], right = source[i];
+    if (!left.synthetic && !right.synthetic && /^[fs]$/.test(left.text) &&
+        Math.abs(left.originX - right.originX) <= 0.001 &&
+        Math.abs(left.baseline - right.baseline) <= 0.001)
+      return false;
+  }
   const boundaries = hardGapStarts(source);
   let lo = start,
     hi = end;

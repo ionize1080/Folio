@@ -1444,8 +1444,10 @@ async function jump(n) {
   }
   const t = clone(n.target),
     previous = visiblePdfPoint();
+  const nav = ++surface.navigation;
+  await surface.finishPageEdit(t.page);
+  if (nav !== surface.navigation) return;
   surface.remember();
-  S.page = t.page;
   const inheritedZoom = S.zoom;
   if (["Fit", "FitB"].includes(t.mode)) S.zoom = "fit";
   else if (["FitH", "FitBH"].includes(t.mode)) {
@@ -1461,6 +1463,7 @@ async function jump(n) {
         scale: 1,
         rotation: S.rotation[t.page] ?? page.rotate,
       });
+    if (nav !== surface.navigation) return;
     if (t.mode === "FitR") {
       const r = view.convertToViewportRectangle(t.args),
         w = Math.abs(r[2] - r[0]),
@@ -1479,7 +1482,7 @@ async function jump(n) {
   }
   if (settings.ignoreZoom) S.zoom = inheritedZoom;
   syncZoom();
-  await renderPage(t);
+  await surface.go(t.page, t, false);
 }
 function syncZoom() {
   const select = $("#zoom");

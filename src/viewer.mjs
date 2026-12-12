@@ -278,8 +278,12 @@ export class PageSurface {
   async history(dir) {
     const from = dir < 0 ? this.past : this.future,
       to = dir < 0 ? this.future : this.past,
-      a = from.pop();
+      a = from.at(-1);
     if (!a) return;
+    const nav = ++this.navigation;
+    await this.finishPageEdit(a.page);
+    if (nav !== this.navigation || from.at(-1) !== a) return;
+    from.pop();
     const current = this.capture();
     if (current) to.push(current);
     this.s.page = a.page;
@@ -870,12 +874,29 @@ export class PageSurface {
     return {currentPage:this.s.flowEdit?.editing?this.s.flowEdit.page:visible[0]?.page||this.s.page,
       visiblePages:visible.slice(0,16).map(({area,...rest})=>rest),zoom:this.s.scale,layout:this.layout};
   }
+  async finishPageEdit(destination) {
+    const editor = this.s.flowEdit || this.s.imageEdit;
+    if (!editor) return;
+    // Consecutive page jumps can arrive while the editor is generating its
+    // fragment. Apply the draft once and let the latest navigation win.
+    if (this.leavingEditor?.editor === editor) return this.leavingEditor.promise;
+    if (editor.page === destination) return;
+    const pending = { editor, promise: editor.finish(true) };
+    this.leavingEditor = pending;
+    try {
+      await pending.promise;
+    } finally {
+      if (this.leavingEditor === pending) this.leavingEditor = null;
+    }
+  }
   async go(page, target = null, history = true) {
     if (!this.s.pdf) return;
     const nav=++this.navigation;this.navigating=nav;
-    if(history)this.remember();
     page=Math.max(1,Math.min(this.s.info.pageCount,Number(page)||1));
     try{
+      await this.finishPageEdit(page);
+      if(nav!==this.navigation)return;
+      if(history)this.remember();
       // Resolve geometry before moving the viewport. In particular, never scroll
       // to b.y, paint, and then scroll another 16 px for a page-top destination.
       const pdfPage=await this.s.pdf.getPage(page);if(nav!==this.navigation)return;

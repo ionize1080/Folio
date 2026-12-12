@@ -1,5 +1,17 @@
 // Keep UTF-16 style runs with the same text offsets used by the native input.
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+function sameRunStyle(a, b) {
+  // A PDF can have a separate paint object for every character. Most style
+  // values are primitives. Avoid copying and serializing two full runs per
+  // adjacent pair on every keystroke. Stroke colours may be arrays.
+  for (const k in a) {
+    if (k === "start" || k === "end" || a[k] === b[k]) continue;
+    if (typeof a[k] !== "object" || typeof b[k] !== "object" ||
+        JSON.stringify(a[k]) !== JSON.stringify(b[k])) return false;
+  }
+  for (const k in b)
+    if (b[k] !== undefined && !Object.hasOwn(a, k)) return false;
+  return true;
+}
 // A saved paragraph keeps its logical soft newlines while its PDF objects
 // contain physical spaces/wraps. Map only whitespace-equivalent text; every
 // non-whitespace scalar must still match in order, including supplementary text.
@@ -196,6 +208,7 @@ export function sourceStyles(model, objects) {
     model.layoutMode = "preserve";
     model.originalLayout = {
       text: model.text,
+      softBreaks: [...(model.softBreaks || [])],
       glyphs,
       frame: { ...model.frame },
       settings: Object.fromEntries(
@@ -223,91 +236,87 @@ export function sourceStyles(model, objects) {
   }
   return model;
 }
-export function editStyles(runs, oldText, newText, base = {}) {
-  base = Object.fromEntries(
-    [
-      "fontKey",
-      "fontName",
-      "fontOriginalName",
-      "fontResolution",
-      "fontFallback",
-      "size",
-      "color",
-      "charSpacing",
-      "wordSpacing",
-      "bold",
-      "italic",
-      "syntheticBold",
-      "syntheticItalic",
-      "strokeWidth",
-      "strokeColor",
-      "fontBold",
-      "fontItalic",
-      "horizontalScale",
-      "latinFontKey",
-      "latinFontName",
-      "cjkFontKey",
-      "cjkFontName",
-    ].map((k) => [k, base[k]]),
-  );
-  let a = 0,
-    b = 0;
-  while (a < oldText.length && a < newText.length && oldText[a] === newText[a])
-    a++;
-  while (
-    b < oldText.length - a &&
-    b < newText.length - a &&
-    oldText.at(-1 - b) === newText.at(-1 - b)
-  )
-    b++;
-  // The native input uses UTF-16, but a style range must never bisect a
-  // supplementary character when two emoji share their high/low surrogate.
-  if (a > 0 && /[\uDC00-\uDFFF]/.test(oldText[a] || newText[a] || "")) a--;
-  if (b > 0 && /[\uDC00-\uDFFF]/.test(oldText[oldText.length - b] || "")) b--;
-  const oldEnd = oldText.length - b,
-    newEnd = newText.length - b,
-    delta = newEnd - oldEnd;
-  const at = oldEnd > a ? a : Math.max(0, a - 1);
-  const style = runs.find((r) => r.start <= at && r.end > at) || base;
-  const out = [];
-  for (const r of runs)
-    if (r.start < a) out.push({ ...r, end: Math.min(a, r.end) });
-  if (newEnd > a) out.push({ ...style, start: a, end: newEnd });
-  for (const r of runs)
-    if (r.end > oldEnd)
-      out.push({
-        ...r,
-        start: Math.max(oldEnd, r.start) + delta,
-        end: r.end + delta,
-      });
-  const merged = [];
-  for (const r of out) {
-    const { start, end, ...style } = r,
-      last = merged.at(-1);
-    if (last) {
-      const { start: ls, end: le, ...prev } = last;
-      if (le === start && same(prev, style)) {
-        last.end = end;
-        continue;
-      }
+// Common prefixes alone cannot distinguish deleting the first or last "0" in
+// "1000". Use the textarea's replacement range only when the untouched parts
+// match both strings. IME and programmatic changes may cover a wider range.
+export function textChangeRange(oldText, newText, before, caret) {
+  const delta = newText.length - oldText.length;
+  const splitsPair = (text, i) =>
+    i > 0 && /[\uDC00-\uDFFF]/.test(text[i] || "");
+  let start = 0, oldEnd = oldText.length, newEnd = newText.length;
+  if (before) {
+    let { start: a, end: b } = before;
+    if (a === b && delta < 0) {
+      // Backspace, Delete and word deletion all end at the first removed unit.
+      a = caret;
+      b = caret - delta;
     }
-    if (end > start) merged.push(r);
+    if (
+      a >= 0 && a <= b && a <= caret &&
+      b <= oldText.length && b + delta === caret &&
+      !splitsPair(oldText, a) && !splitsPair(newText, a) &&
+      !splitsPair(oldText, b) && !splitsPair(newText, caret) &&
+      newText.startsWith(oldText.slice(0, a)) &&
+      newText.endsWith(oldText.slice(b))
+    ) {
+      start = a;
+      oldEnd = b;
+      newEnd = caret;
+    }
   }
-  return merged;
+  // A paste may replace a large selection with only a small change. Keep the
+  // unchanged edges' styles and soft line breaks within the verified bounds.
+  const limit = Math.min(oldEnd, newEnd);
+  while (start < limit && oldText[start] === newText[start]) start++;
+  while (oldEnd > start && newEnd > start && oldText[oldEnd - 1] === newText[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  // The native input uses UTF-16. Even when two emoji share one surrogate,
+  // neither a style boundary nor the replacement may bisect a code point.
+  if (splitsPair(oldText, start) || splitsPair(newText, start)) start--;
+  if (splitsPair(oldText, oldEnd) || splitsPair(newText, newEnd)) {
+    oldEnd++;
+    newEnd++;
+  }
+  return { start, oldEnd, newEnd };
 }
 
-export function editSoftBreaks(breaks, oldText, newText) {
-  let a = 0,
-    b = 0;
-  while (a < oldText.length && a < newText.length && oldText[a] === newText[a])
-    a++;
-  while (
-    b < oldText.length - a &&
-    b < newText.length - a &&
-    oldText.at(-1 - b) === newText.at(-1 - b)
-  )
-    b++;
-  const oldEnd = oldText.length - b,
+const styleKeys = [
+  "fontKey", "fontName", "fontOriginalName", "fontResolution", "fontFallback",
+  "size", "color", "charSpacing", "wordSpacing", "bold", "italic",
+  "syntheticBold", "syntheticItalic", "strokeWidth", "strokeColor",
+  "fontBold", "fontItalic", "horizontalScale",
+  "latinFontKey", "latinFontName", "cjkFontKey", "cjkFontName",
+];
+const styleFields = new Set(styleKeys);
+
+export function editStyles(runs, oldText, newText, base = {}, change = textChangeRange(oldText, newText)) {
+  const { start: a, oldEnd, newEnd } = change,
+    delta = newEnd - oldEnd;
+  const at = oldEnd > a ? a : Math.max(0, a - 1);
+  const out = [];
+  function append(source, start, end) {
+    if (end <= start) return;
+    const last = out.at(-1);
+    if (last?.end === start && sameRunStyle(last, source)) last.end = end;
+    else out.push({ ...source, start, end });
+  }
+  for (const r of runs)
+    if (r.start < a) append(r, r.start, Math.min(a, r.end));
+  if (newEnd > a) {
+    const style = runs.find((r) => r.start <= at && r.end > at) ||
+      Object.fromEntries(styleKeys.map((k) => [k, base[k]]));
+    append(style, a, newEnd);
+  }
+  for (const r of runs)
+    if (r.end > oldEnd)
+      append(r, Math.max(oldEnd, r.start) + delta, r.end + delta);
+  return out;
+}
+
+export function editSoftBreaks(breaks, oldText, newText, change = textChangeRange(oldText, newText)) {
+  const { start: a, oldEnd } = change,
     delta = newText.length - oldText.length;
   return (breaks || [])
     .filter((n) => n < a || n >= oldEnd)
@@ -333,53 +342,40 @@ export function rangeStyle(model, start, end, patch) {
     /[\uDC00-\uDFFF]/.test(model.text[end] || "")
   )
     end++;
-  const runs = model.runs || [],
-    edges = [
-      ...new Set([
-        0,
-        model.text.length,
-        start,
-        end,
-        ...runs.flatMap((r) => [r.start, r.end]),
-      ]),
-    ].sort((a, b) => a - b);
-  model.runs = edges
-    .slice(0, -1)
-    .map((a, i) => {
-      const b = edges[i + 1],
-        r = runs.find((r) => r.start <= a && r.end > a) || model;
-      const keys = [
-        "fontKey",
-        "fontName",
-        "fontOriginalName",
-        "fontResolution",
-        "fontFallback",
-        "latinFontKey",
-        "latinFontName",
-        "cjkFontKey",
-        "cjkFontName",
-        "size",
-        "color",
-        "charSpacing",
-        "wordSpacing",
-        "bold",
-        "italic",
-        "syntheticBold",
-        "syntheticItalic",
-        "strokeWidth",
-        "strokeColor",
-        "fontBold",
-        "fontItalic",
-        "horizontalScale",
-      ];
-      return {
-        ...Object.fromEntries(
-          keys.filter((k) => r[k] != null).map((k) => [k, r[k]]),
-        ),
-        start: a,
-        end: b,
-        ...(a >= start && b <= end ? patch : {}),
-      };
-    })
-    .filter((r) => r.end > r.start);
+  const runs = model.runs || [], result = [];
+  function append(source, start, end, changes) {
+    const run = { start, end };
+    // Runs often specify only one or two overrides. Copy only style fields
+    // present on the source, excluding paragraph metadata and geometry.
+    for (const key in source)
+      if (styleFields.has(key) && source[key] != null) run[key] = source[key];
+    if (changes) Object.assign(run, changes);
+    result.push(run);
+  }
+  function emit(a, b, source) {
+    if (b <= a) return;
+    if (a < start) append(source, a, Math.min(start, b));
+    if (a < end && b > start)
+      append(source, Math.max(start, a), Math.min(end, b), patch);
+    if (b > end) append(source, Math.max(end, a), b);
+  }
+  // Extracted runs are in reading order. Visit each exactly once, including
+  // gaps for unpainted spaces, instead of finding every interval from the top.
+  if (runs.every((r, i) => !i || r.start >= runs[i - 1].end)) {
+    let pos = 0;
+    for (const r of runs) {
+      emit(pos, r.start, model);
+      emit(r.start, r.end, r);
+      pos = r.end;
+    }
+    emit(pos, model.text.length, model);
+  } else {
+    // Preserve first-match precedence for overlapping runs from older drafts.
+    const edges = [0, model.text.length, ...runs.flatMap((r) => [r.start, r.end])].sort((a, b) => a - b);
+    for (let i = 1; i < edges.length; i++) {
+      const a = edges[i - 1], b = edges[i];
+      if (a < b) emit(a, b, runs.find((r) => r.start <= a && r.end > a) || model);
+    }
+  }
+  model.runs = result;
 }

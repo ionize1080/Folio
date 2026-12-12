@@ -357,7 +357,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
   return layout(args['model'])
  if args.get('command')=='layout':
   from story import analyze
-  return analyze(Path(args['input']).read_bytes(),args.get('page',1))
+  return analyze(Path(args['input']),args.get('page',1))
  if args.get('command')=='document-utilities':
   from document_utilities import process
   return process(args)
@@ -436,14 +436,16 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
   page=args.get('page',1)
   if not isinstance(page,int) or not 1<=page<=len(CACHED_PDF):raise ValueError('页码无效')
   return recognize(CACHED_PDF,p.raw,args)
- data=Path(args['input']).read_bytes() if 'input' in args else base64.b64decode(args['bytes'])
  if args.get('command')=='inspect' and not args.get('resolvedForms'):
   from inspection_source import inspection_source
-  data,selected=inspection_source(data,args.get('page',1))
+  source=Path(args['input']) if 'input' in args else base64.b64decode(args['bytes'])
+  data,selected=inspection_source(source,args.get('page',1),args.get('inspectionSourceHash'))
   args={**args,'page':selected}
- elif args.get('command')=='apply' and not args.get('resolvedForms'):
+ else:
+  data=Path(args['input']).read_bytes() if 'input' in args else base64.b64decode(args['bytes'])
+ if args.get('command')=='apply' and not args.get('resolvedForms'):
   from form_compat import reopen
-  numbers=([args.get('page',1)] if args.get('command')=='inspect' else [e.get('page',1) for e in args.get('edits',[])])
+  numbers=[e.get('page',1) for e in args.get('edits',[])]
   data=reopen(data,numbers)
  with p.PdfDocument(data) as pdf:
   cmd=args['command'];page=args.get('page',1)
@@ -475,6 +477,12 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
    left,bottom,right,top=crop;old_height=out['size'][1]
    for o in out['objects']:
     o['bounds']=[o['bounds'][0]-left,o['bounds'][1]-bottom,o['bounds'][2]-left,o['bounds'][3]-bottom]
+    # Preserve the raw object and signature for save validation. Do not put
+    # invisible pasteboard text in the same editable paragraph as visible ink.
+    if o['type']=='text':
+     x0,y0,x1,y1=o['bounds']
+     if x1<0 or y1<0 or x0>right-left or y0>top-bottom:
+      o.update(editable=False,flowEditable=False,styleEditable=False,reason='文字位于页面裁剪区域之外')
     o['matrix'][4]-=left;o['matrix'][5]-=bottom
     for g in o.get('glyphs',[]):
      g['x']-=left;g['originX']-=left;g['y']-=old_height-top;g['baseline']-=old_height-top

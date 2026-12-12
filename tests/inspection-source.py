@@ -1,9 +1,11 @@
 """Focused inspection must match complete-document inspection and writable ownership."""
 import base64
+import hashlib
 import io
 import json
 import sys
 import time
+import tempfile
 from unittest.mock import patch
 from pathlib import Path
 
@@ -39,7 +41,48 @@ p.insert_text((35,65),'First editable paragraph.',fontsize=13)
 p.insert_text((35,85),'Second line remains in place.',fontsize=13)
 doc.new_page(width=400,height=400).insert_text((20,35),'Untouched third page')
 raw=doc.tobytes();doc.close()
-compare('ordinary-page-two',raw,2)
+expected=compare('ordinary-page-two',raw,2)
+with tempfile.TemporaryDirectory() as tmp:
+    from preview_page import preview_source
+    path=Path(tmp)/'input.pdf'
+    path.write_bytes(raw)
+    args=dict(command='inspect',input=str(path),page=2)
+    leased=dict(args,inspectionSourceHash=hashlib.sha256(raw).hexdigest())
+    read_bytes=Path.read_bytes
+    def bounded_read(file):
+        if file==path:raise AssertionError('Read the entire source for one page')
+        return read_bytes(file)
+    with patch.object(Path,'read_bytes',bounded_read):
+        assert worker.run(args)==worker.run(leased)==expected
+        first,number,tagged=preview_source(args)
+        assert number==1 and not tagged and pixels(first)==pixels(raw,1)
+        # A mutable path is not a registered document. A same-named rewrite
+        # must never reuse the leased source or the previous preview.
+        with fitz.open() as changed:
+            changed.new_page()
+            changed.new_page().insert_text((25,55),'New page contents')
+            path.write_bytes(changed.tobytes())
+        assert any('New page contents' in o.get('text','') for o in worker.run(args)['objects'])
+        assert pixels(preview_source(args)[0])!=pixels(first)
+        for invalid in [True,False,0,-1,3]:
+            for method in [preview_source,worker.run]:
+                try:method({**args,'page':invalid})
+                except ValueError:pass
+                else:raise AssertionError(('invalid page',invalid))
+checks.append(dict(name='bounded-file-read-and-mutable-path-replacement'))
+
+with fitz.open() as cropped:
+    p=cropped.new_page(width=500,height=500)
+    p.insert_text((20,450),'Hidden text')
+    p.insert_text((140,210),'Visible text')
+    p.set_cropbox(fitz.Rect(100,100,400,400))
+    p.set_rotation(90)
+    evidence,paragraphs=models(cropped.tobytes())
+    hidden=next(o for o in evidence['objects'] if 'Hidden text' in o.get('text',''))
+    assert not hidden['flowEditable'] and not hidden['editable'] and not hidden['styleEditable']
+    assert any('Visible text' in m['text'] for m in paragraphs)
+    assert not any('Hidden text' in m['text'] for m in paragraphs)
+checks.append(dict(name='rotated-crop-excludes-only-fully-invisible-text'))
 layers=PdfWriter(clone_from=io.BytesIO(raw));layer=layers._add_object(D({N('/Type'):N('/OCG'),N('/Name'):T('Visible text')}));lp=layers.pages[1]
 lp['/Resources'][N('/Properties')]=D({N('/Layer'):layer})
 content=DecodedStreamObject();content.set_data(b'/OC /Layer BDC '+lp.get_contents().get_data()+b' EMC');lp[N('/Contents')]=layers._add_object(content)

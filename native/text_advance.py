@@ -1,7 +1,23 @@
 """Remove painted strings while preserving the PDF text cursor via numeric TJ.
 No invisible duplicate text is left in search/copy. Unsupported encodings fail closed.
 """
+from functools import lru_cache
 from pypdf.generic import ArrayObject, FloatObject, TextStringObject
+
+
+@lru_cache(maxsize=36)
+def _standard_widths(face, codec):
+    """Only built-in face/encoding pairs are shared between documents."""
+    import fitz
+    font = fitz.Font(face)
+    widths = {}
+    for code in range(256):
+        try:
+            scalar = ord(bytes([code]).decode(codec))
+        except UnicodeDecodeError:
+            continue
+        widths[code] = font.glyph_advance(scalar) * 1000
+    return widths
 
 def font_metrics(font):
     if font.get('/Subtype') == '/Type3':
@@ -42,22 +58,34 @@ def font_metrics(font):
            'Courier':'cour','Courier-Bold':'cobo','Courier-Oblique':'coit','Courier-BoldOblique':'cobi'}
     name=str(font.get('/BaseFont',''))[1:]
     if name not in names: raise ValueError('字体缺少可靠字宽')
-    f=fitz.Font(names[name]); encoding=font.get('/Encoding','/StandardEncoding')
+    encoding=font.get('/Encoding','/StandardEncoding')
     differences={}
     if hasattr(encoding,'get_object'): encoding=encoding.get_object()
     if isinstance(encoding,dict):
+        from fontTools.agl import toUnicode
         code=0
-        for item in encoding.get('/Differences',[]):
+        names_by_code=encoding.get('/Differences',[])
+        if hasattr(names_by_code,'get_object'):names_by_code=names_by_code.get_object()
+        for item in names_by_code:
             if isinstance(item,int):code=int(item)
-            else:differences[code]=fitz.glyph_name_to_unicode(str(item)[1:]);code+=1
+            else:
+                # The bundled MuPDF can return U+FFFD even for /i or /A.
+                # Never advance the cursor by the replacement glyph's width.
+                text=toUnicode(str(item)[1:])
+                differences[code]=ord(text) if len(text)==1 else None
+                code+=1
         encoding=encoding.get('/BaseEncoding','/StandardEncoding')
     codec={'/WinAnsiEncoding':'cp1252','/MacRomanEncoding':'mac_roman','/StandardEncoding':'ascii'}.get(str(encoding))
     if not codec:raise ValueError('字体编码缺少可靠字宽')
-    widths={}
-    for code in range(256):
-        try: unicode= differences[code] if code in differences else ord(bytes([code]).decode(codec))
-        except UnicodeDecodeError:continue
-        widths[code]=f.glyph_advance(unicode)*1000
+    # A document may remap individual codes or patch logical widths. Never
+    # expose the cached dictionary to those document-specific changes.
+    widths=_standard_widths(names[name],codec).copy()
+    if differences:
+        f=fitz.Font(names[name])
+        for code,scalar in differences.items():
+            if not 0<=code<256:continue
+            if scalar is None:widths.pop(code,None)
+            else:widths[code]=f.glyph_advance(scalar)*1000
     return 1,widths,None
 
 def advances(page, stream):
@@ -108,7 +136,12 @@ def shared_line_site(stream, entries):
     if any(entry.get('begin') != begin or entry.get('end') != end for entry in entries):
         return None
     ops = stream.operations
-    if ops[first - 1][1] not in (b'Tm', b'Td', b'TD'):
+    # A font selection between Tm and the first show does not advance either
+    # matrix. Insert after Tf so the resumed line still inherits that font.
+    positioned = first - 1
+    while positioned > begin and ops[positioned][1] == b'Tf':
+        positioned -= 1
+    if ops[positioned][1] not in (b'Tm', b'Td', b'TD'):
         return None
     # Restrict to conventional positioned text. Marked content, graphics saves,
     # clipping modes, nondefault text state and ExtGState may span the split.

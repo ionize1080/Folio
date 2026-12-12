@@ -1,16 +1,13 @@
 import { connectedParagraphs } from "./flow-regions.mjs";
 export const paragraphCandidates = connectedParagraphs;
+export function sameReadingDirection(a, b) {
+  return (a.writingMode || "horizontal-tb") === (b.writingMode || "horizontal-tb") &&
+    (a.rotation || 0) === (b.rotation || 0) &&
+    (a.direction || "ltr") === (b.direction || "ltr");
+}
 export function mergeCandidates(candidates, pageWidth, pageHeight) {
   const first = candidates[0];
-  if (
-    candidates.some(
-      (p) =>
-        (p.writingMode || "horizontal-tb") !==
-          (first.writingMode || "horizontal-tb") ||
-        (p.rotation || 0) !== (first.rotation || 0) ||
-        (p.direction || "ltr") !== (first.direction || "ltr"),
-    )
-  )
+  if (candidates.some((p) => !sameReadingDirection(p, first)))
     throw Error("不同阅读方向的文字需要分别编辑");
   const sorted = [...candidates].sort((a, b) => {
     if (a.writingMode === "vertical-rl")

@@ -7,6 +7,7 @@ again against that complete source before any edit is applied.
 import hashlib
 import io
 from collections import OrderedDict
+from pathlib import Path
 
 import pikepdf
 from form_compat import reopen
@@ -47,37 +48,45 @@ def paragraph_hints(original, page):
     return result
 
 
-def inspection_source(data, number):
+def focused_page(original, number):
+    """Materialize only this page while the caller owns the source document."""
+    with pikepdf.Pdf.new() as selected:
+        selected.add_pages_from(original, [number-1])
+        # The structure tree controls whether foreign wrapper forms may be
+        # expanded. Keep that decision identical without traversing its
+        # back-references to every page just to inspect one page.
+        if '/StructTreeRoot' in original.Root:
+            selected.Root.StructTreeRoot = pikepdf.Dictionary(
+                Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array())
+            hints=paragraph_hints(original,original.pages[number-1])
+            selected.pages[0].obj.FolioInspectionParagraphs=pikepdf.Array(hints)
+        # Optional-content visibility and color intent can influence native
+        # extraction. These catalog entries do not need the full page tree.
+        for name in ('/OCProperties', '/OutputIntents', '/MarkInfo', '/Extensions'):
+            if name in original.Root:
+                value = original.Root[name]
+                selected.Root[name] = selected.copy_foreign(original.make_indirect(value))
+        buffer = io.BytesIO()
+        selected.save(buffer)
+    return reopen(buffer.getvalue(), [1])
+
+
+def inspection_source(source, number, source_hash=None):
     if isinstance(number, bool) or not isinstance(number, int) or number < 1:
         raise ValueError('页码无效')
-    key = (hashlib.sha256(data).digest(), number)
-    cached = _cache.pop(key, None)
-    if cached is not None:
-        _cache[key] = cached
-        return cached, 1
-    with pikepdf.open(io.BytesIO(data)) as original:
+    # Registered PDFs are immutable. A one-off path, even one with the same size
+    # and timestamp, is not evidence of identity and must be opened afresh.
+    is_file = isinstance(source, Path)
+    digest = source_hash if is_file else hashlib.sha256(source).hexdigest()
+    key = (digest, number) if digest else None
+    if key in _cache:
+        _cache.move_to_end(key)
+        return _cache[key], 1
+    with pikepdf.open(source if is_file else io.BytesIO(source)) as original:
         if number > len(original.pages):
             raise ValueError('页码无效')
-        with pikepdf.Pdf.new() as selected:
-            selected.add_pages_from(original, [number-1])
-            # The structure tree controls whether foreign wrapper forms may be
-            # expanded. Keep that decision identical without traversing its
-            # back-references to every page just to inspect one page.
-            if '/StructTreeRoot' in original.Root:
-                selected.Root.StructTreeRoot = pikepdf.Dictionary(
-                    Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array())
-                hints=paragraph_hints(original,original.pages[number-1])
-                selected.pages[0].obj.FolioInspectionParagraphs=pikepdf.Array(hints)
-            # Optional-content visibility and color intent can influence native
-            # extraction. These catalog entries do not need the full page tree.
-            for name in ('/OCProperties', '/OutputIntents', '/MarkInfo', '/Extensions'):
-                if name in original.Root:
-                    value = original.Root[name]
-                    selected.Root[name] = selected.copy_foreign(original.make_indirect(value))
-            buffer = io.BytesIO()
-            selected.save(buffer)
-    result = reopen(buffer.getvalue(), [1])
-    if len(result) <= MAX_BYTES:
+        result = focused_page(original, number)
+    if key and len(result) <= MAX_BYTES:
         _cache[key] = result
         while len(_cache) > 4 or sum(map(len, _cache.values())) > MAX_BYTES:
             _cache.popitem(last=False)

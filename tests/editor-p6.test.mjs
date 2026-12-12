@@ -240,6 +240,10 @@ test("source ligatures keep exact logical offsets and never merge ordinary disti
  glyphs[1].originX=34;assert.equal(sourceLigature(glyphs,0,coverage).count,1);
  glyphs[1].originX=30;glyphs[1].color="#ff0000";assert.equal(sourceLigature(glyphs,0,coverage).count,1);
  assert.equal(sourceLigature(before,0,new Set()).count,1);
+ const suffix = {...before[2], start:3, end:4, text:"\x90"};
+ assert.deepEqual(sourceLigature([...before,suffix],0,coverage),{text:"ﬃ",count:4});
+ for(const change of [{originX:31},{fontKey:"other"},{synthetic:true},{text:"x"},{start:4}])
+   assert.equal(sourceLigature([...before,{...suffix,...change}],0,coverage).count,3);
 });
 
 import { encodeProject, decodeProject } from "../src/project.mjs";

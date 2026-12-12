@@ -23,7 +23,16 @@ class Type1Fixture:
 with patch('fontTools.t1Lib.T1Font',Type1Fixture):
  restored,coverage=restore_type1(b'fixture',{'\x0b':'ff','f':'f'},'Synthetic',pdf_encoding={'/Differences':[11,'/ff',102,'/f']})
  assert {102,0xfb00}<=coverage
+ coverage.clear()
+ again,cached=restore_type1(b'fixture',{'\x0b':'ff','f':'f'},'Synthetic',pdf_encoding={'/Differences':[11,'/ff',102,'/f']})
+ assert again==restored and {102,0xfb00}<=cached
+ different,_=restore_type1(b'fixture',{'\x0b':'ff','f':'f'},'Synthetic',pdf_encoding={'/Differences':[11,'/f',102,'/f']})
+ assert different!=restored
  assert TTFont(io.BytesIO(restored)).getBestCmap()[0xfb00]=='ff'
+from ligatures import cluster
+gs=[dict(text=c,originX=10,baseline=40,start=i,end=i+1) for i,c in enumerate('fi\x8d')]
+assert cluster(gs,0,{0xfb01})==('ﬁ','fi\x8d',3)
+assert cluster([*gs[:2],dict(gs[2],originX=11)],0,{0xfb01})==('ﬁ','fi',2)
 font=TTFont(ROOT/'native/fonts/DejaVuSans.ttf');sub=subset.Subsetter();sub.populate(text='\ufb00xz');sub.subset(font)
 buf=io.BytesIO();font.save(buf);d=fitz.open();p=d.new_page();p.insert_font(fontname='Subset',fontbuffer=buf.getvalue());p.insert_text((50,80),'\ufb00x',fontname='Subset',fontsize=20);raw=d.tobytes()
 _,ms=models(raw);m=ms[0];assert m['text']=='ffx';face=load_font(m['fontKey']);assert 102 not in face['coverage'] and 0xfb00 in face['coverage']
@@ -39,3 +48,21 @@ for fast in [False,True]:
  with fitz.open(stream=changed,filetype='pdf') as output:assert ''.join(output[0].get_text().split())=='ffz'
  _,again=models(changed);assert again[0]['text']=='ffz'
 print('PASS: Type1 PDF encoding overrides and subset-only ff ligature survive native/browser editing, PDF save and reopen')
+
+# The first line has Tm, Tf, TJ in a shared BT. Its discretionary hyphen
+# must remain searchable and the next line must not move ahead of the edit.
+with fitz.open() as doc:
+    page=doc.new_page()
+    page.insert_font(fontname='Body',fontfile=str(ROOT/'native/fonts/DejaVuSans.ttf'))
+    page.insert_text((40,75),'inter\xad\nnational text',fontname='Body',fontsize=12)
+    raw=doc.tobytes()
+    below=doc[0].get_pixmap(clip=fitz.Rect(0,80,280,130)).samples
+_, paragraphs=models(raw)
+first=next(m for m in paragraphs if m['text']=='inter\xad')
+first['text']='Inter\xad'
+changed=save(raw,first)
+assert any(m['text']==first['text'] for m in models(changed)[1])
+with fitz.open(stream=changed,filetype='pdf') as output:
+    assert output[0].get_text().splitlines()==['Inter\xad','national text']
+    assert output[0].get_pixmap(clip=fitz.Rect(0,80,280,130)).samples==below
+print('PASS: soft hyphen, shared text order and following line pixels')

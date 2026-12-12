@@ -55,7 +55,8 @@ def render(m):
     doc=fitz.open();page=doc.new_page(width=m['pageWidth'],height=m['pageHeight']);fonts={};offset=0
     from glyph_writer import GlyphWriter
     writer=GlyphWriter(page)
-    from ligatures import cluster
+    from ligatures import LIGATURES, cluster
+    initials={s[0] for s in LIGATURES}
     painted=0
     for index,g in enumerate(gs):
         ch=g['text'];end=offset+len(ch.encode('utf-16-le'))//2
@@ -73,9 +74,6 @@ def render(m):
             font=load_font(key)
             if not font:raise ValueError('快速排版字体不可用')
             fonts[key]=font
-        covered=any(start+cluster(gs,start,font['coverage'])[2]>index and cluster(gs,start,font['coverage'])[2]>1
-                    for start in range(max(0,index-2),index+1))
-        if ord(ch) not in font['coverage'] and not covered:raise ValueError('快速排版字体缺字：'+ch)
         color=g.get('color','#202020')
         if not re.fullmatch('#[0-9a-fA-F]{6}',color):raise ValueError('快速排版颜色无效')
         rgb=tuple(int(color[i:i+2],16)/255 for i in (1,3,5))
@@ -89,7 +87,11 @@ def render(m):
         if not isinstance(stroke,(int,float)) or not math.isfinite(stroke) or not 0<=stroke<=20:raise ValueError('描边无效')
         stroke=stroke or g['size']*.025
         if index<painted:continue
-        scalar,actual,count=cluster(gs,index,font['coverage']);painted=index+count
+        # Only the cluster we actually paint may cover an absent standalone
+        # glyph. Nearby, overlapping candidate ligatures are not evidence.
+        scalar,actual,count=cluster(gs,index,font['coverage']) if ch in initials else (ch,ch,1)
+        if count==1 and ord(ch) not in font['coverage']:raise ValueError('快速排版字体缺字：'+ch)
+        painted=index+count
         writer.add(scalar,actual,font['path'],x,y,g['size'],rgb,sx,angle,bold,italic,stroke)
     writer.finish()
     from text_semantics import expand_preview
@@ -192,6 +194,14 @@ def anchored_style(m):
                        'fontBold':face['fontBold'] if face else False,'fontItalic':face['fontItalic'] if face else False,
                        'strokeWidth':style.get('strokeWidth',0),'scale':style.get('horizontalScale',100)/100,'rotation':0})
         offset=end
+    # Different paint styles split the source ligature. Its component
+    # letters need separate advances before they can be painted safely.
+    from ligatures import LIGATURES
+    for a,b in zip(glyphs,glyphs[1:]):
+        if (a['text']+b['text'] in LIGATURES and abs(a['originX']-b['originX'])<.001
+                and abs(a['baseline']-b['baseline'])<.001
+                and any(a.get(k)!=b.get(k) for k in ('color','bold','italic','strokeWidth'))):
+            return None
     new={**m,'fastLayout':{'version':1,'text':m['text'],'glyphs':glyphs,'anchors':[]}}
     result=render(new)
     # Source ink may already touch cell padding. Original, unchanged ink bounds

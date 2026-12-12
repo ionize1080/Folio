@@ -1,4 +1,4 @@
-import {nativeRequest} from "./native-source.mjs";
+import {inspectPage,nativeRequest} from "./native-source.mjs";
 import {controls} from "./image-color-model.mjs";
 import {placement} from "./graphic-geometry.mjs";
 
@@ -78,7 +78,7 @@ export function installImageTools({S,rev,applyContent,approve}) {
         if(a.action==='delete')edit=null;
       } else {
         if(a.id)throw Error('Inserted image ID not found');
-        const inspected=await nativeRequest({command:'inspect',bytes:S.bytes,page,imagesOnly:true});fresh();
+        const inspected=await inspectPage.artwork(S.bytes,page);fresh();
         const obj=inspected.objects.find(o=>o.index===a.index&&o.type==='image');
         if(!obj?.editable)throw Error(obj?.reason||'Image not found');
         prior=S.nativeEdits.find(e=>e.page===page&&e.index===a.index&&e.type==='image');
@@ -109,7 +109,7 @@ export function installImageTools({S,rev,applyContent,approve}) {
     const page = a.page ?? candidate?.page ?? S.page;
     if(!Number.isInteger(page) || page<1 || page>S.info.pageCount) throw Error("Invalid image page");
     if (!inspections.has(page)) {
-      const r = await nativeRequest({command:"inspect",bytes:S.bytes,page,imagesOnly:true});
+      const r = await inspectPage.artwork(S.bytes,page);
       fresh();
       const objects=r.objects.filter(o=>o.type==="image").map(o=>({...o,matrix:o.matrix.map((v,i)=>v+(i>=4?(r.pageOrigin?.[i-4]||0):0))}));
       if(inspections.size>=3) inspections.delete(inspections.keys().next().value);

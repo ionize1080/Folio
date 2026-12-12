@@ -43,7 +43,15 @@ export function sourceLigature(glyphs, index, coverage) {
       )
     )
       continue;
-    return { text: scalar, count: group.length };
+    // A PDF ToUnicode entry may contain the ligature followed by the original
+    // C1 code. Preserve its logical offset without painting an extra glyph.
+    const suffix = glyphs[index + group.length];
+    const trailingCode = suffix && /^[\x80-\x9f]$/.test(suffix.text) &&
+      !suffix.synthetic && suffix.start === group.at(-1).end &&
+      fields.every(k => suffix[k] === first[k]) &&
+      Math.abs(suffix.originX - first.originX) <= 0.001 &&
+      Math.abs(suffix.baseline - first.baseline) <= 0.001;
+    return { text: scalar, count: group.length + (trailingCode ? 1 : 0) };
   }
   return { text: first.text, count: 1 };
 }

@@ -8,13 +8,13 @@ import {
   canFast,
   decodeBase64,
 } from "./fast-layout.mjs";
-import { nativeRequest, releaseSource } from "./native-source.mjs";
-import {createPageInspectionCache} from './page-inspection-cache.mjs';
+import { analyzePage, inspectPage, nativeRequest, releaseSource } from "./native-source.mjs";
 import { fontLabel } from "./font-label.mjs";
 import { visualCaretMove } from "./text-navigation.mjs";
+import { mergeSelectionRects } from "./selection-geometry.mjs";
 import { displayToPage, pageTransform, turn } from "./page-coordinates.mjs";
 import { joinModels, splitModel, unionFrames } from "./flow-structure.mjs";
-import { editStyles, editSoftBreaks, rangeStyle } from "./flow-style.mjs";
+import { editStyles, editSoftBreaks, rangeStyle, textChangeRange } from "./flow-style.mjs";
 import { icons } from "./icons.mjs";
 import {
   pageCandidates,
@@ -23,6 +23,8 @@ import {
   horizontalLimit,
   suggestGrowth,
   frameBounds,
+  createHitTester,
+  hitGlyph,
   hitOffset,
   caretRect,
 } from "./flow-page-model.mjs";
@@ -49,7 +51,6 @@ export function installFlowUI(ctx) {
       ...(!command.startsWith("font-") ? { bytes: S.bytes } : {}),
       ...options,
     });
-  const inspectPage = createPageInspectionCache((bytes,page)=>nativeRequest({command:'inspect',bytes,page}));
   // Font conversion and browser decoding run alongside page inspection. They
   // share prepare()'s promises without retaining document or editor state.
   const warmFallback = () => FastFonts.preloadFallback(call).catch(() => {});
@@ -119,7 +120,7 @@ export function installFlowUI(ctx) {
       await session.mount();
       performance.measure('folio:page-edit-open',{start:openedAt,end:performance.now()});
       const active = session;
-      call("layout", { page })
+      analyzePage(source, page)
         .then((r) => active.updateAI(r))
         .catch((e) => active.updateAI({ regions: [], error: e.message }));
       if (S.pendingFlowDraft?.page === page) {
@@ -153,9 +154,9 @@ export function installFlowUI(ctx) {
       backgroundTask = null,
       backgroundSerial = 0,
       backgroundTimer = null,
-      pointerAnchor = 0;
+      drag = null;
     let preferredCaretX = null;
-    let pendingHistory = false,
+    let pendingEdit = null,
       history = [],
       future = [],
       candidates = pageCandidates(
@@ -328,6 +329,33 @@ export function installFlowUI(ctx) {
     const signal = new AbortController(),
       listen = (el, type, fn, opts = {}) =>
         el.addEventListener(type, fn, { ...opts, signal: signal.signal });
+    const zoomPicker = document.querySelector("#zoom");
+    let resumeAfterZoom = false;
+    listen(document, "mousedown", (event) => {
+      if (event.button !== 0) return;
+      if (event.target === zoomPicker) {
+        resumeAfterZoom = document.activeElement === input;
+        return;
+      }
+      if (event.target.closest?.("#zoom")) return;
+      resumeAfterZoom = false;
+      if (document.activeElement !== input) return;
+      const button = event.target.closest?.("button");
+      const action = button?.dataset.action || button?.dataset.ribbonCommand;
+      if (["zoom-in", "zoom-out", "fit", "width", "actual"].includes(action))
+        event.preventDefault();
+    });
+    listen(zoomPicker, "change", () => {
+      if (resumeAfterZoom) requestAnimationFrame(() => {
+        // Chromium restores the SELECT's focus when its option popup closes.
+        if (!closed && model && [zoomPicker, document.body].includes(document.activeElement))
+          input.focus({ preventScroll: true });
+      });
+      resumeAfterZoom = false;
+    }, { capture: true });
+    listen(zoomPicker, "keydown", (event) => {
+      if (event.key === "Escape" || event.key === "Tab") resumeAfterZoom = false;
+    });
     document
       .querySelectorAll("[data-flow-target]")
       .forEach((button) =>
@@ -341,7 +369,8 @@ export function installFlowUI(ctx) {
       if (!model) return;
       input.setSelectionRange(0, input.value.length);
       bar.querySelector("#pe-font-script").value = "all";
-      bar.querySelector("#pe-font").click();
+      if (bar.querySelector(".pe-font-panel").hidden) bar.querySelector("#pe-font").click();
+      else bar.querySelector("#pe-font-search").focus();
     });
     const status = (text, bad = false) => {
       bar.querySelector("#pe-status").textContent = text;
@@ -1137,6 +1166,7 @@ export function installFlowUI(ctx) {
           fragment: rendered?.fragment,
         });
         await arrangedEdits(edits);
+        if (stale()) return;
         const r = await call("flow-background", {
           page,
           edits,
@@ -1265,13 +1295,16 @@ export function installFlowUI(ctx) {
       dirtyBase.original = model.originalLayout;
       return false;
     }
-    function remember() {
-      if (!model) return;
-      history.push({
-        model: snapshotModel(model),
+    function inputRange() {
+      return {
         start: input.selectionStart,
         end: input.selectionEnd,
-      });
+        direction: input.selectionDirection,
+      };
+    }
+    function remember(range = inputRange()) {
+      if (!model) return;
+      history.push({ model: snapshotModel(model), ...range });
       if (history.length > 100) history.shift();
       future = [];
     }
@@ -1469,6 +1502,7 @@ export function installFlowUI(ctx) {
         base.hidden = false;
         input.disabled = true;
         caret.hidden = true;
+        paintedSelection = null;
         marks.replaceChildren();
         bar.querySelector("#pe-keep-fast").hidden = false;
         bar.querySelector("#pe-use-refined").hidden = false;
@@ -1490,6 +1524,7 @@ export function installFlowUI(ctx) {
       model.originalLayout = {
         ...(model.originalLayout || {}),
         text: model.text,
+        softBreaks: [...(model.softBreaks || [])],
         frame: { ...model.frame },
         settings: Object.fromEntries(
           [
@@ -1822,18 +1857,53 @@ export function installFlowUI(ctx) {
         running = null;
       }
     }
+    // The native input inherits the style before a collapsed insertion point.
+    // The state shown in the toolbar must also be the one toggled by Ctrl+B/I.
+    function activeStyle() {
+      const { start, end } = inputRange();
+      const at = start === end ? Math.max(0, start - 1) : start;
+      return model.runs?.find((r) => r.start <= at && r.end > at) || model;
+    }
+    let paintedSelection = null;
+    function paintSelection(glyphs, a, b) {
+      if (showingPrecise) return;
+      if (paintedSelection?.glyphs === glyphs &&
+          paintedSelection.start === a && paintedSelection.end === b) return;
+      if (a === b) {
+        if (paintedSelection) marks.replaceChildren();
+        paintedSelection = null;
+        return;
+      }
+      // One continuous band per visual line, even when the PDF draws a
+      // separate object for each letter. Keep separate columns independent.
+      const vertical = model.writingMode?.startsWith("vertical") || glyphs[0]?.vertical;
+      const axis = vertical ? "vertical" : "horizontal";
+      const boxes = [];
+      for (const g of glyphs) {
+        if (g.end <= a || g.start >= b) continue;
+        if (preview?.overflow && !model.allowOverflow &&
+            (g.y < model.frame.y || g.y + g.h > model.frame.y + model.frame.height)) continue;
+        boxes.push({ x: g.x, y: g.y, width: Math.max(g.w, 1), height: g.h, axis });
+      }
+      const bands = mergeSelectionRects(boxes);
+      while (marks.childElementCount > bands.length) marks.lastElementChild.remove();
+      bands.forEach(({ x, y, width, height }, index) => {
+        const band = marks.children[index] || document.createElementNS(marks.namespaceURI, "rect");
+        for (const [key, value] of Object.entries({ x, y, width, height }))
+          band.setAttribute(key, value);
+        if (!band.parentElement) marks.append(band);
+      });
+      paintedSelection = { glyphs, start: a, end: b };
+    }
     function selection() {
       if (!model || closed) return;
       const glyphs = preview?.glyphs || [],
         a = input.selectionStart,
         b = input.selectionEnd;
       if (document.activeElement === input) {
-        const r = (model.runs || []).find(
-          (r) =>
-            r.start <= Math.max(0, a === b ? a - 1 : a) &&
-            r.end > Math.max(0, a === b ? a - 1 : a),
-        );
+        const r = activeStyle();
         if (r) {
+          const typing = a === b ? model.typingStyle : null;
           const origin = {
             embedded: "嵌入字体",
             standard: "标准字体",
@@ -1845,16 +1915,13 @@ export function installFlowUI(ctx) {
           badge.textContent = origin[r.fontResolution] || "所选字体";
           badge.title =
             r.fontFallback || r.fontOriginalName || r.fontName || "";
-          const names = new Set(
-            (model.runs || [])
-              .filter((r) => r.end > a && r.start < b)
-              .map((r) => r.fontName || model.fontName),
-          );
+          const selected = a === b ? [] : (model.runs || []).filter((r) => r.end > a && r.start < b);
+          const names = new Set(selected.map((r) => r.fontName || model.fontName));
           bar.querySelector("#pe-font").textContent =
             names.size > 1
               ? "混合字体"
               : fontLabel(
-                  model.typingStyle?.fontName ||
+                  typing?.fontName ||
                     r.fontName ||
                     model.fontName ||
                     "内置替代字体",
@@ -1864,39 +1931,19 @@ export function installFlowUI(ctx) {
             ["charSpacing", "spacing"],
             ["color", "color"],
           ])
-            if ((model.typingStyle?.[key] ?? r[key]) != null) {
-              const v = model.typingStyle?.[key] ?? r[key];
+            if ((typing?.[key] ?? r[key]) != null) {
+              const v = typing?.[key] ?? r[key];
               bar.querySelector("#pe-" + id).value =
                 typeof v === "number" ? +v.toFixed(2) : v;
             }
-          for (const key of ["bold", "italic"])
-            bar
-              .querySelector("#pe-" + key)
-              .setAttribute(
-                "aria-pressed",
-                !!(model.typingStyle?.[key] ?? r[key] ?? model[key]),
-              );
+          for (const key of ["bold", "italic"]) {
+            const enabled = !!(typing?.[key] ?? r[key] ?? model[key]);
+            const mixed = selected.some((run) => !!(run[key] ?? model[key]) !== enabled);
+            bar.querySelector("#pe-" + key).setAttribute("aria-pressed", mixed ? "mixed" : enabled);
+          }
         }
       }
-      marks.replaceChildren();
-      const rect = (x, y, width, height, fill) => {
-        const r = document.createElementNS(marks.namespaceURI, "rect");
-        for (const [k, v] of Object.entries({ x, y, width, height, fill }))
-          r.setAttribute(k, v);
-        marks.append(r);
-        return r;
-      };
-      if (a !== b)
-        for (const g of glyphs)
-          if (
-            g.end > a &&
-            g.start < b &&
-            (!preview?.overflow ||
-              model.allowOverflow ||
-              (g.y >= model.frame.y &&
-                g.y + g.h <= model.frame.y + model.frame.height))
-          )
-            rect(g.x, g.y, Math.max(g.w, 1), g.h, "#537cec44");
+      paintSelection(glyphs, a, b);
       const cursor = input.selectionDirection === "backward" ? a : b;
       const rawCaret =
           preview?.anchors?.[cursor] || caretRect(glyphs, cursor, model),
@@ -1964,49 +2011,33 @@ export function installFlowUI(ctx) {
     }
     // Splice soft breaks and style runs for the textarea's new value; shared by
     // input and compositionend.
-    function applyTextChange() {
-      const old = model.text;
-      model.softBreaks = editSoftBreaks(model.softBreaks, old, input.value);
-      model.runs = editStyles(model.runs || [], old, input.value, model);
-      if (model.typingStyle) {
-        let a = 0,
-          b = 0;
-        while (
-          a < old.length &&
-          a < input.value.length &&
-          old[a] === input.value[a]
-        )
-          a++;
-        while (
-          b < old.length - a &&
-          b < input.value.length - a &&
-          old.at(-1 - b) === input.value.at(-1 - b)
-        )
-          b++;
-        const draft = { ...model, text: input.value };
-        rangeStyle(draft, a, input.value.length - b, model.typingStyle);
+    function applyTextChange(before) {
+      const old = model.text, value = input.value;
+      if (old === value) return;
+      const change = textChangeRange(old, value, before, input.selectionEnd);
+      model.softBreaks = editSoftBreaks(model.softBreaks, old, value, change);
+      model.runs = editStyles(model.runs || [], old, value, model, change);
+      if (model.typingStyle && change.start < change.newEnd) {
+        const draft = { ...model, text: value };
+        rangeStyle(draft, change.start, change.newEnd, model.typingStyle);
         model.runs = draft.runs;
       }
-      model.text = input.value;
+      model.text = value;
     }
-    listen(input, "beforeinput", (e) => {
-      if (!composing && !e.isComposing) {
-        remember();
-        pendingHistory = true;
-      }
+    listen(input, "beforeinput", () => {
+      // A cancelled beforeinput must not clear Redo or create a phantom undo.
+      pendingEdit = inputRange();
     });
     listen(input, "input", () => {
       if (!model) return;
       preferredCaretX = null;
       // Chromium may send a final input after compositionend. It must not add
       // an identical undo entry or perform the same style splice twice.
-      if (input.value === model.text) {
-        pendingHistory = false;
-        return;
-      }
-      if (!pendingHistory && !composing) remember();
-      pendingHistory = false;
-      applyTextChange();
+      const before = pendingEdit;
+      pendingEdit = null;
+      if (input.value === model.text) return;
+      if (!composing) remember(before || inputRange());
+      applyTextChange(before);
       if (!composing) queue(); // queue() refreshes the dirty flag
       else {
         S.flowDraftDirty = draftDirty();
@@ -2016,6 +2047,7 @@ export function installFlowUI(ctx) {
     listen(input, "select", selection);
     listen(input, "keyup", selection);
     listen(input, "compositionstart", () => {
+      pendingEdit = null;
       remember();
       composing = true;
       composition.hidden = false;
@@ -2029,7 +2061,8 @@ export function installFlowUI(ctx) {
       composing = false;
       composition.hidden = true;
       composition.textContent = "";
-      applyTextChange();
+      applyTextChange(pendingEdit);
+      pendingEdit = null;
       queue();
     });
     function restoreDraftHistory(redo) {
@@ -2037,26 +2070,15 @@ export function installFlowUI(ctx) {
         to = redo ? history : future,
         entry = from.pop();
       if (!entry) return;
-      to.push({
-        model: snapshotModel(model),
-        start: input.selectionStart,
-        end: input.selectionEnd,
-      });
+      to.push({ model: snapshotModel(model), ...inputRange() });
       model = entry.model;
       input.value = model.text;
-      input.setSelectionRange(entry.start, entry.end);
+      input.setSelectionRange(entry.start, entry.end, entry.direction);
       showFields();
-      revision++;
-      validRevision = -1;
-      status("正在恢复布局…");
-      if (firstBackground?.id === id) {
-        queue();
-        return;
-      }
-      guarded(async () => {
-        await prepareBackground(null, true);
-        queue();
-      });
+      // Done and Save must see the restored revision immediately. Its visual
+      // background may finish after another edit, or after the editor closes.
+      queue();
+      if (firstBackground?.id !== id) guarded(() => prepareBackground(null, true));
     }
     listen(input, "keydown", (e) => {
       if (e.isComposing || composing || e.keyCode === 229) return;
@@ -2198,7 +2220,33 @@ export function installFlowUI(ctx) {
       );
       await activate(existing?.model || next.model, existing?.id || null);
     }
+    function insideDraft(x, y) {
+      const f = model.frame;
+      return (x >= f.x && x <= f.x + f.width && y >= f.y && y <= f.y + f.height) ||
+        (preview?.glyphs || []).some((g) =>
+          x >= g.x - 2 && x <= g.x + g.w + 2 &&
+          y >= g.y - 2 && y <= g.y + g.h + 2,
+        );
+    }
+    function setDragRange(anchor, end, force = false) {
+      const start = Math.min(anchor, end), stop = Math.max(anchor, end);
+      const direction = end < anchor ? "backward" : "forward";
+      if (!force && input.selectionStart === start && input.selectionEnd === stop &&
+          input.selectionDirection === direction) return;
+      input.setSelectionRange(start, stop, direction);
+      selection();
+    }
+    function selectionHit(x, y) {
+      // A font or background task can publish a new preview mid-drag.
+      if (!drag.hit || drag.glyphs !== preview?.glyphs || drag.anchors !== preview?.anchors) {
+        drag.glyphs = preview?.glyphs;
+        drag.anchors = preview?.anchors;
+        drag.hit = createHitTester(drag.glyphs || [], drag.anchors);
+      }
+      return drag.hit(x, y);
+    }
     listen(layer, "pointerdown", (e) => {
+      if (e.button !== 0 || !e.isPrimary) return;
       preferredCaretX = null;
       if (e.target === resize || e.target.closest("button")) return;
       if (newMode && !busy) {
@@ -2265,59 +2313,54 @@ export function installFlowUI(ctx) {
         );
         return;
       }
-      if (!model || busy || composing) return;
+      if (!model || input.disabled || (busy && firstBackground?.id !== id) || composing) return;
       const { x, y } = point(e);
-      const f = model.frame;
-      if (
-        (x < f.x || x > f.x + f.width || y < f.y || y > f.y + f.height) &&
-        !(preview?.glyphs || []).some(
-          (g) =>
-            x >= g.x - 2 &&
-            x <= g.x + g.w + 2 &&
-            y >= g.y - 2 &&
-            y <= g.y + g.h + 2,
-        )
-      )
-        return;
+      if (!insideDraft(x, y)) return;
       e.preventDefault();
       e.stopPropagation();
       input.focus({ preventScroll: true });
-      const end = hitOffset(preview?.glyphs || [], x, y, preview?.anchors);
+      drag = { pointerId: e.pointerId };
+      const end = selectionHit(x, y);
       delete model.typingStyle;
-      pointerAnchor = e.shiftKey ? input.selectionStart : end;
-      input.setSelectionRange(
-        Math.min(pointerAnchor, end),
-        Math.max(pointerAnchor, end),
-        end < pointerAnchor ? "backward" : "forward",
-      );
-      selection();
+      drag.anchor = e.shiftKey
+        ? input.selectionDirection === "backward" ? input.selectionEnd : input.selectionStart
+        : end;
+      setDragRange(drag.anchor, end, true);
       layer.setPointerCapture(e.pointerId);
-      layer.dataset.selecting = "true";
     });
     listen(layer, "pointermove", (e) => {
-      if (layer.dataset.selecting !== "true" || !model) return;
-      const p = point(e),
-        end = hitOffset(preview?.glyphs || [], p.x, p.y, preview?.anchors);
-      input.setSelectionRange(
-        Math.min(pointerAnchor, end),
-        Math.max(pointerAnchor, end),
-        end < pointerAnchor ? "backward" : "forward",
-      );
-      selection();
+      if (drag?.pointerId !== e.pointerId || !model) return;
+      const p = point(e);
+      setDragRange(drag.anchor, selectionHit(p.x, p.y));
     });
-    listen(layer, "pointerup", () => delete layer.dataset.selecting);
-    listen(layer, "pointercancel", () => delete layer.dataset.selecting);
-    listen(layer, "dblclick", (e) => {
-      if (!model || busy || e.target.closest("button")) return;
-      const n = input.selectionStart,
-        seg = new Intl.Segmenter("zh", { granularity: "word" });
-      const word = [...seg.segment(model.text)].find(
-        (s) => n >= s.index && n < s.index + s.segment.length,
-      );
-      if (word) {
+    for (const event of ["pointerup", "pointercancel", "lostpointercapture"])
+      listen(layer, event, (e) => {
+        if (drag?.pointerId === e.pointerId) drag = null;
+      });
+    let words;
+    listen(layer, "click", (e) => {
+      if (e.detail !== 2 && e.detail !== 3) return;
+      if (!model || input.disabled || composing || e.target.closest("button")) return;
+      const { x, y } = point(e);
+      if (!insideDraft(x, y)) return;
+      const glyph = hitGlyph(preview?.glyphs || [], x, y);
+      if (!glyph) return;
+      // The trailing half of a word's last glyph places the insertion caret
+      // after the word. Word selection belongs to the actual glyph instead.
+      if (e.detail === 2) {
+        words ||= new Intl.Segmenter("zh", { granularity: "word" });
+        const word = words.segment(model.text).containing(glyph.start);
+        if (!word) return;
         input.setSelectionRange(word.index, word.index + word.segment.length);
-        selection();
+      } else {
+        // Triple click selects a logical paragraph, including soft PDF wraps.
+        const soft = new Set(model.softBreaks);
+        let a = glyph.start, b = glyph.start;
+        while (a > 0 && (model.text[a - 1] !== "\n" || soft.has(a - 1))) a--;
+        while (b < model.text.length && (model.text[b] !== "\n" || soft.has(b))) b++;
+        input.setSelectionRange(a, b);
       }
+      selection();
     });
     listen(move, "pointerdown", (e) => {
       if (!model || model.cell || busy) return;
@@ -2480,11 +2523,7 @@ export function installFlowUI(ctx) {
       listen(bar.querySelector("#pe-" + k), "click", () => {
         if (!model) return;
         remember();
-        const r =
-          (model.runs || []).find(
-            (r) =>
-              r.start <= input.selectionStart && r.end > input.selectionStart,
-          ) || model;
+        const r = activeStyle();
         const selected = (model.runs || []).filter(
           (r) => r.end > input.selectionStart && r.start < input.selectionEnd,
         );
@@ -2608,23 +2647,55 @@ export function installFlowUI(ctx) {
       const item = overlapping[+e.target.value];
       guarded(() => activate(item.model, item.id));
     });
-    const togglePanel = (selector, visible) => {
+    const panels = new Map();
+    for (const [triggerId, selector] of [
+      ["pe-more", ".pe-properties"],
+      ["pe-font", ".pe-font-panel"],
+      ["pe-fallback", "#pe-fallback-panel"],
+    ]) {
+      const trigger = bar.querySelector("#" + triggerId);
+      const panel = bar.querySelector(selector);
+      panel.id ||= triggerId + "-panel";
+      trigger.setAttribute("aria-controls", panel.id);
+      trigger.setAttribute("aria-expanded", "false");
+      panels.set(triggerId, { trigger, panel });
+    }
+    let activePanel = null;
+    function closePanel(restoreFocus = false) {
+      if (!activePanel) return;
+      const { trigger, panel } = activePanel;
+      panel.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+      activePanel = null;
+      if (restoreFocus) trigger.focus({ preventScroll: true });
+    }
+    function togglePanel(triggerId) {
+      const next = panels.get(triggerId);
+      const wasOpen = activePanel === next;
+      closePanel();
+      if (wasOpen) return false;
       fitPanels();
-      bar.querySelector(selector).hidden = !visible;
+      next.panel.hidden = false;
+      next.trigger.setAttribute("aria-expanded", "true");
+      activePanel = next;
+      return true;
+    }
+    const dismissPanel = (event) => {
+      if (event.key !== "Escape" || event.isComposing || composing || !activePanel) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closePanel(true);
     };
-    listen(bar.querySelector("#pe-more"), "click", () => {
-      const open = bar.querySelector(".pe-properties").hidden;
-      togglePanel(".pe-properties", open);
-      bar.querySelector("#pe-more").setAttribute("aria-expanded", open);
-      togglePanel(".pe-font-panel", false);
+    // Pointer formatting keeps the caret in the textarea. Intercept Escape
+    // before its draft-cancel shortcut while an editor panel is open.
+    listen(layer, "keydown", dismissPanel, { capture: true });
+    listen(bar, "keydown", dismissPanel, { capture: true });
+    listen(document, "pointerdown", (event) => {
+      if (activePanel && !bar.contains(event.target)) closePanel();
     });
-    listen(bar.querySelector("#pe-close-properties"), "click", () => {
-      togglePanel(".pe-properties", false);
-      bar.querySelector("#pe-more").setAttribute("aria-expanded", "false");
-    });
-    listen(bar.querySelector("#pe-close-font"), "click", () =>
-      togglePanel(".pe-font-panel", false),
-    );
+    listen(bar.querySelector("#pe-more"), "click", () => togglePanel("pe-more"));
+    listen(bar.querySelector("#pe-close-properties"), "click", () => closePanel(true));
+    listen(bar.querySelector("#pe-close-font"), "click", () => closePanel(true));
     listen(bar.querySelector("#pe-growth"), "change", (e) => {
       if (!model) return;
       remember();
@@ -2967,7 +3038,7 @@ export function installFlowUI(ctx) {
                 ].slice(0, 8),
               ),
             );
-            togglePanel(".pe-font-panel", false);
+            closePanel();
             bar.querySelector("#pe-font").textContent = fontLabel(
               chosen.fontName,
             );
@@ -2988,8 +3059,7 @@ export function installFlowUI(ctx) {
     listen(bar.querySelector("#pe-font"), "click", () =>
       guarded(async () => {
         if (activationRunning) return;
-        togglePanel(".pe-properties", false);
-        togglePanel(".pe-font-panel", true);
+        if (!togglePanel("pe-font")) return;
         drawFonts();
         bar.querySelector("#pe-font-search").focus();
         if (!fontCatalog) {
@@ -3049,18 +3119,19 @@ export function installFlowUI(ctx) {
       fontSearchTimer = setTimeout(drawFonts, 100);
     });
     listen(bar.querySelector("#pe-fallback"), "click", () => {
+      if (!togglePanel("pe-fallback")) return;
       const p = bar.querySelector("#pe-fallback-panel");
       p.replaceChildren();
-      p.hidden = false;
       const close = document.createElement("button");
       close.textContent = "关闭替代详情";
-      close.onclick = () => (p.hidden = true);
+      close.onclick = () => closePanel(true);
       p.append(close);
       for (const f of preview?.fallbackDetails || []) {
         const b = document.createElement("button");
         b.setAttribute("translate", "no");
         b.textContent = `${f.text}：${f.original} → ${f.actual}${f.match ? ` · ${f.match}（${f.confidence}置信）` : ""}`;
         b.onclick = () => {
+          closePanel();
           input.setSelectionRange(f.start, f.end);
           input.focus({ preventScroll: true });
           selection();
@@ -3086,7 +3157,10 @@ export function installFlowUI(ctx) {
         status("点击页面空白处添加文字");
       }),
     );
-    listen(bar.querySelector("#pe-cancel"), "click", cancelDraft);
+    listen(bar.querySelector("#pe-cancel"), "click", () => {
+      closePanel();
+      cancelDraft();
+    });
     listen(bar.querySelector("#pe-tables"), "click", () => {
       const found = candidates.filter((c) => c.model.cell);
       layer.classList.toggle("show-table-cells");
@@ -3106,6 +3180,9 @@ export function installFlowUI(ctx) {
       guarded(() => finish(true)),
     );
     function cancelDraft(redraw = true) {
+      drag = null;
+      pendingEdit = null;
+      paintedSelection = null;
       firstBackground = null;
       revision++;
       clearTimeout(timer);
@@ -3261,8 +3338,10 @@ export function installFlowUI(ctx) {
     for (const [id, iconName, label] of [
       ["pe-link", "link", "连接文本框"],
       ["pe-new", "text", "添加文字"],
-      ["pe-cancel", "undo", "取消"],
+      ["pe-cancel", "close", "取消"],
       ["pe-done", "check", "完成编辑"],
+      ["pe-close-properties", "close", ""],
+      ["pe-close-font", "close", ""],
     ])
       bar.querySelector("#" + id).innerHTML =
         `<i data-icon="${iconName}"></i>${label}`;
@@ -3300,14 +3379,13 @@ export function installFlowUI(ctx) {
               id,
               model: snapshotModel(model),
               initial,
-              start: input.selectionStart,
-              end: input.selectionEnd,
+              ...inputRange(),
             }
           : null,
       restoreDraft: async (d) => {
         await activate(d.model, d.id);
         initial = d.initial;
-        input.setSelectionRange(d.start, d.end);
+        input.setSelectionRange(d.start, d.end, d.direction);
         queue();
       },
       flush: () => finish(false),

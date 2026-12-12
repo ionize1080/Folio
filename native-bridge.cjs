@@ -242,6 +242,11 @@ class NativeBridge {
           output = path.join(dir, "output.pdf");
         if (!source) await fs.writeFile(input, Buffer.from(bytes));
         const args = { ...options, command, input };
+        // Only the host can vouch for the contents of a leased source. Never
+        // let a caller select another document's cached page by supplying a hash.
+        delete args.inspectionSourceHash;
+        if (source && (command === "inspect" || command === "flow-background"))
+          args.inspectionSourceHash = source.hash;
         for (const key of ["resolvedForms", "requestId", "epoch", "bytes", "cacheInput"])
           delete args[key];
         delete args.source;

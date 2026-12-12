@@ -8,6 +8,20 @@ import path from "node:path";
 const require = createRequire(import.meta.url),
   { NativeBridge } = require("../native-bridge.cjs"),
   { mergeReview } = require("../ocr-review-merge.cjs");
+test("inspection keys come only from the acquired immutable source", async () => {
+  const hash = "a".repeat(64);
+  let released = 0;
+  const bridge = new NativeBridge("/unused", null, {
+    acquire: () => ({file: "registered.pdf", hash, release: () => released++}),
+  });
+  bridge.request = async args => args;
+  const options = {command: "inspect", page: 1, inspectionSourceHash: "forged"};
+  const leased = await bridge.run({...options, sourceHandle: "registered"});
+  assert.equal(leased.inspectionSourceHash, hash);
+  assert.equal(released, 1);
+  const direct = await bridge.run({...options, bytes: Buffer.from("%PDF-test")});
+  assert.equal(Object.hasOwn(direct, "inspectionSourceHash"), false);
+});
 test("constrained drag and visual nudge at all page rotations", () => {
   assert.deepEqual(constrainedDelta(18, -4, true), { x: 18, y: 0 });
   assert.deepEqual(constrainedDelta(-3, 20, true), { x: 0, y: 20 });

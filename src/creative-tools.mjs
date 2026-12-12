@@ -1,4 +1,4 @@
-import {nativeRequest,releaseSource} from './native-source.mjs';
+import {inspectPage,nativeRequest,releaseSource} from './native-source.mjs';
 import {toBase64,fromBase64} from './portable-state.mjs';
 import {placement,studioPlacement} from './graphic-geometry.mjs';
 import {EmbeddedStudio} from './creative-embedded.mjs';
@@ -57,7 +57,7 @@ export function installCreativeTools({S,rev,applyContent,writeFile,approve,expor
   }
   async function readObjects(page){
     const capture=rev();const [raw,studio,vectors]=await Promise.all([
-      nativeRequest({command:'inspect',bytes:S.bytes,page,graphicsOnly:true}),nativeRequest({command:'studio-list',bytes:S.bytes,page}),nativeRequest({command:'vector-list',bytes:S.bytes,page})]);
+      inspectPage.artwork(S.bytes,page,true),nativeRequest({command:'studio-list',bytes:S.bytes,page}),nativeRequest({command:'vector-list',bytes:S.bytes,page})]);
     if(capture!==rev())throw Error('文档已变化，请刷新对象');
     const items=[];
     for(const o of raw.objects.filter(o=>['image','path'].includes(o.type)&&o.editable)){

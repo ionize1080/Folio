@@ -35,6 +35,7 @@ run(python, ["tests/fixture-encrypted-p1.py"]);
 if (mode !== "ui") {
   run(python, ["tests/editor-p4.py"]);
   run(python, ["tests/editor-p5.py"]);
+  run(python, ["tests/editor-precision-290.py"]);
 }
 if (mode === "all") {
   run(python, ["tests/fast-layout-p3.py"]);
@@ -80,6 +81,8 @@ if (mode !== "native")
     "ui-editor-p4.cjs",
     "ui-encrypted-open-p1.cjs",
     "ui-large-p2.cjs",
+    "page-edit-history-ui.cjs",
+    "page-edit-selection-ui.cjs",
   ])
     if (
       mode !== "all" ||
