@@ -49,10 +49,22 @@ check('Placement above or below original page content matches saved rendering')
 a.update(frame={'x':40,'y':750,'width':170,'height':20},text='Keep all this overflow text. '*8,size=12,allowOverflow=True)
 e=entry(a);assert len(e['ink'])>100
 doc=apply([e],'v9-native-overflow.pdf');text=unicodedata.normalize('NFKC',doc[0].get_text(clip=fitz.INFINITE_RECT()))
-# A PDF reader may insert physical line breaks inside the marked paragraph.
-# Check every original character and word space, including the off-page tail.
-saved_text=text[text.index('Keep all this'):].replace('\n','').rstrip()
-assert saved_text==a['text'].rstrip(),repr(saved_text)
+# Story can replace a word space with a physical line break. Validate
+# extracted words across those breaks and the exact editable source separately.
+lines = text[text.index('Keep all this'):].splitlines()
+expected = a['text'].rstrip()
+assert expected in (''.join(lines).rstrip(), ' '.join(line.strip() for line in lines)), repr(lines)
+from pypdf import PdfReader
+from pypdf.generic import ContentStream
+reader = PdfReader(out/'v9-native-overflow.pdf')
+forms = reader.pages[0]['/Resources']['/XObject']
+paragraphs = [
+    args[1]['/FolioText']
+    for form in forms.values() if form.get_object().get('/Subtype') == '/Form'
+    for args, op in ContentStream(form.get_object(), reader).operations
+    if op == b'BDC' and args[0] == '/FolioParagraph'
+]
+assert paragraphs == [a['text']], repr(paragraphs)
 assert doc[0].rect.height==800
 check('Explicit overflow retains text beyond the original frame and preserves the page crop')
 # Font selection coverage and glyph preview / output agreement.
