@@ -39,7 +39,12 @@ def source_files(root):
     allowed = {Path(n) for n in names if n}
     chatbox_source = Path('.ai-runtime/Chatbox/Chatbox-1.20.3-source.zip')
     if (root/chatbox_source).exists():
-        if hashlib.sha256((root/chatbox_source).read_bytes()).hexdigest() != '97d1218b0b94a3d35d7b657b59fd5560320317ea6cd8ee7e4e123de77911adec':
+        # Git for Windows produced the second ZIP in v2.9.0. Its complete
+        # file set and contents were checked with verify_git_zip at d3cd0ad.
+        if hashlib.sha256((root/chatbox_source).read_bytes()).hexdigest() not in {
+            '97d1218b0b94a3d35d7b657b59fd5560320317ea6cd8ee7e4e123de77911adec',
+            '3a8b78668fe2ba5fb59b36335dad3defbc19e1ebf64a997a589eb8159af871f7',
+        }:
             verify_git_zip(root/chatbox_source, root/'.ai-runtime/chatbox-source',
                            'd3cd0ad1e6a1127bbbf3991bb5296c181f4cbdeb')
         allowed.add(chatbox_source)
