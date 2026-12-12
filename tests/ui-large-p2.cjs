@@ -135,10 +135,10 @@ const root = path.resolve(__dirname, ".."),
     await page.locator("[data-close]").click();
     await page.waitForFunction(() => window.closedWorkspace);
     assert.deepEqual(errors, []);
-    const info = await store.bridge.request({
-      command: "large-info",
-      input: saved,
-    });
+    // Each open file owns its native bridge. Reopen the saved copy through
+    // the same public API as the app after the first file has been released.
+    const reopened = await store.register(saved);
+    const info = await store.info({ handle: reopened.handle });
     assert.equal(info.outlines[0].title, "Edited chapter");
     console.log(
       "PASS large workspace render, bookmark editing, save, regex preview and close",
