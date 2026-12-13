@@ -197,7 +197,10 @@ body .sidebar-mode-tabs button[aria-selected=true] { color: var(--text); backgro
 body .sidebar-mode-tabs button[aria-selected=true]::after { display: none; }
 body .sidebar-mode-tabs button[aria-selected=true] svg { color: var(--accent); }
 .outline-panel .sidebar-badge, .reading-statusbar, .tree-row .page { font-variant-numeric: tabular-nums; }
-body .outline-panel #tree .tree-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+body .outline-panel #tree .tree-row.selected {
+  background: linear-gradient(var(--accent), var(--accent)) left 3px center / 3px 56% no-repeat var(--accent-soft);
+  box-shadow: none;
+}
 body .reading-statusbar { background: var(--panel); border-color: var(--line-strong); }
 body #modal:has(#anno-type) { width: min(548px, calc(100vw - 40px)); }
 body #modal:has(#meta-title) { width: min(624px, calc(100vw - 40px)); }

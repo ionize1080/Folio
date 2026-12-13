@@ -11,6 +11,8 @@
 
 ## Editing and performance
 
+- Adding marks without moving or resizing pages now avoids an extra document copy on ordinary unencrypted PDF 1.4–2.0 files. Drag selection gives priority to the visible text under the pointer when text spans overlap.
+
 - Editing the original page preserves the PDF 2.0 header. Adding page marks or reordering all original pages keeps the tag tree, associated files and XMP metadata. New page marks are identified as artifacts.
 
 - Large fonts reuse the same unspaced font data across point sizes. Artwork inspection avoids unnecessary text analysis. Document tools request metadata and form fields only when needed.

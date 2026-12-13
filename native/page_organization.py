@@ -45,6 +45,16 @@ def process(args):
         readers[item['id']]=PdfReader(io.BytesIO(data))
     if not isinstance(order,list) or not 1<=len(order)<=100000:raise ValueError('至少保留一页；每份文档最多 100000 页')
     if intact_order(current,order):
+        # A pure page mark needs no second object graph. Work from the exact
+        # bytes already read, without reopening a possibly changed source path.
+        if (options.get('marks') and not current.is_encrypted
+                and isinstance(current.stream,io.BytesIO)
+                and current.pdf_header in ('%PDF-1.4','%PDF-1.5','%PDF-1.6','%PDF-1.7','%PDF-2.0')
+                and all(item['page']==number and type(item.get('rotation',0)) is int
+                        and not item.get('rotation') and not item.get('size') and not item.get('crop')
+                        for number,item in enumerate(order,1))):
+            version=max('/'+current.pdf_header[5:],str(current.root_object.get('/Version','/1.0')))
+            return write_result(current.stream.getvalue(),order,options['marks'],version)
         # Retain the catalog and the original page identities. Rebuilding the
         # catalog for a permutation disconnects AF, ParentTree and namespaces.
         writer=clone_document(current)
@@ -167,6 +177,10 @@ def finish_pages(writer,readers,order,marks):
         writer.pdf_header='%PDF-1.4'
         version='/1.4'
     buf=io.BytesIO();writer.write(buf);data=buf.getvalue()
+    return write_result(data,order,marks,version)
+
+
+def write_result(data,order,marks,version):
     if marks:
         import fitz
         with fitz.open(stream=data,filetype='pdf') as doc:
@@ -206,5 +220,7 @@ def finish_pages(writer,readers,order,marks):
                 props=mark_properties(version,kind,template)
                 for ref in set(p.get_contents())-existing:
                     doc.update_stream(ref,b'/Artifact << '+props+b' >> BDC\n'+doc.xref_stream(ref)+b'\nEMC\n')
-            data=doc.tobytes(garbage=3,deflate=True)
+            # Drop unreachable objects, without comparing all pairs of objects
+            # for deduplication or merging distinct but identical PDF objects.
+            data=doc.tobytes(garbage=1,deflate=True)
     return {'bytes':base64.b64encode(data).decode(),'extension':'pdf','pageCount':len(order),'size':len(data)}

@@ -81,6 +81,16 @@ try:
     for step in range(1, 11) if dx or dy else ():
         position(x + round(dx * step / 10), y + round(dy * step / 10))
         time.sleep(.025)
+    # The hosted Windows desktop may still be painting an intermediate move.
+    # Hold at the actual endpoint before mouse-up. Never set the window bounds
+    # here; the caller still checks the final displacement after mouse-up.
+    if gesture == "drag":
+        deadline = time.monotonic() + .6
+        while time.monotonic() < deadline:
+            current = bounds()
+            if current[0] - before[0] == dx and current[1] - before[1] == dy:
+                break
+            time.sleep(.02)
 finally:
     user.mouse_event(4, 0, 0, 0, 0)  # Left up, including if input failed.
 time.sleep(.18)

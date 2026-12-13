@@ -1,6 +1,7 @@
 """Synthetic PDF checks without external documents or networking."""
 import base64, hashlib, json, sys, zipfile
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0, 'native')
 import fitz, pikepdf, worker
 from pypdf import PdfReader
@@ -229,9 +230,19 @@ check_tagged(edited, 0)
 check_tagged(utility(tagged, 'compress'), 0)
 check_tagged(utility(tagged, 'create-form', fields=[dict(name='Check',type='checkbox',page=1,rect=[22,28,40,46])]), 0)
 check_tagged(utility(tagged, 'organize-pages', order=[dict(page=2),dict(page=1)]), 1)
+combined = utility(tagged, 'organize-pages', order=[dict(page=2),dict(page=1,rotation=90)],
+                   marks={'text':'Page {page}','pages':[2]})
+check_tagged(combined, 1)
+with fitz.open(combined) as doc:
+    assert doc[1].rotation == 90 and 'Page 2' in doc[1].get_text()
+    assert b'/Subtype /PageNum' in doc[1].read_contents()
+    assert b'/Artifact' not in doc[0].read_contents()
+reject(lambda: utility(tagged, 'organize-pages', order=[dict(page=1,rotation=0.0),dict(page=2)],
+                       marks={'text':'{page}'}))
 for marks, expected in [({'text':'ID-{bates}'},b'/Subtype /Bates'), ({'text':'{page}'},b'/Subtype /PageNum'),
                         ({'kind':'background'},b'/Type /Background'), ({'kind':'watermark'},b'/Subtype /Watermark')]:
-    marked = utility(tagged, 'organize-pages', order=[dict(page=1),dict(page=2)], marks={**marks,'pages':[1]})
+    with patch('page_organization.clone_document', side_effect=AssertionError('Pure marking cloned the document')):
+        marked = utility(tagged, 'organize-pages', order=[dict(page=1),dict(page=2)], marks={**marks,'pages':[1]})
     check_tagged(marked, 0)
     with fitz.open(marked) as doc:
         data = doc[0].read_contents()
@@ -240,4 +251,14 @@ for marks, expected in [({'text':'ID-{bates}'},b'/Subtype /Bates'), ({'text':'{p
 subset = utility(tagged, 'organize-pages', order=[dict(page=2)])
 with pikepdf.Pdf.open(subset) as doc:
     assert len(doc.pages)==1 and '/AF' not in doc.Root and not list(doc.attachments)
+legacy = out / 'legacy.pdf'
+with pikepdf.Pdf.new() as doc:
+    doc.add_blank_page(page_size=(380,460))
+    doc.save(legacy, force_version='1.3')
+marked = utility(legacy, 'organize-pages', order=[dict(page=1)], marks={'text':'ID-{bates}'})
+with pikepdf.Pdf.open(marked) as doc:
+    assert doc.pdf_version == '1.4'
+with fitz.open(marked) as doc:
+    stream = doc[0].read_contents()
+    assert b'/Artifact' in stream and b'/Subtype /Bates' not in stream
 print('PDF editing boundaries passed')

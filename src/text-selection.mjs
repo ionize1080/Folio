@@ -9,20 +9,26 @@ export function installTextSelection(surface){
   const overlays=new Set();
   // Only the page under the pointer can hold the nearest glyph; measuring every span on
   // every rendered page made dragging cost grow with the number of visible pages.
-  const pageAt=(x,y)=>{const el=document.elementFromPoint(x,y)?.closest('.pdf-page:not(.page-fallback)');if(el&&host.contains(el))return el;
+  const pageAt=(x,y,hit)=>{const el=hit?.closest('.pdf-page:not(.page-fallback)');if(el&&host.contains(el))return el;
     let nearest=null,cost=Infinity;for(const page of host.querySelectorAll('.pdf-page:not(.page-fallback)')){const d=distance(page.getBoundingClientRect(),x,y);if(d<cost){nearest=page;cost=d;}}return nearest;};
   const distance=(r,x,y)=>Math.max(r.left-x,0,x-r.right)**2+Math.max(r.top-y,0,y-r.bottom)**2;
   function caret(x,y,strict=false){
-    const page=pageAt(x,y);if(!page)return null;const box=page.getBoundingClientRect(),layer=page.querySelector('.textLayer');
+    const hit=document.elementFromPoint(x,y),page=pageAt(x,y,hit);if(!page)return null;const box=page.getBoundingClientRect(),layer=page.querySelector('.textLayer');
     let cached=measurements.get(page);
     // Cache only for this pointer gesture. Page-relative geometry survives scrolling;
     // zooming or replacement of the text layer invalidates it immediately.
     if(!cached||cached.layer!==layer||cached.width!==box.width||cached.height!==box.height){
-      const local=r=>({left:r.left-box.left,right:r.right-box.left,top:r.top-box.top,bottom:r.bottom-box.top});
-      cached={layer,width:box.width,height:box.height,items:spans(page).map(el=>({el,rect:local(el.getBoundingClientRect())})),glyphs:new WeakMap()};measurements.set(page,cached);
+      cached={layer,width:box.width,height:box.height,items:null,glyphs:new WeakMap()};measurements.set(page,cached);
     }
-    x-=box.left;y-=box.top;let best=null,cost=Infinity;
-    for(const item of cached.items){const d=distance(item.rect,x,y);if(d<cost){best=item.el;cost=d;}}
+    // Transformed line boxes can overlap. Prefer the span actually under
+    // the pointer and measure the whole page only when crossing whitespace.
+    x-=box.left;y-=box.top;let best=hit?.closest('.textLayer span'),cost=0;
+    if(!best||!layer?.contains(best)||best.firstChild?.nodeType!==3||!best.textContent.trim()){
+      best=null;cost=Infinity;
+      const local=r=>({left:r.left-box.left,right:r.right-box.left,top:r.top-box.top,bottom:r.bottom-box.top});
+      cached.items??=spans(page).map(el=>({el,rect:local(el.getBoundingClientRect())}));
+      for(const item of cached.items){const d=distance(item.rect,x,y);if(d<cost){best=item.el;cost=d;}}
+    }
     if(!best||strict&&cost>144)return null;
     const node=best.firstChild,text=node.data;let glyphs=cached.glyphs.get(best),answer=null,score=Infinity;
     if(!glyphs||glyphs.text!==text){const range=document.createRange(),pieces=segmenter?[...segmenter.segment(text)].map(s=>[s.index,s.index+s.segment.length]):Array.from(text).reduce((a,c)=>{const start=a.at(-1)?.[1]||0;a.push([start,start+c.length]);return a;},[]);
