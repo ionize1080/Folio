@@ -11,6 +11,8 @@
 
 ## Editing and performance
 
+- Editing the original page preserves the PDF 2.0 header. Adding page marks or reordering all original pages keeps the tag tree, associated files and XMP metadata. New page marks are identified as artifacts.
+
 - Large fonts reuse the same unspaced font data across point sizes. Artwork inspection avoids unnecessary text analysis. Document tools request metadata and form fields only when needed.
 - Text editing handles additional 2048-unit CFF fonts, ligatures and hyphen extraction. A blank page without resources can receive a text box. Text used for clipping is protected, and adjusting a stencil preserves its fill context.
 - The start screen, navigation, annotation controls and compact formatting panel have updated spacing and keyboard focus. Review overset text and reading order before saving complex layouts. Some tagged, overlapping or unsupported content still requires separate edits.

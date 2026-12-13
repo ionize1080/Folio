@@ -60,7 +60,13 @@ def clone_document(reader):
     before=sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(before,5000))
-        return preserve_source_numbers(PdfWriter(clone_from=reader))
+        writer=PdfWriter(clone_from=reader)
+        # clone_from copies the catalog but can reset a 2.0 header to 1.3.
+        # Keep both version indicators, including a higher catalog /Version.
+        header=reader.pdf_header
+        if header in ('%PDF-1.4','%PDF-1.5','%PDF-1.6','%PDF-1.7','%PDF-2.0') and header>writer.pdf_header:
+            writer.pdf_header=header
+        return preserve_source_numbers(writer)
     except RecursionError as exc:
         raise ValueError('PDF 对象层级超过安全写入预算；原文件和编辑草稿已保留') from exc
     finally:

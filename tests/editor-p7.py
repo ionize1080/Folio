@@ -132,10 +132,16 @@ ensure_version(w);assert '/Version' not in w._root_object
 changed=save(dump(w),m);assert '/Version' not in PdfReader(io.BytesIO(changed)).trailer['/Root']
 # Plain Story text no longer receives redundant ActualText. A real retained
 # semantic scope still requires PDF 1.4, like the transparency tested above.
-w=PdfWriter();w.pdf_header='%PDF-1.3';pg=w.add_page(source('OLD'))
+w=PdfWriter();pg=w.add_page(source('OLD'))
 st=ContentStream(pg.get('/Contents'),w)
 st.operations=[([N('/Span'),D({N('/ActualText'):TextStringObject('OLD')})],b'BDC')]+st.operations+[([],b'EMC')]
 pg[N('/Contents')]=w._add_object(st)
+# add_page imports the MuPDF source header too. Exercise a real 1.7 source
+# before forcing the underdeclared 1.3 input for the version-upgrade case.
+w.pdf_header='%PDF-1.7'
+changed=save(dump(w),{**m,'pageWidth':220,'pageHeight':150})
+assert changed.startswith(b'%PDF-1.7') and '/Version' not in PdfReader(io.BytesIO(changed)).trailer['/Root']
+w.pdf_header='%PDF-1.3'
 changed=save(dump(w),{**m,'pageWidth':220,'pageHeight':150})
 assert PdfReader(io.BytesIO(changed)).trailer['/Root']['/Version']=='/1.4'
 checks.append('Retained transparency raises underdeclared PDF 1.3 to effective 1.4; ActualText is declared as 1.4 and plain documents keep their version')

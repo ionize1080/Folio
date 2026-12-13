@@ -167,4 +167,77 @@ assert not fit['frameOverset'] and fit['mappingComplete'] and fit['fitted']['siz
 assert abs(fit['fitted']['runs'][0]['size']/fit['fitted']['size'] - 18/16) < .001
 assert packed['size']==16 and packed['runs'][0]['size']==18
 reject(lambda: worker.run(dict(command='flow-layout', model={**packed,'frame':dict(x=20,y=30,width=15,height=8)})))
+
+# ISO 32000-2 sections 14.7, 14.8 and 14.13. The file is reachable from
+# the catalog, the page and a tagged figure, all sharing one file spec.
+from pikepdf import Dictionary as D, Array as A, Name as N
+tagged = out / 'tagged.pdf'
+csv_bytes = b'category,value\nBlue,42\n'
+with pikepdf.Pdf.new() as doc:
+    first = doc.add_blank_page(page_size=(380,460))
+    second = doc.add_blank_page(page_size=(240,320))
+    file = pikepdf.AttachedFileSpec(doc, csv_bytes, filename='figure.csv', mime_type='text/csv', relationship=N.Data)
+    doc.attachments['figure.csv'] = file
+    doc.Root.AF = A([file.obj])
+    doc.Root.MarkInfo = D(Marked=True)
+    doc.Root.Lang = 'en-US'
+    doc.Root.ViewerPreferences = D(DisplayDocTitle=True)
+    doc.Root.PageLabels = D(Nums=A([0,D(S=N.D,P='A-')]))
+    ns = doc.make_indirect(D(Type=N.Namespace, NS='http://iso.org/pdf2/ssn'))
+    tree = doc.make_indirect(D(Type=N.StructTreeRoot, Namespaces=A([ns])))
+    root = doc.make_indirect(D(Type=N.StructElem, S=N.Document, P=tree, NS=ns))
+    fig = doc.make_indirect(D(Type=N.StructElem, S=N.Figure, P=root, NS=ns, Pg=first.obj,
+                             K=0, Alt='Blue square', AF=A([file.obj])))
+    root.K, tree.K = A([fig]), A([root])
+    tree.ParentTree = doc.make_indirect(D(Nums=A([0,A([fig])])))
+    doc.Root.StructTreeRoot = tree
+    first.StructParents = 0
+    first.AF = A([file.obj])
+    first.Contents = doc.make_stream(b'/Figure <</MCID 0>> BDC q 0 0 1 rg 20 250 120 120 re f Q EMC')
+    first.Annots = A([doc.make_indirect(D(Type=N.Annot, Subtype=N.Link, Rect=A([20,250,140,370]),
+                                          Dest=A([second.obj,N.Fit])))])
+    with doc.open_metadata(set_pikepdf_as_editor=False) as metadata:
+        metadata['dc:title'] = 'Figure data'
+    doc.save(tagged, min_version='2.0')
+
+
+def check_tagged(path, index):
+    with pikepdf.Pdf.open(path) as d:
+        assert d.pdf_version == '2.0' and d.Root.Lang == 'en-US' and d.Root.MarkInfo.Marked
+        assert d.Root.ViewerPreferences.DisplayDocTitle and d.Root.PageLabels.Nums[1].P == 'A-'
+        assert b'Figure data' in d.Root.Metadata.read_bytes()
+        page = d.pages[index]
+        tree = d.Root.StructTreeRoot
+        fig = tree.K[0].K[0]
+        assert fig.NS.objgen == tree.Namespaces[0].objgen and fig.Alt == 'Blue square'
+        assert fig.Pg.objgen == page.obj.objgen and page.StructParents == 0
+        assert tree.ParentTree.Nums[1][0].objgen == fig.objgen
+        assert page.Annots[0].Dest[0].objgen == d.pages[1-index].obj.objgen
+        assert d.Root.AF[0].objgen == page.AF[0].objgen == fig.AF[0].objgen
+        assert d.Root.AF[0].AFRelationship == N.Data
+        assert d.attachments['figure.csv'].get_file().read_bytes() == csv_bytes
+
+
+note = dict(text='Source data accompany this figure.', pageWidth=380, pageHeight=460,
+            frame=dict(x=22,y=395,width=337,height=28), size=10, lineHeight=1.2,
+            color='#104488', align='left', layoutMode='reflow')
+edit = dict(type='flow', page=1, sources=[], model=note, fragment=layout(note)['fragment'])
+result = worker.run(dict(command='apply', input=str(tagged), edits=[edit]))
+edited = out / 'tagged-edit.pdf'
+edited.write_bytes(base64.b64decode(result['bytes']))
+check_tagged(edited, 0)
+check_tagged(utility(tagged, 'compress'), 0)
+check_tagged(utility(tagged, 'create-form', fields=[dict(name='Check',type='checkbox',page=1,rect=[22,28,40,46])]), 0)
+check_tagged(utility(tagged, 'organize-pages', order=[dict(page=2),dict(page=1)]), 1)
+for marks, expected in [({'text':'ID-{bates}'},b'/Subtype /Bates'), ({'text':'{page}'},b'/Subtype /PageNum'),
+                        ({'kind':'background'},b'/Type /Background'), ({'kind':'watermark'},b'/Subtype /Watermark')]:
+    marked = utility(tagged, 'organize-pages', order=[dict(page=1),dict(page=2)], marks={**marks,'pages':[1]})
+    check_tagged(marked, 0)
+    with fitz.open(marked) as doc:
+        data = doc[0].read_contents()
+        assert data.count(b'/Artifact') == 1 and expected in data and b'/MCID 0' in data
+        assert data.count(b'EMC') == 2 and b'/Artifact' not in doc[1].read_contents()
+subset = utility(tagged, 'organize-pages', order=[dict(page=2)])
+with pikepdf.Pdf.open(subset) as doc:
+    assert len(doc.pages)==1 and '/AF' not in doc.Root and not list(doc.attachments)
 print('PDF editing boundaries passed')

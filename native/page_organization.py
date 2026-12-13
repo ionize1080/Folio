@@ -3,6 +3,34 @@ import base64,io,math,tempfile
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter,Transformation
 from pypdf.generic import RectangleObject,ArrayObject,NameObject,NumberObject,Fit
+from pdf_writer import clone_document
+
+
+def intact_order(current,order):
+    count=len(current.pages)
+    return (len(order)==count and all(
+        item.get('source','current')=='current' and not item.get('blank') and not item.get('replaces')
+        and item.get('copyAnnotations') is not False and item.get('copyForms') is not False
+        and type(item.get('page')) is int and 1<=item['page']<=count for item in order
+    ) and len({item['page'] for item in order})==count)
+
+
+def dimension(v):
+    v=float(v)
+    if not math.isfinite(v) or not 1<=v<=14400:raise ValueError('页面尺寸必须为 1–14400 pt')
+    return v
+
+
+def mark_properties(version,kind,template):
+    if kind=='background':return b'/Type /Background'
+    props=b'/Type /Pagination'
+    if version>='/1.7':
+        subtype={'watermark':'Watermark','header':'Header'}.get(kind,'Footer')
+        if version>='/2.0' and kind!='watermark':
+            if '{bates}' in template:subtype='Bates'
+            elif '{page}' in template:subtype='PageNum'
+        props+=b' /Subtype /'+subtype.encode('ascii')
+    return props
 
 def process(args):
     options=args.get('options') or {};order=options.get('order')
@@ -16,11 +44,21 @@ def process(args):
                 data=base64.b64decode(office({'input':str(file),'options':{'extension':extension}})['bytes'])
         readers[item['id']]=PdfReader(io.BytesIO(data))
     if not isinstance(order,list) or not 1<=len(order)<=100000:raise ValueError('至少保留一页；每份文档最多 100000 页')
+    if intact_order(current,order):
+        # Retain the catalog and the original page identities. Rebuilding the
+        # catalog for a permutation disconnects AF, ParentTree and namespaces.
+        writer=clone_document(current)
+        pages=[writer.pages[item['page']-1] for item in order]
+        writer.flattened_pages=pages
+        writer.root_object['/Pages'][NameObject('/Kids')]=ArrayObject([p.indirect_reference for p in pages])
+    else:
+        writer=assemble_pages(current,readers,order)
+    return finish_pages(writer,readers,order,options.get('marks'))
+
+
+def assemble_pages(current,readers,order):
+    # Extracts and merges must not inherit the complete source catalog.
     writer=PdfWriter();i=0
-    def dimension(v):
-        v=float(v)
-        if not math.isfinite(v) or not 1<=v<=14400:raise ValueError('页面尺寸必须为 1–14400 pt')
-        return v
     while i<len(order):
         entry=order[i]
         if entry.get('blank'):
@@ -81,6 +119,11 @@ def process(args):
             if not (a.get('/Subtype')=='/Link' and ('/Dest' in a or act.get('/S')=='/GoTo')):existing.append(ref)
         if existing or links:page[NameObject('/Annots')]=ArrayObject(existing+links)
         else:page.pop('/Annots',None)
+    if current.metadata:writer.add_metadata({str(k):str(v) for k,v in current.metadata.items()})
+    return writer
+
+
+def finish_pages(writer,readers,order,marks):
     for offset,item in enumerate(order):
         page=writer.pages[offset];page.pdf=writer;rotation=item.get('rotation',0)
         if item.get('copyAnnotations') is False or item.get('copyForms') is False:
@@ -119,9 +162,11 @@ def process(args):
             left,top,right,bottom=map(float,item['crop']);box=page.cropbox
             if not all(math.isfinite(v) and v>=0 for v in (left,top,right,bottom)) or left+right>=box.width or top+bottom>=box.height:raise ValueError('裁剪须保留可见页面')
             page.cropbox=RectangleObject([box.left+left,box.bottom+bottom,box.right-right,box.top-top])
-    if current.metadata:writer.add_metadata({str(k):str(v) for k,v in current.metadata.items()})
+    version=max('/'+writer.pdf_header[5:],str(writer.root_object.get('/Version','/1.0')))
+    if marks and version<'/1.4':
+        writer.pdf_header='%PDF-1.4'
+        version='/1.4'
     buf=io.BytesIO();writer.write(buf);data=buf.getvalue()
-    marks=options.get('marks')
     if marks:
         import fitz
         with fitz.open(stream=data,filetype='pdf') as doc:
@@ -135,13 +180,17 @@ def process(args):
             if alignment is None:raise ValueError('标记对齐方式无效')
             for offset,number in enumerate(sorted(set(pages))):
                 p=doc[number-1]
-                text=(str(marks.get('text','{page}')).replace('{page}',str(number))
+                template=str(marks.get('text','{page}'))
+                text=(template.replace('{page}',str(number))
                       .replace('{pages}',str(len(doc))).replace('{bates}',str(start+offset).zfill(digits)))
                 size=dimension(marks.get('size',12));margin=float(marks.get('margin',24));kind=marks.get('kind','footer')
                 if not math.isfinite(margin) or not 0<=margin<min(p.rect.width,p.rect.height)/2:raise ValueError('标记边距无效')
                 color=str(marks.get('color','#667085')).lstrip('#')
                 if len(color)!=6:raise ValueError('颜色须为 #RRGGBB')
                 rgb=tuple(int(color[j:j+2],16)/255 for j in (0,2,4))
+                # Keep the source graphics-state guards outside the artifact.
+                p.wrap_contents()
+                existing=set(p.get_contents())
                 if kind=='background':p.draw_rect(p.rect*p.derotation_matrix,color=None,fill=rgb,overlay=False)
                 else:
                     if not text.strip():raise ValueError('请填写标记文字')
@@ -154,5 +203,8 @@ def process(args):
                     # before /Rotate and a counterclockwise text angle.
                     remaining=p.insert_textbox(rect*p.derotation_matrix,text,fontsize=size,fontname='china-s' if any(ord(c)>255 for c in text) else 'helv',color=rgb,align=alignment,rotate=p.rotation,overlay=True,fill_opacity=opacity)
                     if remaining<0:raise ValueError('标记文字放不下，请缩小字号或减少文字')
+                props=mark_properties(version,kind,template)
+                for ref in set(p.get_contents())-existing:
+                    doc.update_stream(ref,b'/Artifact << '+props+b' >> BDC\n'+doc.xref_stream(ref)+b'\nEMC\n')
             data=doc.tobytes(garbage=3,deflate=True)
     return {'bytes':base64.b64encode(data).decode(),'extension':'pdf','pageCount':len(order),'size':len(data)}
