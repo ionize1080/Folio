@@ -73,7 +73,9 @@
   .page-edit-bar #pe-font { flex-basis: 124px; }
 }
 @container (max-width: 595px) {
-  .pe-actions { flex-direction: column; align-items: stretch; gap: 4px; }
+  .pe-primary { flex-basis: 100%; }
+  .pe-actions { flex-direction: row; align-items: center; gap: 6px; }
+  .page-edit-bar #pe-more { margin-inline-start: auto; }
   .page-edit-bar #pe-font { flex-basis: 110px; }
   .pe-primary > label { padding-left: 0; }
   .page-edit-bar #pe-status { flex-basis: 80px; }

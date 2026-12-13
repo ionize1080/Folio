@@ -1,5 +1,7 @@
 import { nativeRequest, releaseSource } from "./native-source.mjs";
 import { icon } from "./icons.mjs";
+import { pageRange } from "./generation.mjs";
+import { fromBase64 } from "./portable-state.mjs";
 import {structureFields,structureOptions,structureResult} from './structure-controls.mjs';
 const actions = [
   ["文档", "inspect", "文档信息", "file"],
@@ -67,7 +69,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
       session.assert(capture);
       if(ocrWarnings.length)r.warnings=[...(r.warnings||[]),...ocrWarnings];
       if (!r.bytes) return r;
-      let data = Uint8Array.from(atob(r.bytes), (c) => c.charCodeAt(0));
+      let data = fromBase64(r.bytes);
       if(a.action==='organize-pages'){
         const {appendSnapshot}=await import('./incremental-pdf.mjs');
         data=await appendSnapshot(bytes,data);session.assert(capture);
@@ -105,8 +107,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
     q("[data-name]").textContent = S.name;
     let busy = false,
       action = "inspect",
-      metadata = {},
-      formFields = [];
+      metadata, formFields;
     const close = () => {
       if (!busy) {
         d.close();
@@ -136,10 +137,10 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
       q("[data-fields]").append(el);
       return el;
     };
-    const selectAction = (a) => {
+    const selectAction = async (a) => {
       if (busy) return;
       action = a;
-      q('[data-run]').textContent=a==='export-word'?'导出 Word…':a==='export-excel'?'导出 Excel…':'继续…';
+      q("[data-run]").disabled = false;
       const actionLabel = actions.find((x) => x[1] === a)[2];
       q("[data-title]").textContent = actionLabel;
       q("header h2").textContent = ["export-word", "export-excel"].includes(a) ? actionLabel : "文档工具";
@@ -156,10 +157,10 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         compress: "选择无损优化或按用途调整图片分辨率与质量。文字与矢量保持可编辑。",
         encrypt: "使用 AES-256 加密。所有者密码控制文档权限；打开密码可选。",
         forms: "列出可填写字段及其当前值。",
-        fill: "填写现有表单，保留交互能力。",
+        fill: "仅写入修改过的文本框和复选框。只读字段与其他控件保持原样。",
         "create-form":
-          "在指定页面添加文本框，坐标以页面左上角为原点，单位为 pt。",
-        "export-images": "每页生成一张 PNG，以 ZIP 打包。一次最多导出 100 页。",
+          "坐标从旋转后的可见页面左上角开始，单位为 pt。字段名不能重复或包含英文句点。",
+        "export-images": "按页导出 PNG，或提取嵌入图片并打包为 ZIP。每次最多 100 页。",
         "export-text": "导出可搜索文字；扫描页请先执行 OCR。",
         "export-word": "保留页面布局，或重建可编辑的流动文本。AI 复核标题和表格结构；原文覆盖率随结果显示。扫描件请先 OCR。",
         "export-excel": "识别表格与合并单元格，保留原文依据工作表。AI 复核可改善无边框表格；数值和文本始终来自原文。",
@@ -171,6 +172,22 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         tags:'检查结构树，为图形补充替代文字，设置语言和标签角色，调整子标签顺序。',
         'validate-pdfua':'验证 PDF/UA 机器可检查规则；保留准确的失败规则与定位。',
       }[a];
+      if ((a==="metadata" && !metadata) || (a==="fill" && !formFields)) {
+        busy = true;
+        q("[data-run]").disabled = true;
+        q("[data-status]").textContent = "正在处理…";
+        try {
+          if (a==="metadata") metadata = (await run({action:"inspect"})).metadata;
+          else formFields = (await run({action:"forms"})).fields;
+          q("[data-status]").textContent = "";
+        } catch (err) {
+          q("[data-status]").textContent = err.message;
+          return;
+        } finally {
+          busy = false;
+          q("[data-run]").disabled = a==="metadata" ? !metadata : !formFields;
+        }
+      }
       q("[data-run]").textContent = ["inspect", "forms", "validate-pdfa","layers","tags","preflight-pdfx","validate-pdfua"].includes(a)
         ? "读取信息"
         : a === "export-word" ? "导出 Word…" : a === "export-excel" ? "导出 Excel…" : "另存结果…";
@@ -236,16 +253,34 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
       }
       if (a === "fill") {
         const g = grid();
+        const seen = new Set();
         for (const f of formFields) {
-          const el = field(f.name, f.name, f.value ?? "");
-          el.querySelector("input").dataset.form = "true";
+          if (seen.has(f.name)) continue;
+          seen.add(f.name);
+          const el = field(f.name, f.name, "", f.checkbox ? "checkbox" : "text");
+          let input = el.querySelector("input");
+          if(f.multiline){
+            input.replaceWith(document.createElement("textarea"));
+            input = el.querySelector("textarea");
+            input.dataset.key=f.name;
+          }
+          if(f.checkbox){
+            input.checked=f.checked;
+            el.className="dt-check";
+          } else {
+            input.value=f.value ?? "";
+            if(f.maxLength>0)input.maxLength=f.maxLength;
+          }
+          input.disabled = !f.editable;
+          input.dataset.form = f.checkbox ? String(input.checked) : input.value;
           g.append(el);
         }
-        if (!formFields.length)
+        if (!formFields.some(f=>f.editable))
           q("[data-status]").textContent = "未发现可填写字段。";
       }
       if (a === "create-form") {
         const g = grid();
+        g.innerHTML = '<label>字段类型<select data-key="type"><option value="text">单行文本框</option><option value="multiline">多行文本框</option><option value="checkbox">复选框</option></select></label>';
         for (const [key, label, value] of [
           ["name", "字段名", "name"],
           ["page", "页码", "1"],
@@ -257,12 +292,28 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
           g.append(
             field(key, label, value, key === "name" ? "text" : "number"),
           );
+        const type=g.querySelector("select");
+        type.onchange=()=>{
+          g.querySelector('[data-key="width"]').value=type.value==="checkbox"?18:200;
+          g.querySelector('[data-key="height"]').value={checkbox:18,multiline:90,text:30}[type.value];
+        };
       }
       if (a === "export-images") {
+        const g=grid();
+        g.innerHTML='<label>导出方式<select data-key="mode"><option value="page">整页 PNG</option><option value="embedded">嵌入图片</option></select></label><label>页码范围<input data-key="pages" placeholder="全部，或 1-3,5"></label>';
         const el = field("dpi", "分辨率（72–600 DPI）", "150", "number");
         el.querySelector("input").min = 72;
         el.querySelector("input").max = 600;
-        q("[data-fields]").append(el);
+        const hint=document.createElement("p");
+        hint.className="hint";
+        hint.textContent="保留原始像素尺寸，共用图片只导出一次。软蒙版与清单单独保存，跳过内联图片。";
+        hint.hidden=true;
+        g.append(el,hint);
+        const mode=g.querySelector("select");
+        mode.onchange=()=>{
+          el.hidden=mode.value==="embedded";
+          hint.hidden=!el.hidden;
+        };
       }
       if(['pdfa','validate-pdfa'].includes(a)){
         q('[data-fields]').innerHTML='<label>归档标准<select data-key="standard"><option value="2b">PDF/A-2b · 推荐</option><option value="1b">PDF/A-1b · 传统归档</option><option value="3b">PDF/A-3b</option></select></label>';
@@ -340,11 +391,12 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
           }
         }
         if (action === "fill") {
-          options.fields = {};
-          for (const el of q("[data-fields]").querySelectorAll(
-            "input[data-form]",
-          ))
-            options.fields[el.dataset.key] = el.value;
+          options.fields = Object.create(null);
+          for (const el of q("[data-fields]").querySelectorAll("[data-form]:enabled")) {
+            const v=el.type==="checkbox"?el.checked:el.value;
+            if(String(v)!==el.dataset.form)options.fields[el.dataset.key]=v;
+          }
+          if(!Object.keys(options.fields).length)throw Error("尚未修改字段");
         }
         if (action === "create-form") {
           const x = Number(get("x")),
@@ -354,7 +406,8 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
               name: get("name"),
               page: Number(get("page")),
               rect: [x, y, x + Number(get("width")), y + Number(get("height"))],
-              type: "text",
+              type: get("type")==="checkbox"?"checkbox":"text",
+              multiline: get("type")==="multiline",
             },
           ];
         }
@@ -364,7 +417,13 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
             userPassword: get("userPassword"),
           };
         if (action === "compress") options={level:Number(get('level')),preset:get('preset'),dpi:Number(get('image-dpi')),quality:Number(get('quality')),grayscale:get('grayscale')==='true'};
-        if (action === "export-images") options.dpi = Number(get("dpi"));
+        if (action === "export-images") {
+          const range=get("pages").trim();
+          options.mode=get("mode");
+          if(options.mode==="page")options.dpi=Number(get("dpi"));
+          if(range)options.pages=pageRange(range,S.info.pageCount);
+          if((options.pages?.length??S.info.pageCount)>100)throw Error("单次最多 100 页");
+        }
         if(['pdfa','validate-pdfa'].includes(action))options.standard=get('standard');
         if(['export-word','export-excel'].includes(action)){
           options.ocr=get('ocr-policy')!=='skip';options.skipOCRReview=get('ocr-policy')==='skip-review';options.ai=get('ai')==='true'; options.layout=get('layout')||'faithful';options.numeric=get('numeric')!=='false';
@@ -377,6 +436,11 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
           "saved" in r ? (r.saved ? "结果已保存" : "已取消保存") : "读取完成";
         q("[data-result]").replaceChildren();
         structureResult(action,r,q('[data-result]'),run,writeFile);
+        if(r.imageCount && r.saved){
+          const detail=document.createElement("p");
+          detail.textContent="已提取图片"+" · "+r.imageCount+"    "+"已跳过"+" · "+r.skipped;
+          q("[data-result]").append(detail);
+        }
         if(r.reduction!==undefined){const p=document.createElement('p');p.textContent=`体积减少 ${(r.reduction*100).toFixed(1)}% · 已优化 ${r.imagesChanged} 张图片`;q('[data-result]').append(p);}
         if(r.metrics||r.validation||'compliant' in r||r.warnings){
           const detail=document.createElement('p');detail.className='conversion-report';
@@ -419,22 +483,6 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         q("[data-run]").disabled = false;
       }
     };
-    if(['export-word','export-excel'].includes(initialAction))return;
-    busy = true;
-    q("[data-run]").disabled = true;
-    try {
-      const [info, forms] = await Promise.all([
-        run({ action: "inspect" }),
-        run({ action: "forms" }),
-      ]);
-      metadata = info.metadata;
-      formFields = forms.fields;
-    } catch (e) {
-      q("[data-status]").textContent = e.message;
-    } finally {
-      busy = false;
-      q("[data-run]").disabled = false;
-    }
   };
   b.onclick=()=>open();
   for(const [action,label,symbol] of [['export-word','导出 Word','word'],['export-excel','导出 Excel','excel']]){

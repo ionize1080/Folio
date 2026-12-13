@@ -26,6 +26,12 @@ def process(args):
     if action == 'catalog':
         from system_fonts import list_fonts
         q = str(o.get('query','')).casefold(); fonts = [f for f in list_fonts()['fonts'] if q in ' '.join([f['name'], f['family'], *f['aliases']]).casefold()]
+        if not q and o.get('preferCJK'):
+            # Keep the same order across pages of the mixed-script preview.
+            def priority(f):
+                if f['family'] not in ('Noto Sans SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC'):return 2
+                return 0 if f.get('style','').casefold() in ('regular','normal') else 1
+            fonts.sort(key=priority)
         offset = o.get('offset',0); limit = o.get('limit',50)
         if type(offset)!=int or offset<0 or type(limit)!=int or not 1<=limit<=200: raise ValueError('字体目录分页无效')
         return {'fonts':fonts[offset:offset+limit], 'total':len(fonts), 'offset':offset, 'hasMore':offset+limit<len(fonts)}

@@ -1,6 +1,82 @@
 """File-level utilities. All transformations return a new file, never overwrite input."""
 import base64,io,json,zipfile
 
+def form_fields(doc):
+ import fitz
+ for i,page in enumerate(doc):
+  for w in page.widgets() or []:
+   check=w.field_type==fitz.PDF_WIDGET_TYPE_CHECKBOX
+   flags=w.field_flags or 0
+   protected=flags & fitz.PDF_FIELD_IS_READ_ONLY or w.field_type==fitz.PDF_WIDGET_TYPE_TEXT and flags & fitz.PDF_TX_FIELD_IS_PASSWORD
+   yield {'page':i+1,'name':w.field_name,'type':w.field_type_string,'rect':list(w.rect),
+          'value':None if protected and flags & fitz.PDF_TX_FIELD_IS_PASSWORD else w.field_value,
+          'editable':bool(w.field_name and not protected and (check or w.field_type==fitz.PDF_WIDGET_TYPE_TEXT)),
+          'checkbox':check,'checked':check and w.field_value not in (None,'Off',False,''),
+          'multiline':not check and bool(flags & fitz.PDF_TX_FIELD_IS_MULTILINE),'maxLength':w.text_maxlen or 0}
+
+def match_form_cjk(page,widget,value):
+ # MuPDF may choose UniJIS for all Han characters when generating /AP,
+ # leaving Simplified Chinese glyphs blank even though /V is correct.
+ import re
+ if not re.search(r'[\u3400-\u9fff]',value) or re.search(r'[\u3040-\u30ff]',value):return
+ doc=page.parent
+ kind,ref=doc.xref_get_key(widget.xref,'AP/N')
+ if kind!='xref':return
+ ap=int(ref.split()[0])
+ key='Resources/Font/Mincho'
+ if doc.xref_get_key(ap,key+'/Encoding')!=('name','/UniJIS-UTF16-H'):return
+ # Only change the font resource of the new appearance, never the shared
+ # original font. Do not use a colliding author-defined resource.
+ font=page.insert_font(fontname='china-s')
+ if doc.xref_get_key(font,'Encoding')==('name','/UniGB-UTF16-H'):
+  doc.xref_set_key(ap,key,f'{font} 0 R')
+
+def set_checkbox(doc,w,checked):
+ # ISO 32000-1 12.7.4.2.3. Keep the author's appearance streams, including
+ # nonstandard on-state names. The value lives on the field, AS on its widget.
+ import pikepdf
+ states=(w.button_states() or {}).get('normal') or []
+ choices=[s for s in states if s!='Off']
+ if len(choices)!=1 or type(checked)!=bool:raise ValueError('复选框状态无效')
+ state=pikepdf.Name('/'+choices[0] if checked else '/Off').unparse().decode('ascii')
+ target=w.xref
+ if doc.xref_get_key(target,'T')[0]=='null':
+  kind,parent=doc.xref_get_key(target,'Parent')
+  if kind!='xref':raise ValueError('复选框状态无效')
+  target=int(parent.split()[0])
+ doc.xref_set_key(target,'V',state)
+ doc.xref_set_key(w.xref,'AS',state)
+ return state
+
+def embedded_images(doc,pages):
+ buf=io.BytesIO();images={};skipped=0
+ with zipfile.ZipFile(buf,'w',zipfile.ZIP_STORED) as z:
+  for n in pages:
+   for item in doc[n-1].get_image_info(xrefs=True):
+    ref=item.get('xref',0)
+    if not ref:
+     skipped+=1;continue
+    if ref in images:
+     if n not in images[ref]['pages']:images[ref]['pages'].append(n)
+     continue
+    if item['width']*item['height']>40_000_000:raise ValueError('嵌入图片超过 4000 万像素')
+    data=doc.extract_image(ref)
+    if not data:
+     skipped+=1;continue
+    stem=f'page-{n:04}-image-{ref}'
+    entry={'pages':[n],'width':data['width'],'height':data['height'],'file':stem+'.'+data['ext']}
+    z.writestr(entry['file'],data['image'])
+    if data.get('smask'):
+     mask=doc.extract_image(data['smask'])
+     if not mask:raise ValueError('无法提取透明蒙版')
+     entry['softMask']=stem+'-mask.'+mask['ext']
+     z.writestr(entry['softMask'],mask['image'])
+    images[ref]=entry
+    if buf.tell()>256*1024*1024:raise ValueError('导出超过 256 MB，请缩小范围')
+  if not images:raise ValueError('所选页没有可提取的嵌入图片')
+  z.writestr('manifest.json',json.dumps({'images':list(images.values()),'skipped':skipped},indent=2))
+ return {'bytes':base64.b64encode(buf.getbuffer()).decode(),'extension':'zip','imageCount':len(images),'skipped':skipped}
+
 def process(args):
  import pikepdf
  action=args.get('action');options=args.get('options') or {}
@@ -82,12 +158,24 @@ def process(args):
   import fitz
   with fitz.open(args['input']) as doc:
    if doc.needs_pass and not doc.authenticate(options.get('password','')):raise ValueError('需要正确的文档密码')
-   if action=='forms':return {'fields':[{'page':i+1,'name':w.field_name,'type':w.field_type_string,'value':w.field_value,'rect':list(w.rect)} for i,p in enumerate(doc) for w in p.widgets() or []]}
+   if action=='forms':return {'fields':list(form_fields(doc))}
    if action=='fill':
-    fields=options.get('fields',{});found=set()
+    fields=options.get('fields',{});found=set();states={}
+    if not isinstance(fields,dict) or not fields:raise ValueError('尚未修改字段')
     for page in doc:
      for w in page.widgets() or []:
-      if w.field_name in fields:w.field_value=fields[w.field_name];w.update();found.add(w.field_name)
+      name=w.field_name
+      if name not in fields:continue
+      value=fields[name];flags=w.field_flags or 0
+      if flags & fitz.PDF_FIELD_IS_READ_ONLY:raise ValueError('字段为只读')
+      if w.field_type==fitz.PDF_WIDGET_TYPE_CHECKBOX:
+       state=set_checkbox(doc,w,value)
+       if states.setdefault(name,state)!=state:raise ValueError('复选框状态无效')
+      elif w.field_type==fitz.PDF_WIDGET_TYPE_TEXT and not flags & fitz.PDF_TX_FIELD_IS_PASSWORD:
+       if not isinstance(value,str) or w.text_maxlen and len(value)>w.text_maxlen:raise ValueError('字段内容无效或过长')
+       w.field_value=value;w.update();match_form_cjk(page,w,value)
+      else:raise ValueError('此字段类型暂不支持填写')
+      found.add(name)
     if set(fields)-found:raise ValueError('表单字段不存在: '+', '.join(set(fields)-found))
    if action=='create-form':
     fields=options.get('fields',[])
@@ -95,19 +183,25 @@ def process(args):
     names={w.field_name for p in doc for w in p.widgets() or []}
     for field in fields:
      name=field['name'];number=field['page'];rect=fitz.Rect(field['rect'])
-     if not name or name in names or type(number)!=int or not 1<=number<=len(doc):raise ValueError('字段名称或页码无效')
+     if not isinstance(name,str) or not name.strip() or '.' in name or name in names or type(number)!=int or not 1<=number<=len(doc):raise ValueError('字段名称或页码无效')
      page=doc[number-1]
      if rect.is_empty or rect.is_infinite or not page.rect.contains(rect):raise ValueError('字段矩形超出页面')
+     rect=rect*page.derotation_matrix
      names.add(name);w=fitz.Widget();w.field_name=name;w.field_type={'text':fitz.PDF_WIDGET_TYPE_TEXT,'checkbox':fitz.PDF_WIDGET_TYPE_CHECKBOX}.get(field.get('type','text'))
      if w.field_type is None:raise ValueError('支持文本框和复选框')
-     w.rect=rect;w.field_value=field.get('value','');w.field_label=field.get('label',name);w.field_flags=0;page.add_widget(w)
+     check=w.field_type==fitz.PDF_WIDGET_TYPE_CHECKBOX
+     w.rect=rect;w.field_value=field.get('value',False if check else '');w.field_label=field.get('label',name)
+     w.field_flags=fitz.PDF_TX_FIELD_IS_MULTILINE if not check and field.get('multiline') else 0
+     w.border_color=(.3,.4,.55);w.border_width=1;added=page.add_widget(w)
+     if not check and w.field_value:match_form_cjk(page,added,w.field_value)
    if action=='export-images':
     dpi=options.get('dpi',150);pages=options.get('pages',list(range(1,len(doc)+1)))
     if type(dpi)!=int or not 72<=dpi<=600 or not 1<=len(pages)<=100:raise ValueError('图像导出限 1–100 页、72–600 DPI')
+    if any(type(n)!=int or not 1<=n<=len(doc) for n in pages):raise ValueError('导出页码无效')
+    if options.get('mode')=='embedded':return embedded_images(doc,pages)
     buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w',zipfile.ZIP_DEFLATED) as z:
      for number in pages:
-      if type(number)!=int or not 1<=number<=len(doc):raise ValueError('导出页码无效')
       page=doc[number-1]
       if page.rect.width*page.rect.height*(dpi/72)**2>40_000_000:raise ValueError('单页像素超出限制，请降低 DPI')
       z.writestr(f'page-{number:04}.png',page.get_pixmap(dpi=dpi).tobytes('png'))
@@ -116,5 +210,5 @@ def process(args):
    if action=='export-text':
     text='\n\n'.join(p.get_text(sort=True) for p in doc)
     return {'bytes':base64.b64encode(text.encode('utf-8')).decode(),'extension':'txt','note':'扫描页需先 OCR；这是文字提取，不包含版式重建。'}
-   return {'bytes':base64.b64encode(doc.tobytes(garbage=3,deflate=True)).decode(),'extension':'pdf'}
+   return {'bytes':base64.b64encode(doc.tobytes(garbage=3,deflate=True,encryption=fitz.PDF_ENCRYPT_KEEP)).decode(),'extension':'pdf'}
  raise ValueError('未知文档工具')

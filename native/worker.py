@@ -353,7 +353,8 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
   from table_render import render
   return render(args['table'])
  if args.get('command')=='flow-layout':
-  from story import layout
+  from story import layout,fit_frame
+  if args['model'].get('fitFrame') is True:return fit_frame(args['model'])
   return layout(args['model'])
  if args.get('command')=='layout':
   from story import analyze
@@ -451,25 +452,38 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
   cmd=args['command'];page=args.get('page',1)
   if not isinstance(page,int) or not 1<=page<=len(pdf):raise ValueError('页码无效')
   if cmd=='inspect':
-   page_no=page;page=pdf[page-1];rotation=page.get_rotation();page.set_rotation(0);tp=page.get_textpage();box=page.get_mediabox();crop=page.get_bbox()
-   out={'objects':[describe(p.raw,p.raw.FPDFPage_GetObject(page,i),i,tp) for i in range(p.raw.FPDFPage_CountObjects(page))],
+   page_no=page;page=pdf[page-1];rotation=page.get_rotation();page.set_rotation(0);box=page.get_mediabox();crop=page.get_bbox()
+   artwork=args.get('imagesOnly') or args.get('graphicsOnly')
+   count=p.raw.FPDFPage_CountObjects(page)
+   if artwork:
+    kinds=(3,) if args.get('imagesOnly') else (2,3)
+    # Count only top-level page objects, just like the full editor. Text-only
+    # pages need neither a text page nor a second parse to return no artwork.
+    if not any(p.raw.FPDFPageObj_GetType(p.raw.FPDFPage_GetObject(page,i)) in kinds for i in range(count)):
+     page.close()
+     left,bottom,right,top=crop
+     return {'objects':[],'size':[right-left,top-bottom],'pageRotation':rotation,'pageBox':list(crop),
+             'pageOrigin':[left,bottom],'editSummary':{'editableTextObjects':0,'nestedTextObjects':0,
+             'message':'本页没有可安全替换的文字；扫描页可先 OCR，也可添加文字'}}
+   tp=page.get_textpage()
+   out={'objects':[describe(p.raw,p.raw.FPDFPage_GetObject(page,i),i,tp) for i in range(count)],
         'size':[box[2]-box[0],box[3]-box[1]],'pageRotation':rotation,'pageBox':list(box)}
-   from form_diagnostics import annotate
-   annotate(p.raw,page,out['objects'])
-   if not (args.get('imagesOnly') or args.get('graphicsOnly')):
+   if not artwork:
+    from form_diagnostics import annotate
+    annotate(p.raw,page,out['objects'])
     from original_layout import inspect as inspect_origins
     inspect_origins(p.raw,page,tp,out['objects'],out['size'][1])
    tp.close();page.close()
    from content import check_editable,map_objects
    from pypdf import PdfReader
    pg=PdfReader(io.BytesIO(data)).pages[page_no-1]
-   parsed=map_objects(pg);mapped=check_editable(pg,out['objects'],parsed)
-   if args.get('imagesOnly') or args.get('graphicsOnly'):
+   parsed=map_objects(pg);mapped=check_editable(pg,out['objects'],parsed,artwork_only=artwork)
+   if artwork:
     kinds=('image',) if args.get('imagesOnly') else ('image','path')
     out['objects']=[o for o in out['objects'] if o['type'] in kinds]
    else:
     from font_match import inspect_fonts
-    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0])
+    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0],source_page=pg)
     from table_geometry import inspect_tables
     out['tables']=inspect_tables(data,page_no)
    # PDFium object coordinates are in PDF user space; the visible editor uses

@@ -54,10 +54,6 @@ def _populated_coverage(blob, coverage):
         return result
     finally:font.close()
 
-def checksum(data):
-    data+=b'\0'*((-len(data))%4)
-    return sum(struct.unpack('>%dI'%(len(data)//4),data))&0xffffffff
-
 def unicode_cmap(blob,mapping):
     # sfnt directory rebuild; cmap format 12 works for BMP and supplementary Unicode.
     # Legacy Apple TrueType programs use ``true``. It has the same sfnt
@@ -125,7 +121,7 @@ def _load_font(key,stamp):
         info['coverage']=frozenset(populated_coverage(Path(info['path']).read_bytes(),info['coverage']))
     return info
 
-def inspect_fonts(data,page_number,objects,mapped,stream):
+def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
     import fitz
     from pypdf import PdfReader
     try:from pypdf._cmap import _parse_to_unicode as parse_unicode
@@ -133,7 +129,9 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
     from generated_cmaps import parse_unicode as checked_unicode
     original_parser=parse_unicode
     parse_unicode=lambda font:checked_unicode(font,original_parser)
-    reader=PdfReader(io.BytesIO(data));page=reader.pages[page_number-1]
+    # Font extraction uses the original object numbers in data. Reuse only a
+    # page from that reader, never a writer clone with renumbered resources.
+    page=source_page if source_page is not None else PdfReader(io.BytesIO(data)).pages[page_number-1]
     fonts=page['/Resources'].get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     available={};CACHE.mkdir(parents=True,exist_ok=True)
     type3_groups={};restored_type3={}
@@ -283,9 +281,28 @@ def inspect_fonts(data,page_number,objects,mapped,stream):
         o['horizontalScale']=st.get('horizontalScale',100)
     return available
 
-from functools import lru_cache
-@lru_cache(maxsize=96)
+_spacing_cache = OrderedDict()
+MAX_SPACING_BYTES = 32 * 1024**2
+
 def spaced_font(path,spacing,word,size):
+    # Without tracking, the font program is independent of the point size.
+    # A count-only LRU used to keep up to 96 copies of a large CJK face.
+    if abs(spacing)+abs(word)<.00001:
+        spacing=word=0
+        size=1
+    key=(path,spacing,word,size)
+    if key in _spacing_cache:
+        _spacing_cache.move_to_end(key)
+        return _spacing_cache[key]
+    data=_build_spaced_font(*key)
+    if len(data)<=MAX_SPACING_BYTES:
+        _spacing_cache[key]=data
+        while len(_spacing_cache)>96 or sum(map(len,_spacing_cache.values()))>MAX_SPACING_BYTES:
+            _spacing_cache.popitem(last=False)
+    return data
+
+
+def _build_spaced_font(path,spacing,word,size):
     """Story ignores CSS letter-spacing. Adjust font advances before layout, not pixels after it."""
     import fitz
     blob=Path(path).read_bytes()
@@ -304,13 +321,5 @@ def spaced_font(path,spacing,word,size):
         advance=max(0,min(65535,round(advance+(delta if advance else 0)+(word/size*units if i==space else 0))))
         new.append(struct.pack('>Hh',advance,bearing))
     tables[b'hmtx']=b''.join(new);tables[b'hhea']=tables[b'hhea'][:34]+struct.pack('>H',count)+tables[b'hhea'][36:]
-    tables[b'head']=tables[b'head'][:8]+b'\0'*4+tables[b'head'][12:]
-    offset=12+16*n;directory=[];chunks=[];head=0
-    for tag,data in sorted(tables.items()):
-        directory.append(struct.pack('>4sIII',tag,checksum(data),offset,len(data)))
-        if tag==b'head':head=offset
-        padded=data+b'\0'*((-len(data))%4);chunks.append(padded);offset+=len(padded)
-    out=bytearray(blob[:12]+b''.join(directory)+b''.join(chunks))
-    struct.pack_into('>I',out,head+8,(0xb1b0afba-checksum(bytes(out)))&0xffffffff)
-    from font_sfnt import normalize
-    return normalize(bytes(out))
+    from font_sfnt import normalize,build
+    return normalize(build(blob[:4],tables))

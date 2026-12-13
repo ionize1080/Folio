@@ -123,8 +123,21 @@ def styled_story(m,result):
         raise ValueError('复杂字形的合成粗斜体尚未通过验证，请选择真实粗斜体字体')
     from font_match import load_font
     from font_similarity import fallback
-    from copy import deepcopy
+    from ligatures import LIGATURES, cluster
     mapped={g['start']:g for g in result['glyphs']};gs=[];offset=0;ri=0;runs=m.get('runs',[]);last=None
+    # Story can shape several logical letters into one positioned glyph.
+    # Expand only a proved, known cluster. Keep the shared origin so render()
+    # paints it once with the full logical text and separate caret offsets.
+    spans=[]
+    utf16=m['text'].encode('utf-16-le')
+    for glyph in result['glyphs']:
+        start,end=glyph['start'],glyph['end']
+        if end-start<2:continue
+        letters=utf16[2*start:2*end].decode('utf-16-le')
+        if letters in LIGATURES:
+            spans.append((start,letters))
+            for at in range(start+1,end):
+                mapped[at]=glyph
     for ch in m['text']:
         while ri<len(runs) and runs[ri]['end']<=offset:ri+=1
         style={**m,**(runs[ri] if ri<len(runs) and runs[ri]['start']<=offset else {})}
@@ -142,6 +155,13 @@ def styled_story(m,result):
         g={**g,'text':ch,'start':offset,'end':offset+len(ch.encode('utf-16-le'))//2,'originX':g.get('originX',g['x']),'size':size,'fontKey':key,
            'color':style.get('color',m['color']),'bold':bool(style.get('bold')),'italic':bool(style.get('italic')),'fontBold':face['fontBold'],'fontItalic':face['fontItalic'],'strokeWidth':style.get('strokeWidth',0),'rotation':0,'scale':style.get('horizontalScale',100)/100}
         gs.append(g);offset=g['end'];last=g
+    if spans:
+        indices={g['start']:i for i,g in enumerate(gs)}
+        for start,letters in spans:
+            i=indices[start]
+            face=load_font(gs[i]['fontKey'])
+            if not face or cluster(gs,i,face['coverage'])[1]!=letters:
+                raise ValueError('精排字位不完整')
     new={**m,'fastLayout':{'version':1,'text':m['text'],'glyphs':gs,'anchors':result.get('anchors',[])}}
     styled=render(new)
     return {**result,'fragment':styled['fragment'],'svg':styled['svg'],'glyphs':styled['glyphs']}

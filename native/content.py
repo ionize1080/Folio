@@ -125,16 +125,22 @@ def align_text_objects(page,stream,mapped,descriptions,decoded=None):
     remaining=iter(verified)
     return [{'type':d['type'],'at':None,'unmapped':True} if d['type']=='path' else next(remaining) for d in descriptions]
 
-def check_editable(page,descriptions,parsed=None):
+def check_editable(page,descriptions,parsed=None,*,artwork_only=False):
     try:
         stream,mapped=parsed if parsed is not None else map_objects(page)
         from text_advance import advances
-        safe=advances(page,stream)
-        try:decoded=decoded_texts(page,stream)
-        except Exception:decoded={}
-        if len(mapped)!=len(descriptions) or any(a['type']!=b['type'] for a,b in zip(mapped,descriptions)):
+        aligned=len(mapped)==len(descriptions) and all(a['type']==b['type'] for a,b in zip(mapped,descriptions))
+        if not artwork_only:
+            safe=advances(page,stream)
+        if not artwork_only or not aligned:
+            try:decoded=decoded_texts(page,stream)
+            except Exception:decoded={}
+        if not aligned:
             mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
         for position,(a,b) in enumerate(zip(mapped,descriptions)):
+            if artwork_only and a['type']=='text':
+                b['flowEditable']=b['editable']=False
+                continue
             if a['type']!='text' and a.get('semanticScopes'):
                 b['editable']=False;b['flowEditable']=False;b['reason']='此图形对象属于替代文字语义范围，保留原对象';continue
             if a.get('unmapped'):
@@ -147,6 +153,8 @@ def check_editable(page,descriptions,parsed=None):
             b['clipBounds']=a.get('clipBounds',())
             b['flowEditable']=bool((b['editable'] or b.get('simpleText')) and a['type']=='text' and None not in b['clipBounds'])
             if a['type']=='text':
+                if b.get('renderMode') in (4,5,6,7):
+                    b['editable']=False;b['flowEditable']=False;b['reason']='文字轮廓用于裁剪后续内容，保留原字形';continue
                 if a.get('complexGraphics'):
                     b['editable']=False;b['flowEditable']=False;b['reason']='此文字含透明度、混合或传递函数，保留原绘制状态';continue
                 source_text=decoded.get(a['at'])
@@ -279,7 +287,11 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         x[NameObject("/FolioLayerKind")]=NameObject("/OCR" if ocr_layer else "/Content")
         if ocr_layer:x[NameObject("/FolioOCRVersion")]=NumberObject(1)
         ref=writer._add_object(x)
-        resources=DictionaryObject(dict(page['/Resources']));page[NameObject('/Resources')]=resources
+        # Scanners sometimes omit even an empty resource dictionary on blank
+        # pages. Materialize it locally without changing inherited resources.
+        current=page.get('/Resources')
+        current=current.get_object() if hasattr(current,'get_object') else current
+        resources=DictionaryObject(dict(current or {}));page[NameObject('/Resources')]=resources
         old=resources.get('/XObject',{});old=old.get_object() if hasattr(old,'get_object') else old
         xs=DictionaryObject(dict(old));resources[NameObject('/XObject')]=xs
         j=1
@@ -314,7 +326,10 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 des=inspect(number);description=(des,check_editable(semantic_page,des,source_stream()))
             return description
         if flows:
-            desc,mapped=source_description()
+            # A new text box paints a separate Form. It has no original glyphs,
+            # MCIDs or ruby anchors to remap. Mixed batches still validate every
+            # source, and table growth and object edits request their own map.
+            desc,mapped=source_description() if any(f.get('sources') for f in flows) else ([],[])
             fonts_checked=False
             for flow in flows:
                 sources=flow.get('sources',[]);indices={e.get('index') for e in sources}
@@ -347,7 +362,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 model=flow.get('model') or {}
                 if model.get('text') and sources and not fonts_checked:
                     from font_match import inspect_fonts
-                    inspect_fonts(data,number,desc,mapped,source_stream()[0]);fonts_checked=True
+                    inspect_fonts(data,number,desc,mapped,source_stream()[0],source_page=reader.pages[number-1]);fonts_checked=True
                 if model.get('text') and any(desc[source['index']].get('fontResolution')=='metric-substitute' for source in sources):
                     styles=model.get('runs') or [model]
                     if any(style.get('fontResolution',model.get('fontResolution'))=='metric-substitute' for style in styles):
@@ -498,7 +513,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                             a,b,c,d0,e0,f=map(float,ar);A,B,C,D,E,F=ctm
                             ctm=[A*a+C*b,B*a+D*b,A*c+C*d0,B*c+D*d0,A*e0+C*f+E,B*e0+D*f+F]
                     from image_edit import operations as image_operations
-                    after[m['at']]=image_operations(writer,page,stream.operations[m['at']],e.get('matrix',d['matrix']),ctm,e.get('crop'),e.get('imageData'),e.get('imageFit','contain'),e.get('adjustments'),e.get('_previewImage'),e.get('_previewLimit'),e.get('perspective'),e.get('opacity',d.get('opacity',1)),e.get('blendMode',d.get('blendMode','Normal')))
+                    after[m['at']]=image_operations(writer,page,stream.operations[m['at']],e.get('matrix',d['matrix']),ctm,e.get('crop'),e.get('imageData'),e.get('imageFit','contain'),e.get('adjustments'),e.get('_previewImage'),e.get('_previewLimit'),e.get('perspective'),e.get('opacity',d.get('opacity',1)),e.get('blendMode',d.get('blendMode','Normal')),context=(stream.operations,m['at']))
                     omit.add(m['at']);continue
                 if m['type']=='text' and 'objectStyle' in e and not e.get('delete'):
                     from object_style import wrappers

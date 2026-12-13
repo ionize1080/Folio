@@ -1163,7 +1163,12 @@ function renderTree() {
       row.setAttribute("aria-selected", selected);
       if (kids) row.setAttribute("aria-expanded", !S.collapsed.has(n.id));
       row.title = n.title;
-      row.innerHTML = `<button class="toggle" tabindex="-1">${kids ? icon(S.collapsed.has(n.id) ? "disclose" : "chevron") : ""}</button><span class="bm">${icon("bookmark")}</span><span class="title"></span><span class="page">${n.target.page || "↗"}</span>`;
+      const collapsed = S.collapsed.has(n.id);
+      const disclosure = kids
+        ? `<button class="toggle" tabindex="-1" aria-label="${collapsed ? "展开" : "折叠"}" aria-expanded="${!collapsed}">${icon(collapsed ? "disclose" : "chevron")}</button>`
+        : '<span class="toggle" aria-hidden="true"></span>';
+      row.innerHTML = `${disclosure}<span class="bm">${icon("bookmark")}</span><span class="title"></span><span class="page"></span>`;
+      row.querySelector(".page").textContent = n.target.page || "↗";
       const title = row.querySelector(".title");
       title.textContent = n.title;
       title.style.color = n.color;
@@ -4272,7 +4277,7 @@ $("#tree").addEventListener("click", (e) => {
   const row = e.target.closest(".tree-row");
   if (!row) return;
   const id = row.dataset.id;
-  if (e.target.closest(".toggle")) {
+  if (e.target.closest("button.toggle")) {
     S.collapsed.has(id) ? S.collapsed.delete(id) : S.collapsed.add(id);
     rebuild();
     return;

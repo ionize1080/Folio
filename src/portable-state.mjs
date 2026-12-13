@@ -15,6 +15,7 @@ export async function digest(bytes) {
   return hashes.get(bytes);
 }
 export function fromBase64(text) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(text);
   return Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
 }
 export function toBase64(bytes) {

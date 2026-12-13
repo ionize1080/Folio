@@ -27,9 +27,13 @@ export function installFontTools(){
    if(!reset&&loadingMore)return;
    loadingMore=!reset;
    const current=++serial;if(reset){offset=0;fontList.replaceChildren();}q('[data-count]').textContent='正在查找…';
-   try{const r=await request('catalog',{query:q('[data-query]').value,offset,limit:100});if(closed||current!==serial)return;
+   try{const r=await request('catalog',{query:q('[data-query]').value,offset,limit:100,preferCJK:true});if(closed||current!==serial)return;
     addRows(r.fonts);offset+=r.fonts.length;total=r.total;q('[data-more]').hidden=offset>=total;q('[data-count]').textContent=total?`${total} 款字体`:'没有匹配的字体';if(selected)mark(selected);
-    if(first&&r.fonts.length){first=false;choose(r.fonts[0].id);}
+    if(first&&r.fonts.length){
+      first=false;
+      const bilingual=r.fonts.find(f=>/Noto Sans (SC|CJK SC)|Microsoft YaHei UI/i.test(f.family||f.name));
+      choose((bilingual||r.fonts[0]).id);
+    }
    }catch(e){if(!closed)q('[data-count]').textContent=e.message;}finally{loadingMore=false;}
   };
   const moreObserver=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting)&&!q('[data-more]').hidden&&!loadingMore)list(false);},{root:null,rootMargin:'120px'});

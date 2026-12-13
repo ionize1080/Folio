@@ -30,12 +30,20 @@ def inherited_ink_clips(clips, boxes):
     return result
 def clip_states(operations):
     matrix=(1,0,0,1,0,0);clips=();stack=[];path=[];pending=False;result={}
+    render_mode=0;text_clip=False
     def point(x,y):
         a,b,c,d,e,f=matrix
         return (a*float(x)+c*float(y)+e,b*float(x)+d*float(y)+f)
     for i,(args,op) in enumerate(operations):
-        if op==b'q':stack.append((matrix,clips))
-        elif op==b'Q':matrix,clips=stack.pop() if stack else ((1,0,0,1,0,0),())
+        if op==b'q':stack.append((matrix,clips,render_mode))
+        elif op==b'Q':matrix,clips,render_mode=stack.pop() if stack else ((1,0,0,1,0,0),(),0)
+        # ISO 32000-1 9.3.6. Glyph outlines accumulate until ET. Tr is
+        # graphics state, so a new BT does not restore the default mode.
+        elif op==b'Tr' and args:render_mode=int(args[0])
+        elif op==b'BT':text_clip=False
+        elif op in (b'Tj',b'TJ',b"'",b'"') and 4<=render_mode<=7:text_clip=True
+        elif op==b'ET' and text_clip:
+            clips=clips+(None,);text_clip=False
         elif op==b'cm':
             a,b,c,d,e,f=map(float,args);A,B,C,D,E,F=matrix
             matrix=(A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F)

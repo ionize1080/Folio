@@ -178,6 +178,12 @@ export function installFlowUI(ctx) {
       ignoreConflicts = false,
       noticeOpen = false;
     const warningSummary = document.createElement("button");
+    const fitText = document.createElement("button");
+    fitText.id = "pe-fit-text";
+    fitText.textContent = "缩放文字以适合框";
+    fitText.title = "保留框尺寸，按比例缩小整段字号，最多缩小一半";
+    fitText.hidden = true;
+    bar.querySelector("#pe-overflow").before(fitText);
     warningSummary.id = "pe-warning-summary";
     warningSummary.className = "pe-warning-summary";
     warningSummary.hidden = true;
@@ -232,6 +238,8 @@ export function installFlowUI(ctx) {
       bar.querySelector("#pe-overflow").hidden =
         !warning.frameOverset && !warning.pageClipped;
       bar.querySelector("#pe-overflow").textContent = "定位输入末尾";
+      fitText.hidden = !warning.frameOverset || !!model.frames || !!model.rotation ||
+        model.writingMode?.startsWith("vertical") || !model.text.trim();
       return warning;
     }
     function sizeInk(res) {
@@ -2676,6 +2684,7 @@ export function installFlowUI(ctx) {
       if (wasOpen) return false;
       fitPanels();
       next.panel.hidden = false;
+      next.panel.scrollTop = 0;
       next.trigger.setAttribute("aria-expanded", "true");
       activePanel = next;
       return true;
@@ -2742,6 +2751,29 @@ export function installFlowUI(ctx) {
       ignoreConflicts = e.target.checked;
       if (ignoreConflicts) noticeOpen = false;
       updateWarnings(preview, lastConflicts);
+    });
+    listen(fitText, "click", async () => {
+      if (!model || composing || closed || fitText.disabled) return;
+      const rev = revision, target = model;
+      fitText.disabled = true;
+      status("正在测量可用字号…");
+      try {
+        const {fitted} = await window.desktop.flowLayout({...snapshotModel(model), fitFrame:true});
+        if (closed || model !== target || rev !== revision || composing || !fitted) return;
+        remember();
+        model.size = fitted.size;
+        model.runs = fitted.runs;
+        model.layoutMode = "reflow";
+        delete model.fastLayout;
+        delete model.typingStyle;
+        showFields();
+        queue();
+        input.focus({preventScroll:true});
+      } catch (err) {
+        if (!closed && model === target && rev === revision) status(err.message, true);
+      } finally {
+        fitText.disabled = false;
+      }
     });
     listen(bar.querySelector("#pe-overflow"), "click", () => {
       if (!model) return;

@@ -3,7 +3,7 @@ import base64,io,math
 from pypdf import PdfReader
 from pypdf.generic import NameObject,DictionaryObject,FloatObject
 
-def operations(writer,page,original,matrix,ctm,crop,image_data=None,fit='contain',adjustments=None,preview_image=None,preview_limit=None,perspective=None,opacity=1,blend_mode='Normal'):
+def operations(writer,page,original,matrix,ctm,crop,image_data=None,fit='contain',adjustments=None,preview_image=None,preview_limit=None,perspective=None,opacity=1,blend_mode='Normal',context=None):
  def numbers(v,n):
   if not isinstance(v,list) or len(v)!=n or any(not isinstance(x,(int,float)) or not math.isfinite(x) for x in v):raise ValueError('图片参数无效')
   return list(map(float,v))
@@ -29,14 +29,23 @@ def operations(writer,page,original,matrix,ctm,crop,image_data=None,fit='contain
    adjusted=read_image(page,original,preview_image)
    if max(adjusted.size)>1200:raise ValueError('预览图片超过预算')
   else:
-   source=read_image(page,original,image_data);scale=1
+   source=read_image(page,original,image_data,context);scale=1
    if preview_limit:
     original_width=source.width;source.thumbnail((1200,1200));scale=source.width/original_width
    adjusted=process(source,adjustments or {},scale)
   if perspective:
    from image_geometry import rectify
    adjusted=rectify(adjusted,perspective)
-  if image_data:
+  # A stencil has no colour pixels (ISO 32000-1 8.9.6). For a uniform
+  # adjusted ink preserve the one-bit mask and scope the colour to this Do.
+  ink=None
+  if not (image_data or perspective or preview_image or preview_limit) and original[1]==b'Do' and page['/Resources']['/XObject'][original[0][0]].get_object().get('/ImageMask',False):
+   from PIL import ImageStat
+   mask=adjusted.getchannel('A') if 'A' in adjusted.getbands() else None
+   bounds=ImageStat.Stat(adjusted.convert('RGB'),mask=mask).extrema
+   if all(lo==hi for lo,hi in bounds):ink=[FloatObject(lo/255) for lo,_ in bounds]
+  if ink is not None:styling.append((ink,b'rg'))
+  elif image_data:
    buf=io.BytesIO();adjusted.save(buf,format='PNG');image_data=base64.b64encode(buf.getvalue()).decode()
   else:draw=add_image(writer,page,adjusted,original)
  if not image_data and not any(crop) and all(math.isclose(x,y,rel_tol=1e-6,abs_tol=1e-5) for x,y in zip(matrix,ctm)):

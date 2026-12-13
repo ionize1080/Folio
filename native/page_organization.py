@@ -126,21 +126,33 @@ def process(args):
         import fitz
         with fitz.open(stream=data,filetype='pdf') as doc:
             pages=marks.get('pages',list(range(1,len(doc)+1)))
-            for number in pages:
-                if type(number)!=int or not 1<=number<=len(doc):raise ValueError('标记页码无效')
-                p=doc[number-1];text=str(marks.get('text','{page}')).replace('{page}',str(number)).replace('{pages}',str(len(doc)))
+            if not isinstance(pages,list) or not pages or any(type(n)!=int or not 1<=n<=len(doc) for n in pages):
+                raise ValueError('标记页码无效')
+            start=marks.get('start',1);digits=marks.get('digits',6)
+            if type(start)!=int or not 0<=start<=999999999 or type(digits)!=int or not 1<=digits<=12:
+                raise ValueError('请检查编号起始值和位数')
+            alignment={'left':0,'center':1,'right':2}.get(marks.get('align','center'))
+            if alignment is None:raise ValueError('标记对齐方式无效')
+            for offset,number in enumerate(sorted(set(pages))):
+                p=doc[number-1]
+                text=(str(marks.get('text','{page}')).replace('{page}',str(number))
+                      .replace('{pages}',str(len(doc))).replace('{bates}',str(start+offset).zfill(digits)))
                 size=dimension(marks.get('size',12));margin=float(marks.get('margin',24));kind=marks.get('kind','footer')
                 if not math.isfinite(margin) or not 0<=margin<min(p.rect.width,p.rect.height)/2:raise ValueError('标记边距无效')
                 color=str(marks.get('color','#667085')).lstrip('#')
                 if len(color)!=6:raise ValueError('颜色须为 #RRGGBB')
                 rgb=tuple(int(color[j:j+2],16)/255 for j in (0,2,4))
-                if kind=='background':p.draw_rect(p.rect,color=None,fill=rgb,overlay=False)
+                if kind=='background':p.draw_rect(p.rect*p.derotation_matrix,color=None,fill=rgb,overlay=False)
                 else:
+                    if not text.strip():raise ValueError('请填写标记文字')
                     y=margin if kind=='header' else (p.rect.height/2-size if kind=='watermark' else p.rect.height-margin-size*1.5)
-                    rect=fitz.Rect(margin,y,p.rect.width-margin,y+size*2)
+                    rect=fitz.Rect(margin,y,p.rect.width-margin,min(p.rect.height,y+size*2))
+                    if y<0 or rect.is_empty:raise ValueError('标记文字放不下，请缩小字号或减少文字')
                     opacity=float(marks.get('opacity',.2 if kind=='watermark' else 1))
                     if not 0<=opacity<=1:raise ValueError('不透明度应为 0–1')
-                    remaining=p.insert_textbox(rect,text,fontsize=size,fontname='china-s' if any(ord(c)>255 for c in text) else 'helv',color=rgb,align=1,overlay=True,fill_opacity=opacity)
+                    # Place in the visible page's axes. MuPDF expects coordinates
+                    # before /Rotate and a counterclockwise text angle.
+                    remaining=p.insert_textbox(rect*p.derotation_matrix,text,fontsize=size,fontname='china-s' if any(ord(c)>255 for c in text) else 'helv',color=rgb,align=alignment,rotate=p.rotation,overlay=True,fill_opacity=opacity)
                     if remaining<0:raise ValueError('标记文字放不下，请缩小字号或减少文字')
             data=doc.tobytes(garbage=3,deflate=True)
     return {'bytes':base64.b64encode(data).decode(),'extension':'pdf','pageCount':len(order),'size':len(data)}

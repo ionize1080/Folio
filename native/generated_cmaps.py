@@ -46,7 +46,7 @@ def expand_ligatures(data):
     data=re.sub(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{4})>\s*$',interval,data)
     return re.sub(rb'(?m)^(\s*<[0-9a-fA-F]{1,4}>\s*)<([fF][bB]0[0-6])>\s*$',lambda m:m[1]+destination(int(m[2],16)),data)
 
-def repair(blob, generated=False):
+def repair(blob, generated=False, logical_text=''):
     import fitz
     with fitz.open(stream=blob,filetype='pdf') as doc:
         changed=False;seen=set()
@@ -60,5 +60,15 @@ def repair(blob, generated=False):
                 if ref in seen:continue
                 seen.add(ref);data=doc.xref_stream(ref);fixed=repair_map(data)
                 if generated:fixed=expand_ligatures(fixed)
+                # A shared hyphen glyph may invert to U+00AD after subsetting.
+                # For a generated fragment that contains only visible hyphens,
+                # fix the bfchar destination, never a source code or bfrange.
+                # A line-wide ActualText around this glyph duplicates part of
+                # the line in some readers. Mixed input keeps per-show handling.
+                if generated and '-' in logical_text and '\xad' not in logical_text:
+                    def visible_hyphens(block):
+                        return re.sub(rb'(?m)^([ \t]*<[0-9a-fA-F]{1,4}>[ \t]*)<00[aA][dD]>([ \t]*\r?)$',
+                                      rb'\g<1><002d>\2', block[0])
+                    fixed=re.sub(rb'(?s)\bbeginbfchar\b.*?\bendbfchar\b',visible_hyphens,fixed)
                 if fixed!=data:doc.update_stream(ref,fixed);changed=True
         return doc.tobytes(garbage=3,deflate=True) if changed else blob

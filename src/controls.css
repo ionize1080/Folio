@@ -40,6 +40,8 @@ body.dark select:not([multiple]):not([size]) {
 @supports (appearance:base-select) {
   body select:not([multiple]):not([size]),body select:not([multiple]):not([size])::picker(select){appearance:base-select;}
   body select:not([multiple]):not([size]){display:flex;background-image:none;padding-right:10px;align-items:center;justify-content:space-between;gap:6px;white-space:nowrap;}
+  body dialog select:not([multiple]):not([size]){position:relative;padding-inline-end:28px}
+  body dialog select::picker-icon{position:absolute;inset-inline-end:10px;top:calc(50% - 4px);pointer-events:none}
   body.dark select:not([multiple]):not([size]){background-image:none;}
   select::picker-icon{content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.6px 1.6px 0;transform:translateY(-2px) rotate(45deg);color:var(--muted);transition:transform .12s;flex:none;margin:0 3px 0 auto;}
   select:open::picker-icon{transform:translateY(2px) rotate(225deg);}

@@ -171,13 +171,25 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
     }
     const cancelled = () => Object.assign(Error('cancelled'), {name: 'RenderingCancelledException'});
 
+    const markRanks = new WeakMap();
     function marks() {
       if (!q('[data-marks]').checked) return undefined;
-      return {
+      const mark = {
         kind: q('[data-mark-kind]').value, text: q('[data-mark-text]').value,
         size: Number(q('[data-mark-size]').value), color: q('[data-mark-color]').value,
+        start: Number(q('[data-mark-start]').value), digits: Number(q('[data-mark-digits]').value),
+        margin: Number(q('[data-mark-margin]').value), align: q('[data-mark-align]').value,
+        opacity: Number(q('[data-mark-opacity]').value) / 100,
         pages: order.flatMap((o, i) => selected.has(o.key) ? [i + 1] : []),
       };
+      // Rank once per selection instead of searching the page list for every tile.
+      markRanks.set(mark, new Map(mark.pages.map((page, i) => [page, i])));
+      return mark;
+    }
+    function markText(mark, position) {
+      const rank = markRanks.get(mark).get(position);
+      const serial = String(mark.start + rank).padStart(Math.min(12, mark.digits), '0');
+      return mark.text.replaceAll('{page}', String(position)).replaceAll('{pages}', String(order.length)).replaceAll('{bates}', serial);
     }
     // Draws one organized page into a canvas whose longest side is `size` pixels.
     function compose(canvas, item, g, source, size, mark, position) {
@@ -192,7 +204,7 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
       ctx.rotate(rotation * Math.PI / 180);
       ctx.scale(scale, scale);
       ctx.translate(-w / 2, -h / 2);
-      const marked = mark?.pages.includes(position);
+      const marked = mark && markRanks.get(mark).has(position);
       if (marked && mark.kind === 'background') { ctx.fillStyle = mark.color; ctx.fillRect(0, 0, w, h); }
       if (source) {
         const b = source.bitmap;
@@ -203,12 +215,15 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
       }
       if (marked && mark.kind !== 'background') {
         ctx.fillStyle = mark.color;
-        ctx.globalAlpha = mark.kind === 'watermark' ? .2 : 1;
+        ctx.setTransform(scale, 0, 0, scale, 0, 0);
+        const width = turned ? h : w, height = turned ? w : h;
+        ctx.globalAlpha = mark.opacity;
         ctx.font = mark.size + 'px sans-serif';
-        ctx.textAlign = 'center';
+        ctx.textAlign = mark.align;
         ctx.textBaseline = 'top';
-        const y = mark.kind === 'header' ? 24 : mark.kind === 'watermark' ? h / 2 - mark.size : h - 24 - mark.size * 1.5;
-        ctx.fillText(mark.text.replaceAll('{page}', String(position)).replaceAll('{pages}', String(order.length)), w / 2, y, Math.max(1, w - 48));
+        const y = mark.kind === 'header' ? mark.margin : mark.kind === 'watermark' ? height / 2 - mark.size : height - mark.margin - mark.size * 1.5;
+        const x = mark.align === 'left' ? mark.margin : mark.align === 'right' ? width - mark.margin : width / 2;
+        ctx.fillText(markText(mark, position), x, y, Math.max(1, width - 2 * mark.margin));
       }
     }
 
@@ -217,9 +232,9 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
     const drawnOffscreen = new Set();
     let generation = 0;
     function signature(item, position, mark) {
-      const marked = mark?.pages.includes(position);
+      const marked = mark && markRanks.get(mark).has(position);
       return JSON.stringify([item.source, item.page, item.blank ? [item.width, item.height] : 0, item.rotation, item.size, item.resize, item.crop,
-        marked ? [mark.kind, mark.text, mark.size, mark.color, position, order.length] : 0]);
+        marked ? [mark.kind, markText(mark, position), mark.size, mark.color, mark.margin, mark.align, mark.opacity] : 0]);
     }
     function makeTile(item) {
       const el = document.createElement('div');
@@ -569,8 +584,25 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
     };
     q('[data-range-select]').onclick = selectRange;
     q('[data-range]').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); selectRange(); } };
-    for (const input of d.querySelectorAll('[data-marks],[data-mark-kind],[data-mark-text],[data-mark-size],[data-mark-color]'))
-      input.addEventListener(input.matches('[data-mark-text]') ? 'input' : 'change', () => { if (!busy) paint(); });
+    const markFields = q('[data-mark-fields]');
+    function updateMarkFields() {
+      const background = q('[data-mark-kind]').value === 'background';
+      markFields.querySelectorAll('[data-text-mark]').forEach(el => el.hidden = background);
+      q('[data-serial-fields]').hidden = background || !q('[data-mark-text]').value.includes('{bates}');
+      if (!busy) paint();
+    }
+    markFields.addEventListener('input', e => {
+      if (e.target.matches('[data-mark-kind]')) q('[data-mark-opacity]').value = e.target.value === 'watermark' ? 20 : 100;
+      updateMarkFields();
+    });
+    q('[data-add-serial]').onclick = () => {
+      const field = q('[data-mark-text]');
+      if (field.value === '{page} / {pages}') field.value = '{bates}';
+      else if (!field.value.includes('{bates}')) field.setRangeText('{bates}', field.selectionStart, field.selectionEnd, 'end');
+      q('[data-marks]').checked = true;
+      updateMarkFields();
+      field.focus();
+    };
 
     // Only one options popover open at a time; clicking elsewhere closes it.
     const popovers = [...d.querySelectorAll('.organizer-options')];
@@ -900,11 +932,23 @@ function template() {
       <label>裁剪边距 pt（左、上、右、下）<input data-crop value="0,0,0,0"></label>
       <button type="button" data-crop-apply>应用裁剪</button>
     </div></details>
-    <details class="organizer-options"><summary>页面标记</summary><div>
-      <label>类型<select data-mark-kind><option value="footer">页脚 / 页码</option><option value="header">页眉</option><option value="watermark">水印</option><option value="background">背景色</option></select></label>
-      <label>文字（{page} / {pages}）<input data-mark-text value="{page} / {pages}"></label>
-      <div class="form-grid"><label>字号<input data-mark-size type="number" value="12" min="1"></label><label>颜色<input data-mark-color type="color" value="#667085"></label></div>
+    <details class="organizer-options"><summary>页面标记</summary><div data-mark-fields>
       <label><input data-marks type="checkbox">输出时应用到选中页面</label>
+      <label>类型<select data-mark-kind><option value="footer">页脚 / 页码</option><option value="header">页眉</option><option value="watermark">水印</option><option value="background">背景色</option></select></label>
+      <label data-text-mark>文字（{page} / {pages}）<input data-mark-text value="{page} / {pages}"></label>
+      <button type="button" data-text-mark data-add-serial>插入贝茨编号</button>
+      <div class="form-grid" data-serial-fields hidden>
+        <label>起始编号<input data-mark-start type="number" min="0" max="999999999" value="1"></label>
+        <label>最少位数<input data-mark-digits type="number" min="1" max="12" value="6"></label>
+        <p class="hint">按选中页的输出顺序连续编号。可在 {bates} 前后添加文字。</p>
+      </div>
+      <div class="form-grid">
+        <label data-text-mark>对齐<select data-mark-align><option value="left">左对齐</option><option value="center" selected>居中</option><option value="right">右对齐</option></select></label>
+        <label data-text-mark>边距（pt）<input data-mark-margin type="number" min="0" value="24"></label>
+        <label data-text-mark>字号<input data-mark-size type="number" value="12" min="1"></label>
+        <label data-text-mark>不透明度 %<input data-mark-opacity type="number" min="0" max="100" value="100"></label>
+        <label>颜色<input data-mark-color type="color" value="#667085"></label>
+      </div>
     </div></details>
     <details class="organizer-options"><summary>拆分</summary><div>
       <label>每份页数<input data-split-size type="number" min="1" value="1"></label>

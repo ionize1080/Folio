@@ -1,6 +1,9 @@
 /* Startup and reading share the same palette and corner controls. */
+body:not(.has-document) #canvas-host {
+  background: radial-gradient(ellipse at 64% 12%,var(--accent-soft),transparent 68%),var(--panel2);
+}
 #welcome {
-  width: min(900px, 94%); margin: clamp(24px, 8vh, 104px) auto 0;
+  width: min(948px, 96%); margin: clamp(22px, 7vh, 94px) auto 0;
   padding: 0 18px 36px; text-align: left;
 }
 body:not(.has-document) .appbar[data-ribbon] > .doc-tab {
@@ -11,22 +14,24 @@ body:not(.has-document) .app-actions [data-action="find"],
 body:not(.has-document) .ribbon-home .toolgroup:not(:first-child),
 body:not(.has-document) .ribbon-home [data-doc],
 body.has-document .start-commands { display: none; }
+body:not(.has-document) main :is(.outline-panel,.inspector) > .panel-rail { display: none; }
 .start-commands { display: flex; gap: 4px; }
 .start-banner {
   display: flex; align-items: center; justify-content: space-between;
   position: relative; isolation: isolate; overflow: hidden;
-  background: linear-gradient(110deg, var(--panel) 15%, var(--accent-soft) 72%, var(--selected));
-  border: 1px solid var(--line); box-shadow: var(--shadow-1);
-  border-radius: var(--r-lg); min-height: clamp(216px, 29vh, 280px);
+  background: radial-gradient(ellipse 48% 128% at 81% 112%,var(--selected),transparent),var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 8px 32px color-mix(in srgb,var(--text) 5%,transparent);
+  border-radius: var(--r-xl); min-height: clamp(238px, 32vh, 310px);
 }
-.start-copy { padding: 30px clamp(20px, 4vw, 46px); }
-.start-art { position: absolute; z-index: -1; right: 1.5%; width: 43%; max-height: 98%; }
+.start-copy { padding: 30px clamp(22px, 4vw, 48px); }
+.start-art { position: absolute; z-index: -1; right: 1%; width: 47%; max-height: 100%; }
 #start-title {
-  color: var(--text); font: 700 clamp(30px, 4vw, 42px)/1.15 "Segoe UI Variable Display","Segoe UI",sans-serif;
+  color: var(--text); font: 720 clamp(32px, 4.4vw, 52px)/1.12 "Segoe UI Variable Display","Segoe UI",sans-serif;
   letter-spacing: -.045em; margin: 0;
 }
-#start-title span { color: var(--accent); font-weight: 520; }
-.start-copy p { margin: 12px 0 26px; line-height: 1.55; color: var(--muted); font-size: 14px; max-width: 380px; }
+#start-title span { color: var(--accent); font-weight: 510; }
+.start-copy p { margin: 14px 0 28px; line-height: 1.6; color: var(--muted); font-size: 15px; max-width: 370px; }
 .start-actions { display: flex; align-items: center; gap: 10px; }
 .start-actions button, .start-tools button {
   font-size: 14px; min-height: 42px; padding-inline: 16px; gap: 9px;
@@ -38,17 +43,23 @@ body.has-document .start-commands { display: none; }
 .start-actions button:not(.primary):hover, .start-tools button:hover {
   color: var(--accent); border-color: var(--selected-line); background: var(--hover);
 }
-.start-tools { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 16px 0 30px; }
-.start-tools button { min-height: 64px; border-color: var(--line); font-size: 13px; }
+.start-tools { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 12px; margin: 16px 0 36px; }
+.start-tools button {
+  min-height: 68px; border-color: var(--line); font-size: 14px; justify-content: flex-start;
+  padding-inline: clamp(10px,1.7vw,22px); gap: 12px; border-radius: var(--r-md); box-shadow: none;
+}
+.start-tools button i { flex: none; }
+.start-tools button:enabled:hover { background: var(--panel); border-color: var(--selected-line); box-shadow: var(--shadow-1); }
+.start-actions button.primary:enabled:hover { background: var(--accent-strong); }
 .start-tools i { display: grid; place-items: center; background: var(--accent-soft); color: var(--accent); width: 32px; height: 32px; border-radius: var(--r-sm); }
 .start-tools svg, .start-actions svg { width: 18px; height: 18px; }
 .start-tools button:nth-child(2) i { background: color-mix(in srgb,var(--ok) 12%,var(--panel)); color: var(--ok); }
 .start-tools button:nth-child(3) i { background: color-mix(in srgb,#8564eb 12%,var(--panel)); color: color-mix(in srgb,#9879ff 70%,var(--text)); }
 .start-tools button:nth-child(4) i { background: color-mix(in srgb,#eb9736 13%,var(--panel)); color: color-mix(in srgb,#f59622 72%,var(--text)); }
-.start-tips h2, .welcome-recents-head h2 { color: var(--text); font-size: 15px; margin: 0; font-weight: 620; }
+.start-tips h2, .welcome-recents-head h2 { color: var(--text); font-size: 17px; margin: 0; font-weight: 650; }
 .start-tips dl { display: grid; grid-template-columns: repeat(3,1fr); gap: 22px; margin: 10px 0 0; }
 .start-tips dl div { display: flex; align-items: center; justify-content: space-between; padding: 13px 0; border-top: 1px solid var(--line-strong); }
-.start-tips dt { font-size: 13px; color: var(--muted); }
+.start-tips dt { font-size: 14px; color: var(--muted); }
 .start-tips dd { display: flex; gap: 4px; margin: 0; white-space: nowrap; }
 .start-tips kbd { padding: 3px 7px; background: var(--panel); border-color: var(--line-strong); font-size: 12px; }
 #welcome-recents:not([hidden]) + .start-tips { display: none; }
@@ -158,7 +169,7 @@ body.has-document .appbar[data-ribbon] .ribbon-home .toolgroup:nth-last-child(2)
 
 /* A single surface for commands, separated from document switching and navigation. */
 body .appbar[data-ribbon] {
-  background: color-mix(in oklab, var(--panel2) 84%, var(--accent-soft));
+  background: linear-gradient(var(--panel) 42px, var(--panel2) 42px);
   border-bottom-color: var(--line-strong);
 }
 body .appbar[data-ribbon] .app-actions [data-action=find] {
@@ -171,7 +182,55 @@ body .ribbon-tab-row .command-trigger:hover { border-color: var(--selected-line)
 body .ribbon-tab-row .command-trigger, body .appbar[data-ribbon] .folio-ai-open:not([aria-pressed=true]):not([data-auto-approval=true]) {
   border: 1px solid var(--line); background: var(--panel); border-radius: var(--r-sm);
 }
-body .appbar .document-tab.active { background: var(--panel); border-color: var(--line); box-shadow: var(--shadow-1); }
+body .appbar .document-tab.active { background: var(--accent-soft); color: var(--text); border-color: var(--selected-line); box-shadow: none; }
+body .appbar .document-tab.active svg { color: var(--accent); }
+body .appbar .ribbon-tabs button[aria-selected=true]::before { background: transparent; box-shadow: none; }
+body .appbar .ribbon-tabs button[aria-selected=true]:focus-visible::before { box-shadow: inset 0 0 0 2px var(--accent); }
+body .appbar .ribbon-tabs button[aria-selected=true]::after { left: 16%; right: 16%; bottom: 0; height: 3px; }
+body .appbar .ribbon-tabs button[aria-selected=true] { font-weight: 680; }
+body .appbar[data-ribbon] .toolbar button:not(.primary):enabled:not([aria-pressed=true]) svg {
+  color: color-mix(in oklab, var(--text) 54%, var(--accent));
+}
+body .appbar .toolbar button:not(.primary):enabled:hover { color: var(--accent-strong); }
+body .outline-panel .sidebar-mode-tabs { padding: 3px; background: var(--panel2); border-radius: var(--r-md); }
+body .sidebar-mode-tabs button[aria-selected=true] { color: var(--text); background: var(--panel); box-shadow: var(--shadow-1); border-radius: var(--r-sm); }
+body .sidebar-mode-tabs button[aria-selected=true]::after { display: none; }
+body .sidebar-mode-tabs button[aria-selected=true] svg { color: var(--accent); }
+.outline-panel .sidebar-badge, .reading-statusbar, .tree-row .page { font-variant-numeric: tabular-nums; }
+body .outline-panel #tree .tree-row.selected { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+body .reading-statusbar { background: var(--panel); border-color: var(--line-strong); }
+body #modal:has(#anno-type) { width: min(548px, calc(100vw - 40px)); }
+body #modal:has(#meta-title) { width: min(624px, calc(100vw - 40px)); }
+body #modal:has(#meta-title) .form-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+body #modal #modal-body .form-grid > label:has(#anno-color) { display: grid; grid-template-columns: 1fr; gap: 6px; }
+body #modal #anno-color { width: 100%; height: 34px; padding: 4px 6px; border-radius: var(--r-sm); }
+body dialog :is(.hint, .eyebrow, .ft-count, .conversion-report) { font-size: 12px; line-height: 1.55; }
+body dialog :is(.form-grid, .document-tool-detail) label { font-size: 13px; line-height: 1.45; }
+body .document-tools [data-fields] [hidden], [data-mark-fields] [hidden] { display: none !important; }
+body .document-tools [data-fields] .dt-check { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; }
+body .document-tools [data-fields] .dt-check input { width: 18px; height: 18px; min-height: 0; }
+body .document-tools [data-fields] textarea { width: 100%; min-height: 72px; resize: vertical; }
+body .document-tools nav h4 { color: var(--muted); font-size: 12px; font-weight: 620; letter-spacing: .03em; }
+body .document-tools nav button[aria-pressed=true] { color: var(--accent-strong); background: var(--accent-soft); font-weight: 630; }
+body .document-tools .document-tool-detail h3 { font-size: 20px; font-weight: 650; margin: 0 0 6px; }
+.document-tools [data-summary] { max-width: 56ch; text-wrap: pretty; line-height: 1.65; }
+.document-tools [data-result] { overflow-wrap: anywhere; }
+.document-tools [data-fields] .hint, [data-serial-fields] .hint { grid-column: 1/-1; margin: 0; }
+[data-mark-fields] [data-add-serial] { color: var(--accent-strong); background: var(--accent-soft); }
+@media (max-width: 900px) {
+  .start-tools button { font-size: 13px; justify-content: center; }
+  .start-copy p { font-size: 14px; margin: 10px 0 18px; }
+}
+@media (max-height: 900px) {
+  body .appbar[data-ribbon] { background: linear-gradient(var(--panel) 29px, var(--panel2) 29px); }
+}
+@media (max-height: 610px) {
+  #welcome { margin-top: 12px; padding-bottom: 12px; }
+  .start-tools { margin-block: 10px 14px; }
+  .start-copy { padding-block: 14px; }
+  .start-tips dl { margin-top: 6px; }
+  .start-tips dl div { padding-block: 9px; }
+}
 body .appbar .document-tab.active .tab-close svg { color: var(--muted); }
 body .appbar .document-tab.active .tab-close:hover svg { color: var(--danger); }
 body .appbar[data-ribbon] > .toolbar { scrollbar-width: thin; }

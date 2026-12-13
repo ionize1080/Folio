@@ -21,7 +21,24 @@ def validate_dimensions(width, height):
     if width <= 0 or height <= 0 or width > 32768 or height > 32768 or width*height > MAX_PIXELS:
         raise ValueError("图像尺寸超过处理预算（1亿像素，边长32768）")
 
-def read_image(page, original, image_data=None):
+def stencil_ink(context):
+    """Resolve the nonstroking device colour at this Do, respecting q/Q."""
+    if context is None:raise ValueError('无法确定模板图像的填充颜色')
+    operations,at=context
+    ink=b'0 g';stack=[]
+    for i,(args,op) in enumerate(operations):
+        if i>=at:break
+        if op==b'q':stack.append(ink)
+        elif op==b'Q':ink=stack.pop() if stack else None
+        elif op in (b'cs',b'scn',b'sc'):ink=None
+        elif op in (b'g',b'rg',b'k'):
+            if len(args)!={b'g':1,b'rg':3,b'k':4}[op] or not all(math.isfinite(float(v)) for v in args):
+                raise ValueError('无法确定模板图像的填充颜色')
+            ink=' '.join(f'{min(1,max(0,float(v))):.8f}' for v in args).encode()+b' '+op
+    if ink is None:raise ValueError('无法确定模板图像的填充颜色')
+    return ink
+
+def read_image(page, original, image_data=None, context=None):
     if image_data:
         data = base64.b64decode(image_data,validate=True)
         if len(data)>32*1024**2: raise ValueError('替换图片限 32 MB')
@@ -38,8 +55,9 @@ def read_image(page, original, image_data=None):
         obj = page['/Resources']['/XObject'][name].get_object()
         if obj.get('/Subtype') != '/Image': raise ValueError('请选择直接图片对象')
         validate_dimensions(int(obj['/Width']),int(obj['/Height']))
+        stencil=bool(obj.get('/ImageMask',False))
         try:
-            if str(obj.get('/ColorSpace'))!='/DeviceRGB' or any(k in obj for k in ('/Decode','/SMask','/Mask','/SMaskInData')) or '/JPXDecode' in str(obj.get('/Filter')):
+            if stencil or str(obj.get('/ColorSpace'))!='/DeviceRGB' or any(k in obj for k in ('/Decode','/SMask','/Mask','/SMaskInData')) or '/JPXDecode' in str(obj.get('/Filter')):
                 raise ValueError('Resolve PDF color spaces, Decode and masks with the PDF engine')
             image = page.images[str(name)].image
         except Exception:
@@ -53,7 +71,8 @@ def read_image(page, original, image_data=None):
             if iw>32768 or ih>32768:raise ValueError('图片边长超过处理预算')
             writer=PdfWriter();single=writer.add_blank_page(width=iw,height=ih)
             single[N('/Resources')]=D({N('/XObject'):D({N('/Image'):writer._add_object(obj.clone(writer))})})
-            content=DecodedStreamObject();content.set_data(f'{iw} 0 0 {ih} 0 0 cm /Image Do'.encode());single[N('/Contents')]=writer._add_object(content)
+            ink=stencil_ink(context)+b' ' if stencil else b''
+            content=DecodedStreamObject();content.set_data(ink+f'{iw} 0 0 {ih} 0 0 cm /Image Do'.encode());single[N('/Contents')]=writer._add_object(content)
             buffer=io.BytesIO();writer.write(buffer)
             with fitz.open(stream=buffer.getvalue(),filetype='pdf') as doc:
                 pix=doc[0].get_pixmap(alpha=True)
@@ -170,7 +189,7 @@ def source_image(args):
         return read_image(None,None,args['imageData'])
     page,stream,at=source_object(args)
     original=stream.operations[at]
-    return read_image(page,original,args.get('imageData'))
+    return read_image(page,original,args.get('imageData'),(stream.operations,at))
 
 
 def replace_pixels(args):

@@ -149,6 +149,37 @@ def styled_html(m):
     return ''.join('<p id="p%d">%s</p>'%(i,p) for i,p in enumerate(paragraphs)),''.join(css),archive,fallback,spacing_limited,fallback_details
 
 
+def fit_frame(model):
+    """Find a measured, non-clipping scale without modifying the supplied model."""
+    m = validate(model)
+    if not m['text'].strip() or m.get('frames') or m.get('rotation') or str(m.get('writingMode','')).startswith('vertical'):
+        raise ValueError('请先选择单个横排文本框')
+    runs = m.get('runs') or []
+    sizes = [m['size']] + [number(run['size'],4,150) for run in runs if 'size' in run]
+    # Bound the work and avoid reducing an already small font below 4 pt.
+    low, high = max(50, math.ceil(400/min(sizes))), 100
+    best = None
+    while low <= high:
+        percent = (low + high) // 2
+        def scaled(size):
+            return round(size * percent / 100, 3)
+        trial = {**m, 'layoutMode':'reflow', 'size':scaled(m['size']), 'allowOverflow':True,
+                 'runs':[{**run, 'size':scaled(run['size'])} if 'size' in run else run for run in runs]}
+        trial.pop('fastLayout',None)
+        res = layout(trial)
+        fits = res.get('mappingComplete') and not (res.get('frameOverset') or res.get('overflow')) and all(
+            g['x'] >= -.5 and g['y'] >= -.5 and g['x']+g['w'] <= m['pageWidth']+.5 and
+            g['y']+g['h'] <= m['pageHeight']+.5 for g in res['glyphs'])
+        if fits:
+            best = res
+            best['fitted'] = {'percent':percent, 'size':trial['size'], 'runs':trial['runs']}
+            low = percent + 1
+        else:
+            high = percent - 1
+    if best is None:raise ValueError('无法在当前框内完整显示，请扩大文本框或精简文字')
+    return best
+
+
 def layout(model):
     import fitz
     started = time.perf_counter()
@@ -238,7 +269,7 @@ def layout(model):
         page.set_mediabox(original_box)
         from font_metrics import subset_fonts
         subset_fonts(doc)
-        blob = repair(doc.tobytes(garbage=3, deflate=True),generated=True)
+        blob = repair(doc.tobytes(garbage=3, deflate=True),generated=True,logical_text=text)
         if map_ok:
             from text_semantics import mark_shows
             blob=mark_shows(blob,text)

@@ -1,7 +1,7 @@
 """Wrap raw CFF into OpenType without substituting outlines or advances.
 Chromium FontFace accepts sfnt/WOFF; PDF standard fonts may be raw CFF.
 """
-import io,sys
+import io,math,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'vendor'))
 def read_cff(blob):
@@ -13,6 +13,18 @@ def read_cff(blob):
         top.charset=CharsetConverter()._read(top,0)
     if not top.charset:raise ValueError('CFF 字体缺少可核验的字符顺序')
     return cff,top
+
+def cff_units(matrix):
+    """Recover integral em units only for an unshifted, uniform FontMatrix."""
+    if len(matrix)==6 and all(math.isfinite(v) for v in matrix):
+        sx,b,c,sy,x,y=matrix
+        if sx==sy and 1/16385 < sx < 1/15 and not (b or c or x or y):
+            units=round(1/sx)
+            # Decimal CFF operands can round 1/2048 to 0.00048828099.
+            if 16<=units<=16384 and abs(sx*units-1)<=1e-5:
+                return units
+    raise ValueError('此 CFF 字体采用非常规坐标单位')
+
 
 def opentype(blob,mapping=None):
     if blob[:4] in (b'OTTO',b'\0\1\0\0',b'true'):
@@ -53,19 +65,20 @@ def opentype(blob,mapping=None):
     for cp,gid in source.items():
         if 0<gid<len(order):cmap[cp]=order[gid]
     if not cmap:raise ValueError('字体缺少可核验的 Unicode 映射')
-    matrix=top.FontMatrix
-    if any(abs(a-b)>1e-8 for a,b in zip(matrix,[.001,0,0,.001,0,0])):raise ValueError('此 CFF 字体采用非常规坐标单位')
+    units=cff_units(top.FontMatrix)
+    if units!=1000 and any('FontMatrix' in fd.rawDict for fd in getattr(top,'FDArray',[])):
+        raise ValueError('此 CFF 字体包含独立的字形变换')
     metrics={}
     for name in order:
         old=top.CharStrings[name];pen=BoundsPen(None);old.draw(pen);width=round(old.width)
         metrics[name]=(width,round(pen.bounds[0]) if pen.bounds else 0)
     bold=bool(face.flags.get('bold'));italic=bool(face.flags.get('italic'));name=face.name
-    fb=FontBuilder(1000,isTTF=False);fb.setupGlyphOrder(order);fb.setupCharacterMap(cmap);fb.setupHorizontalMetrics(metrics)
-    ascent=round(face.ascender*1000);descent=round(face.descender*1000)
+    fb=FontBuilder(units,isTTF=False);fb.setupGlyphOrder(order);fb.setupCharacterMap(cmap);fb.setupHorizontalMetrics(metrics)
+    ascent=round(face.ascender*units);descent=round(face.descender*units)
     fb.setupHorizontalHeader(ascent=ascent,descent=descent)
     ps='FolioFast-'+''.join(c for c in name if c.isalnum())[:45]
     fb.setupNameTable({'familyName':name,'styleName':('Bold' if bold else '')+(' Italic' if italic else '') or 'Regular','uniqueFontIdentifier':ps,'fullName':name,'psName':ps})
-    fb.setupOS2(sTypoAscender=ascent,sTypoDescender=descent,usWinAscent=max(1000,ascent),usWinDescent=max(250,-descent),usWeightClass=700 if bold else 400,fsSelection=(32 if bold else 0)|(1 if italic else 0)|(64 if not bold and not italic else 0))
+    fb.setupOS2(sTypoAscender=ascent,sTypoDescender=descent,usWinAscent=max(units,ascent),usWinDescent=max(units//4,-descent),usWeightClass=700 if bold else 400,fsSelection=(32 if bold else 0)|(1 if italic else 0)|(64 if not bold and not italic else 0))
     fb.setupPost(italicAngle=-12 if italic else 0)
     # Preserve the original CharStrings, hints, FDSelect, FDArray and all local
     # and global subroutines. CID is mapped via charset, never treated as GID.
