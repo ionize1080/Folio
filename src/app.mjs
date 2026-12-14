@@ -691,6 +691,8 @@ async function loadPDF(
     const labels = pdf.getPageLabels().catch(() => null);
     // The initial layout and destination matter only when following the PDF's view.
     const initialLayout = restoreView ? null : pdf.getPageLayout().catch(() => null);
+    const initialMode = restoreView ? null : pdf.getPageMode().catch(() => null);
+    const initialPrefs = pdf.getViewerPreferences().catch(() => null);
     const initialAction = restoreView ? null : pdf.getOpenAction().catch(() => null);
     void releaseSource(S.bytes);
     documentSession.replace();
@@ -761,6 +763,10 @@ async function loadPDF(
     $("#page-number").max = info.pageCount;
     $("#welcome").hidden = true;
     S.labels = await labels;
+    S.viewerPreferences = await initialPrefs;
+    if (S.viewerPreferences?.DisplayDocTitle && info.metadata?.title) {
+      $("#doc-name").title = `${info.metadata.title} (${name})`;
+    }
     S.fingerprint = pdf.fingerprints[0];
     S.baseline = stateKey();
     if (restoredState)
@@ -799,6 +805,9 @@ async function loadPDF(
             TwoPageLeft: "two",
             TwoPageRight: "two",
           }[initial] || surface.layout;
+      const mode = await initialMode;
+      if (mode === "UseThumbs") thumbnailSidebar?.setMode("thumbnails");
+      else if (mode === "UseOutlines") thumbnailSidebar?.setMode("bookmarks");
       await renderPage();
       const open = await initialAction;
       if (open?.dest) {
@@ -1493,7 +1502,26 @@ async function renderPage(target = null) {
   return surface.refresh();
 }
 async function goPage(page) {
-  return surface.go(page);
+  let target = page;
+  if (typeof page === "string") {
+    const trimmed = page.trim();
+    if (/^\d+$/.test(trimmed)) {
+      target = Number(trimmed);
+    } else if (trimmed && Array.isArray(S.labels) && S.labels.length) {
+      let idx = S.labels.indexOf(trimmed);
+      if (idx < 0) {
+        const lower = trimmed.toLowerCase();
+        idx = S.labels.findIndex((l) => String(l || "").toLowerCase() === lower);
+      }
+      if (idx >= 0) target = idx + 1;
+      else {
+        $("#page-number").value = S.page;
+        toast("未找到匹配的页码或页标签");
+        return;
+      }
+    }
+  }
+  return surface.go(target);
 }
 function visiblePdfPoint() {
   return surface.point();
@@ -5475,7 +5503,7 @@ thumbnailSidebar = installThumbnailSidebar({
 
 // ── Global Command Palette (Ctrl+Shift+P) ──
 installCommandPalette({
-  S, actions, guarded, settings, goPage,
+  S, actions, guarded, settings, goPage, openUtility: aiUI.openUtility,
   async goBookmark(node) {
     if (!node.target.page) return jump(node);
     selectNode(node.id);

@@ -192,7 +192,7 @@ export function installAI({
   const uiImage=installImageTools(uiContext);
   const enqueueUI=fn=>{const work=queue.then(fn);queue=work.catch(()=>{});return work;};
   installGraphicsUI({...uiContext,imageTool:a=>a.action==='generate_new'?uiImage(a):enqueueUI(()=>uiImage(a)),vectorTool:a=>enqueueUI(()=>vectorTool(a,uiContext,Infinity)),applyContent:(edits,ocr)=>{const revision=rev();return enqueueUI(()=>{if(rev()!==revision)throw Error('文档已变化，请刷新');return applyContent(edits,ocr);});}});
-  const documentUtilities=installDocumentUtilities({S,exportPDF,session,writeFile});
+  const documentUtilities=installDocumentUtilities({S,exportPDF,session,writeFile,goPage:p=>surface.go(p)});
   installPageOrganizer({S,session,run:documentUtilities,exportPDF,replaceDocument});
   const studio=installCreativeTools({...uiContext,writeFile,exportPDF});
   installCreativeUI({S,surface,rev,studio,run:a=>enqueueUI(()=>studio(a))});
@@ -606,6 +606,7 @@ export function installAI({
     }
   });
   return {
+    openUtility: documentUtilities.open,
     getSettings: () => ({
       auto,
       display: displayMode,

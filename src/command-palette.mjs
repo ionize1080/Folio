@@ -3,11 +3,22 @@ import { t } from "./i18n.mjs";
 
 // A bounded projection keeps even a six-figure outline out of the DOM.
 // All labels, including bookmark titles, are inserted as text below.
-export function navigationMatches(query, nodes, pageCount, limit = 60) {
+export function navigationMatches(query, nodes, pageCount, limit = 60, labels = null) {
   const input = query.trim();
   if (/^[0-9]+$/.test(input)) {
     const page = Number(input);
     return page >= 1 && page <= pageCount ? [{ page }] : [];
+  }
+  if (input.startsWith(":")) {
+    const needle = input.slice(1).trim().toLowerCase();
+    if (!needle || !Array.isArray(labels) || !labels.length) return [];
+    const hits = [];
+    for (let i = 0; i < Math.min(labels.length, pageCount); i++) {
+      const lbl = String(labels[i] || "");
+      if (lbl && lbl.toLowerCase() === needle) hits.push({ page: i + 1, label: lbl });
+      if (hits.length >= limit) break;
+    }
+    return hits;
   }
   if (!input.startsWith("#")) return null;
   const words = input.slice(1).toLowerCase().split(/\s+/).filter(Boolean);
@@ -22,7 +33,7 @@ export function navigationMatches(query, nodes, pageCount, limit = 60) {
   return matches;
 }
 
-export function installCommandPalette({ S, actions, guarded, goPage, goBookmark, settings }) {
+export function installCommandPalette({ S, actions, guarded, goPage, goBookmark, settings, openUtility }) {
   let dialog = null;
 
   function collectCommands() {
@@ -58,6 +69,8 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("print", "打印 / 小册子 / 多页讲义", "文件", clickEl("#print-document"), { shortcut: "Ctrl+P", doc: true, symbol: "print", keywords: "print booklet nup" });
     add("find", "全文搜索", "阅读", () => actions.find?.(), { shortcut: "Ctrl+F", doc: true, symbol: "search", keywords: "find search text" });
     add("goto", "跳转到指定页", "阅读", () => actions.goto?.(), { shortcut: "Ctrl+Shift+N", doc: true, symbol: "page-target", keywords: "goto page jump" });
+    add("view-back", "返回上一视图", "阅读", () => actions.back?.(), { shortcut: "Alt+Left", doc: true, symbol: "back", keywords: "back history previous view" });
+    add("view-forward", "前进下一视图", "阅读", () => actions.forward?.(), { shortcut: "Alt+Right", doc: true, symbol: "chevron-right", keywords: "forward history next view" });
     add("toggle-thumbnails", "页面缩略图", "阅读", () => actions["toggle-thumbnails"]?.(), { shortcut: "Ctrl+T", symbol: "thumbs", keywords: "thumbnails sidebar pages preview" });
     add("toggle-bookmarks", "切换书签侧栏", "阅读", () => actions["toggle-bookmarks"]?.(), { shortcut: "Ctrl+B", symbol: "bookmark", keywords: "sidebar outline" });
     add("toggle-inspector", "切换属性侧栏", "阅读", () => actions["toggle-inspector"]?.(), { shortcut: "Ctrl+`", symbol: "sidebar-right", keywords: "inspector properties" });
@@ -96,6 +109,15 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("export-word", "导出 Word (DOCX)", "导出", clickEl("#export-word"), { doc: true, symbol: "word", keywords: "word docx convert" });
     add("export-excel", "导出 Excel (XLSX)", "导出", clickEl("#export-excel"), { doc: true, symbol: "excel", keywords: "excel xlsx table" });
     add("document-utilities", "文档工具（压缩 / 加密 / PDF/A / 表单）", "工具", clickEl("#document-utilities"), { doc: true, symbol: "file", keywords: "compress encrypt pdfa pdfx form" });
+    if (openUtility) {
+      add("redact", "密文涂黑与脱敏", "保护", () => openUtility("redact"), { doc: true, symbol: "redact", keywords: "redact sanitize pii mask privacy" });
+      add("attachments", "PDF 附件与关联文件管理", "文档", () => openUtility("attachments"), { doc: true, symbol: "paperclip", keywords: "attachments embedded files af" });
+      add("page-labels", "编排逻辑页码标签", "文档", () => openUtility("page-labels"), { doc: true, symbol: "tag", keywords: "page labels roman numbering" });
+      add("viewer-preferences", "设置文档初始视图", "文档", () => openUtility("viewer-preferences"), { doc: true, symbol: "layout", keywords: "viewer preferences initial view layout direction r2l" });
+      add("annotations-report", "批注汇总与导出", "阅读", () => openUtility("annotations-report"), { doc: true, symbol: "chat", keywords: "annotations comments summary export markdown csv" });
+      add("signatures", "检查数字签名与 ByteRange", "保护", () => openUtility("signatures"), { doc: true, symbol: "signature", keywords: "digital signature verify byterange" });
+      add("flatten", "拼合表单与批注", "工具", () => openUtility("flatten"), { doc: true, symbol: "flatten", keywords: "flatten bake forms annotations" });
+    }
     add("decrypt", "导出无密码副本", "工具", () => actions.decrypt?.(), { symbol: "unlock", keywords: "decrypt password unlock" });
     add("photo-studio", "图像创作工作室", "创作", clickEl("#photo-studio"), { symbol: "brush", keywords: "photo studio image layer" });
     add("vector-studio", "矢量创作工作室", "创作", clickEl("#vector-studio"), { symbol: "nodes", keywords: "vector svg studio" });
@@ -103,7 +125,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("settings", "偏好设置", "设置", () => actions.settings?.(), { shortcut: "Ctrl+K", symbol: "settings", keywords: "settings preferences" });
     add("shortcuts", "自定义快捷键", "设置", () => actions.shortcuts?.(), { symbol: "sliders", keywords: "shortcuts keybindings" });
 
-    const desktopOnly = new Set(["print", "office-import", "web-pdf", "font-tools", "ai", "document-assembly", "photo-studio", "vector-studio", "save-project", "export-word", "export-excel", "document-utilities", "page-organizer", "insert-blank-page"]);
+    const desktopOnly = new Set(["print", "office-import", "web-pdf", "font-tools", "ai", "document-assembly", "photo-studio", "vector-studio", "save-project", "export-word", "export-excel", "document-utilities", "page-organizer", "insert-blank-page", "redact", "attachments", "page-labels", "viewer-preferences", "annotations-report", "signatures", "flatten"]);
     return items.filter(item => (!item.doc || S.pdf) && (!desktopOnly.has(item.id) || window.desktop?.aiOpen)
       && (item.id !== "focus-reading" || !document.querySelector('[data-action="focus-reading"]').hidden));
   }
@@ -136,11 +158,11 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     }
     function render() {
       const query = input.value.trim().toLowerCase();
-      const navigation = S.pdf ? navigationMatches(query, S.nodes, S.info.pageCount, 61) : null;
+      const navigation = S.pdf ? navigationMatches(query, S.nodes, S.info.pageCount, 61, S.labels) : null;
       if (navigation) {
-        matches = navigation.slice(0, 60).map(({ page, node }) => ({
+        matches = navigation.slice(0, 60).map(({ page, node, label }) => ({
           symbol: node ? "bookmark" : "page-target",
-          label: node ? node.title : t("转到第 {0} 页", [page]),
+          label: node ? node.title : label ? `${t("转到第 {0} 页", [page])} (${label})` : t("转到第 {0} 页", [page]),
           group: node ? "p. " + page : t("阅读"),
           run: () => node ? goBookmark(node) : goPage(page),
         }));

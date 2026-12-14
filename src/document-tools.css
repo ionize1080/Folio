@@ -299,3 +299,16 @@
   .tool-library-grid > section:nth-child(7):last-child h3 { grid-column: 1 / -1; }
 }
 .tool-library-search input:focus-visible { outline: 1px solid var(--accent); outline-offset: 0; }
+.document-tools .dt-check-group{display:flex;flex-direction:column;gap:6px;margin:8px 0;}
+.document-tools .dt-inline-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0;}
+.document-tools .dt-inline-actions input[type=search]{flex:1 1 180px;min-width:140px;}
+.document-tools .dt-list{list-style:none;padding:0;margin:8px 0;display:flex;flex-direction:column;gap:6px;}
+.document-tools .dt-list li{padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);font-size:12.5px;overflow-wrap:anywhere;}
+.document-tools .dt-list li p{margin:4px 0 0;white-space:pre-wrap;}
+.document-tools .dt-list li small{display:block;margin-top:2px;color:var(--muted);font-size:11.5px;}
+.document-tools .dt-att-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;}
+.document-tools .dt-annot-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.document-tools .dt-ranges{display:flex;flex-direction:column;gap:6px;margin:8px 0;}
+.document-tools .dt-range-row{display:grid;grid-template-columns:68px minmax(110px,1.2fr) minmax(80px,1fr) 68px auto;gap:6px;align-items:center;}
+.document-tools .dt-range-row input,.document-tools .dt-range-row select{min-width:0;width:100%;}
+.document-tools .dt-add-attachment{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);}

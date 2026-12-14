@@ -6,13 +6,23 @@ def form_fields(doc):
  for i,page in enumerate(doc):
   for w in page.widgets() or []:
    check=w.field_type==fitz.PDF_WIDGET_TYPE_CHECKBOX
+   choice=w.field_type in (fitz.PDF_WIDGET_TYPE_COMBOBOX,fitz.PDF_WIDGET_TYPE_LISTBOX)
+   radio=w.field_type==fitz.PDF_WIDGET_TYPE_RADIOBUTTON
    flags=w.field_flags or 0
    protected=flags & fitz.PDF_FIELD_IS_READ_ONLY or w.field_type==fitz.PDF_WIDGET_TYPE_TEXT and flags & fitz.PDF_TX_FIELD_IS_PASSWORD
+   choices=[]
+   if choice and w.choice_values:
+    for item in w.choice_values:
+     choices.append(item[0] if isinstance(item,(list,tuple)) and item else str(item))
+   elif radio:
+    states=(w.button_states() or {}).get('normal') or []
+    choices=[s for s in states if s!='Off']
    yield {'page':i+1,'name':w.field_name,'type':w.field_type_string,'rect':list(w.rect),
           'value':None if protected and flags & fitz.PDF_TX_FIELD_IS_PASSWORD else w.field_value,
-          'editable':bool(w.field_name and not protected and (check or w.field_type==fitz.PDF_WIDGET_TYPE_TEXT)),
+          'editable':bool(w.field_name and not protected and (check or choice or radio or w.field_type==fitz.PDF_WIDGET_TYPE_TEXT)),
           'checkbox':check,'checked':check and w.field_value not in (None,'Off',False,''),
-          'multiline':not check and bool(flags & fitz.PDF_TX_FIELD_IS_MULTILINE),'maxLength':w.text_maxlen or 0}
+          'choice':choice,'radio':radio,'options':choices,
+          'multiline':not check and not choice and not radio and bool(flags & fitz.PDF_TX_FIELD_IS_MULTILINE),'maxLength':w.text_maxlen or 0}
 
 def match_form_cjk(page,widget,value):
  # MuPDF may choose UniJIS for all Han characters when generating /AP,
@@ -83,6 +93,9 @@ def process(args):
  if action=='organize-pages':
   from page_organization import process as organize
   return organize(args)
+ if action in ('page-labels','viewer-preferences','attachments','redact','signatures','annotations-report','flatten'):
+  from pdf_standards import page_labels,viewer_preferences,attachments,redact,signatures,annotations_report,flatten
+  return {'page-labels':page_labels,'viewer-preferences':viewer_preferences,'attachments':attachments,'redact':redact,'signatures':signatures,'annotations-report':annotations_report,'flatten':flatten}[action](args)
  if action in ('layers','tags','render-page'):
   from pdf_structure import layers,tags,render
   return {'layers':layers,'tags':tags,'render-page':render}[action](args)
@@ -109,7 +122,10 @@ def process(args):
  if action in ('inspect','metadata','linearize','compress','encrypt'):
   with pikepdf.open(args['input'],password=options.get('password','')) as pdf:
    info={'pages':len(pdf.pages),'metadata':{str(k).lstrip('/'):str(v) for k,v in pdf.docinfo.items()},'encrypted':pdf.is_encrypted,'linearized':pdf.is_linearized}
-   if action=='inspect':return info
+   if action=='inspect':
+    from pdf_standards import document_health
+    info['standards']=document_health(args['input'],options.get('password',''))
+    return info
    if action=='metadata':
     fields=options.get('fields',{})
     if not isinstance(fields,dict) or len(fields)>200:raise ValueError('元数据字段无效')
@@ -179,6 +195,12 @@ def process(args):
       elif w.field_type==fitz.PDF_WIDGET_TYPE_TEXT and not flags & fitz.PDF_TX_FIELD_IS_PASSWORD:
        if not isinstance(value,str) or w.text_maxlen and len(value)>w.text_maxlen:raise ValueError('字段内容无效或过长')
        w.field_value=value;w.update();match_form_cjk(page,w,value)
+      elif w.field_type in (fitz.PDF_WIDGET_TYPE_COMBOBOX,fitz.PDF_WIDGET_TYPE_LISTBOX):
+       if not isinstance(value,str):raise ValueError('下拉框字段值无效')
+       w.field_value=value;w.update();match_form_cjk(page,w,value)
+      elif w.field_type==fitz.PDF_WIDGET_TYPE_RADIOBUTTON:
+       if not isinstance(value,str):raise ValueError('单选框字段值无效')
+       w.field_value=value;w.update()
       else:raise ValueError('此字段类型暂不支持填写')
       found.add(name)
     if set(fields)-found:raise ValueError('表单字段不存在: '+', '.join(set(fields)-found))

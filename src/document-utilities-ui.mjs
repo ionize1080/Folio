@@ -3,9 +3,20 @@ import { icon } from "./icons.mjs";
 import { pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
 import {structureFields,structureOptions,structureResult} from './structure-controls.mjs';
+import {
+  collectRedactOptions,
+  isStandardsReadAction,
+  standardsFields,
+  standardsOptions,
+  standardsResult,
+} from "./standards-controls.mjs";
 const actions = [
   ["文档", "inspect", "文档信息", "file"],
   ["文档", "metadata", "属性与元数据", "settings"],
+  ["文档", "page-labels", "页码标签", "tag"],
+  ["文档", "viewer-preferences", "初始视图", "layout"],
+  ["文档", "attachments", "附件管理", "paperclip"],
+  ["文档", "annotations-report", "批注汇总", "chat"],
   ["优化", "linearize", "快速 Web 查看", "link"],
   ["优化", "compress", "缩小文件", "rules"],
   ["优化", "pdfa", "PDF/A 归档", "archive"],
@@ -15,16 +26,19 @@ const actions = [
   ["结构", "layers", "图层", "pages"],
   ["结构", "tags", "标签与阅读顺序", "text-lines"],
   ["结构", "validate-pdfua", "验证无障碍", "accessibility"],
+  ["保护", "redact", "密文涂黑与脱敏", "redact"],
   ["保护", "encrypt", "密码加密", "unlock"],
+  ["保护", "signatures", "数字签名", "signature"],
   ["表单", "forms", "查看字段", "table"],
   ["表单", "fill", "填写表单", "text-box"],
   ["表单", "create-form", "创建字段", "field-add"],
+  ["表单", "flatten", "拼合表单与批注", "flatten"],
   ["导出", "export-images", "导出图片", "image-box"],
   ["导出", "export-word", "导出 Word", "word"],
   ["导出", "export-excel", "导出 Excel", "excel"],
   ["导出", "export-text", "导出文本", "text-lines"],
 ];
-export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
+export function installDocumentUtilities({ S, exportPDF, session, writeFile, goPage }) {
   const run = async (a) => {
     if (!S.pdf || S.busy) throw Error("请先打开文档");
     const capture = session.capture();
@@ -106,10 +120,14 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
     const q = (s) => d.querySelector(s);
     q("[data-name]").textContent = S.name;
     let busy = false,
+      closed = false,
+      preloadToken = 0,
       action = "inspect",
       metadata, formFields;
     const close = () => {
       if (!busy) {
+        closed = true;
+        preloadToken++;
         d.close();
         d.remove();
         b.focus();
@@ -139,6 +157,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
     };
     const selectAction = async (a) => {
       if (busy) return;
+      const myToken = ++preloadToken;
       action = a;
       q("[data-run]").disabled = false;
       const actionLabel = actions.find((x) => x[1] === a)[2];
@@ -151,15 +170,22 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         el.setAttribute("aria-pressed", String(el.dataset.utilityAction === a)),
       );
       q("[data-summary]").textContent = {
-        inspect: "查看标准与自定义属性。",
+        inspect: "查看文档标准合规摘要、字体嵌入与元数据属性。",
         metadata: "修改标题、作者、生成程序等属性；已有字段会保留。",
+        "page-labels": "按 ISO 32000-2 §12.4.2 编排逻辑页码分段（如罗马数字前言、前缀附录与阿拉伯正文）。",
+        "viewer-preferences": "按 ISO 32000-2 §12.2 设置 PDF 默认打开布局、侧栏状态、阅读方向与首页。",
+        attachments: "按 ISO 32000-2 §7.11 / §14.13 查看、提取、添加或移除文档内嵌与关联附件（/AF）。",
+        "annotations-report": "汇总全文档批注与评语，支持筛选、定位跳转及导出 Markdown / CSV。",
         linearize: "优化 PDF 的加载顺序，让支持的阅读器更快显示首页。",
         compress: "选择无损优化或按用途调整图片分辨率与质量。文字与矢量保持可编辑。",
+        redact: "按 ISO 32000-2 §12.5.6.23 永久擦除底层敏感文字、图像像素与隐藏元数据，不可撤销。",
         encrypt: "使用 AES-256 加密。所有者密码控制文档权限；打开密码可选。",
-        forms: "列出可填写字段及其当前值。",
-        fill: "仅写入修改过的文本框和复选框。只读字段与其他控件保持原样。",
+        signatures: "按 ISO 32000-2 §12.8 检查数字签名字典、证书主体与 ByteRange 全文覆盖范围。",
+        forms: "列出可填写字段（文本、复选框、下拉框、单选框）及其当前值。",
+        fill: "仅写入修改过的表单字段。只读字段与其他控件保持原样。",
         "create-form":
           "坐标从旋转后的可见页面左上角开始，单位为 pt。字段名不能重复或包含英文句点。",
+        flatten: "将表单控件与批注永久拼合进静态页面内容，确保跨阅读器一致且不可篡改。",
         "export-images": "按页导出 PNG，或提取嵌入图片并打包为 ZIP。每次最多 100 页。",
         "export-text": "导出可搜索文字；扫描页请先执行 OCR。",
         "export-word": "保留页面布局，或重建可编辑的流动文本。AI 复核标题和表格结构；原文覆盖率随结果显示。扫描件请先 OCR。",
@@ -173,27 +199,56 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         'validate-pdfua':'验证 PDF/UA 机器可检查规则；保留准确的失败规则与定位。',
       }[a];
       if ((a==="metadata" && !metadata) || (a==="fill" && !formFields)) {
-        busy = true;
         q("[data-run]").disabled = true;
         q("[data-status]").textContent = "正在处理…";
         try {
-          if (a==="metadata") metadata = (await run({action:"inspect"})).metadata;
-          else formFields = (await run({action:"forms"})).fields;
+          const loaded = a==="metadata"
+            ? (await run({action:"inspect"})).metadata
+            : (await run({action:"forms"})).fields;
+          if (closed || myToken !== preloadToken) return;
+          if (a==="metadata") metadata = loaded;
+          else formFields = loaded;
           q("[data-status]").textContent = "";
         } catch (err) {
+          if (closed || myToken !== preloadToken) return;
           q("[data-status]").textContent = err.message;
           return;
         } finally {
-          busy = false;
-          q("[data-run]").disabled = a==="metadata" ? !metadata : !formFields;
+          if (!closed && myToken === preloadToken) {
+            q("[data-run]").disabled = a==="metadata" ? !metadata : !formFields;
+          }
         }
       }
-      q("[data-run]").textContent = ["inspect", "forms", "validate-pdfa","layers","tags","preflight-pdfx","validate-pdfua"].includes(a)
+      q("[data-run]").textContent = ["inspect", "forms", "validate-pdfa","layers","tags","preflight-pdfx","validate-pdfua"].includes(a) || isStandardsReadAction(a)
         ? "读取信息"
-        : a === "export-word" ? "导出 Word…" : a === "export-excel" ? "导出 Excel…" : "另存结果…";
+        : a === "export-word" ? "导出 Word…" : a === "export-excel" ? "导出 Excel…" : a === "redact" ? "永久脱敏并另存…" : a === "flatten" ? "拼合并另存…" : "另存结果…";
       q('.document-tool-detail').scrollTop=0;
       q('nav [aria-pressed=true]')?.scrollIntoView({block:'nearest'});
       structureFields(a,q('[data-fields]'));
+      standardsFields(a, q('[data-fields]'), { pageCount: S.info?.pageCount || 1 });
+      const previewRedact = q('[data-redact-preview]');
+      if (previewRedact) {
+        previewRedact.onclick = async () => {
+          if (busy) return;
+          busy = true;
+          previewRedact.disabled = true;
+          q("[data-run]").disabled = true;
+          q("[data-status]").textContent = "正在扫描命中项…";
+          try {
+            const opts = collectRedactOptions(q("[data-fields]"), S.info?.pageCount || 1, "preview");
+            const r = await run({ action: "redact", options: opts });
+            q("[data-status]").textContent = `预览完成：共命中 ${r.totalMatches} 处`;
+            q("[data-result]").replaceChildren();
+            standardsResult("redact", r, q("[data-result]"), { run, writeFile, goPage, closeDialog: close, docName: S.name });
+          } catch (err) {
+            q("[data-status]").textContent = err.message;
+          } finally {
+            busy = false;
+            previewRedact.disabled = false;
+            q("[data-run]").disabled = false;
+          }
+        };
+      }
       if (a === "metadata") {
         const g = grid();
         const names = {
@@ -257,6 +312,21 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         for (const f of formFields) {
           if (seen.has(f.name)) continue;
           seen.add(f.name);
+          if ((f.choice || f.radio) && Array.isArray(f.options) && f.options.length) {
+            const el = document.createElement("label");
+            el.textContent = f.name;
+            const sel = document.createElement("select");
+            sel.dataset.key = f.name;
+            const opts = new Set(f.options);
+            if (f.value && !opts.has(String(f.value))) sel.add(new Option(String(f.value), String(f.value)));
+            for (const opt of opts) sel.add(new Option(String(opt), String(opt)));
+            sel.value = f.value ?? "";
+            sel.disabled = !f.editable;
+            sel.dataset.form = sel.value;
+            el.append(sel);
+            g.append(el);
+            continue;
+          }
           const el = field(f.name, f.name, "", f.checkbox ? "checkbox" : "text");
           let input = el.querySelector("input");
           if(f.multiline){
@@ -433,12 +503,15 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
             if(options.pages.length>100)throw Error('单次最多 100 页');
           }
         }
-        options=await structureOptions(action,q('[data-fields]'))||options;
+        options=await structureOptions(action,q('[data-fields]'))
+          || await standardsOptions(action, q('[data-fields]'), { pageCount: S.info?.pageCount || 1 })
+          || options;
         const r = await run({ action, options });
         q("[data-status]").textContent =
           "saved" in r ? (r.saved ? "结果已保存" : "已取消保存") : "读取完成";
         q("[data-result]").replaceChildren();
         structureResult(action,r,q('[data-result]'),run,writeFile);
+        standardsResult(action, r, q('[data-result]'), { run, writeFile, goPage, closeDialog: close, docName: S.name });
         if(r.imageCount && r.saved){
           const detail=document.createElement("p");
           detail.textContent="已提取图片"+" · "+r.imageCount+"    "+"已跳过"+" · "+r.skipped;
@@ -454,8 +527,20 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         if (action === "inspect") {
           metadata = r.metadata;
           const dl = document.createElement("dl");
+          const st = r.standards || {};
+          const summary = { 页数: r.pages };
+          if (st.pdfVersion) summary["PDF 版本"] = st.pdfVersion;
+          if ("tagged" in st) summary["标签化 (Tagged)"] = st.tagged ? "是" : "否";
+          if (r.linearized) summary["快速 Web 查看"] = "是";
+          if (r.encrypted) summary["加密状态"] = "已加密";
+          if (st.fontsTotal) summary["字体嵌入"] = `${st.fontsEmbedded} / ${st.fontsTotal}`;
+          if (st.pageLabelRanges) summary["页码标签分段"] = `${st.pageLabelRanges} 段`;
+          if (st.attachments) summary["嵌入附件"] = `${st.attachments} 个`;
+          if (st.signatures) summary["数字签名"] = `${st.signatures} 个`;
+          if (st.annotations) summary["页面批注"] = `${st.annotations} 条`;
+          if (st.formFields) summary["表单字段"] = `${st.formFields} 个`;
           for (const [k, v] of Object.entries({
-            页数: r.pages,
+            ...summary,
             ...r.metadata,
           })) {
             const dt = document.createElement("dt"),
@@ -488,6 +573,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
     };
   };
   b.onclick=()=>open();
+  run.open=open;
   for(const [action,label,symbol] of [['export-word','导出 Word','word'],['export-excel','导出 Excel','excel']]){
     const shortcut=document.createElement('button');shortcut.id=action;shortcut.dataset.doc='';shortcut.innerHTML=icon(symbol)+label;shortcut.onclick=()=>open(action);document.querySelector('.more-tools-menu').append(shortcut);
   }

@@ -7,7 +7,7 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' blob: data:; connect-src 'self' blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'"
     />
-    <title>Folio PDF Studio 2.10.1</title>
+    <title>Folio PDF Studio 2.11.0</title>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="vendor/pdf_viewer.css" />
     <link rel="stylesheet" href="chrome.css" />
@@ -29,7 +29,7 @@
       <div class="brand">
         <img class="logo" src="brand.svg" alt="Folio">
         <div>Folio <b>PDF Studio</b></div>
-        <span class="version">2.10.1</span>
+        <span class="version">2.11.0</span>
       </div>
       <div class="doc-tab">
         <i data-icon="file"></i><span id="doc-name">未打开文档</span
@@ -370,8 +370,9 @@
           ><input
             id="page-number"
             value="1"
-            type="number"
-            min="1"
+            type="text"
+            inputmode="text"
+            autocomplete="off"
             aria-label="页码"
           /><span id="page-total">/ —</span
           ><button data-action="next" class="nav-icon" title="下一页 PageDown" aria-label="下一页" data-doc><i data-icon="chevron-right"></i></button
