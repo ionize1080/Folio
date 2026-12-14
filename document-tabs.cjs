@@ -144,7 +144,7 @@ class DocumentTabs {
       target = known.get(key);
       if (!target) {
         const tab = this.home.name ? {id:randomUUID(),dirty:false} : this.home;
-        Object.assign(tab, {key,file,name:path.basename(file),loading:true,bytes:0});
+        Object.assign(tab, {key,file,name:path.basename(file),loading:true,bytes:0,loadGen:(tab.loadGen||0)+1});
         tab.done = new Promise(resolve => { tab.finish = resolve; });
         this.order.push(tab);
         this.queue.push(tab);
@@ -190,7 +190,8 @@ class DocumentTabs {
     }
   }
   async prepare(tab) {
-    const file = tab.file;
+    const file = tab.file, gen = tab.loadGen;
+    const stale = () => this.closed || !tab.loading || tab.loadGen !== gen;
     try {
       if (tab !== this.home) {
         const view = new WebContentsView({webPreferences:{...this.options, backgroundThrottling:false}});
@@ -203,13 +204,13 @@ class DocumentTabs {
         this.readFile(file),
         tab.view ? tab.wc.loadURL("folio://app/index.html") : Promise.resolve(),
       ]);
-      if (this.closed || !tab.loading) return;
-      if (!await this.request(tab, "load", payload)) { this.remove(tab); return; }
-      if (this.closed || !tab.loading) return;
+      if (stale()) return;
+      if (!await this.request(tab, "load", payload)) { if (!stale()) this.remove(tab); return; }
+      if (stale()) return;
       if (tab.view) {
         // Submit the prepared frame without reading back the entire viewport.
         await tab.wc.capturePage({x:0,y:0,width:1,height:1}, {stayHidden:true, stayAwake:true});
-        if (this.closed || !tab.loading) return;
+        if (stale()) return;
         tab.wc.setBackgroundThrottling(this.options.backgroundThrottling !== false);
       }
       tab.loading = false;
@@ -218,7 +219,7 @@ class DocumentTabs {
       if (this.preferred === tab) this.select(tab);
       else this.publish();
     } catch (e) {
-      if (this.closed || !tab.loading) return;
+      if (stale()) return;
       this.remove(tab);
       return path.basename(file) + " — " + e.message;
     }

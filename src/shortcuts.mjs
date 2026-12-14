@@ -219,11 +219,22 @@ export function shortcutDialog({
             if (f) {
               const v = JSON.parse(new TextDecoder().decode(f.bytes));
               if (
+                !v ||
+                typeof v !== "object" ||
                 v.format !== "folio-shortcuts/1" ||
-                typeof v.bindings !== "object"
+                !v.bindings ||
+                typeof v.bindings !== "object" ||
+                Array.isArray(v.bindings)
               )
                 throw Error("快捷键配置格式错误");
-              config = v.bindings;
+              config = Object.fromEntries(
+                Object.entries(v.bindings).filter(
+                  ([k, x]) =>
+                    typeof k === "string" &&
+                    typeof x === "string" &&
+                    !["__proto__", "constructor", "prototype"].includes(k),
+                ),
+              );
               render();
             }
           },

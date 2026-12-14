@@ -150,7 +150,12 @@ export function installNativeUI(ctx) {
         transform: [1, 0, 0, 1, -x, -y],
         background: "white",
       });
-      await task.promise;
+      try {
+        await task.promise;
+      } catch (err) {
+        if (err?.name === "RenderingCancelledException") return;
+        throw err;
+      }
       if (rev !== revision) return;
       const d = $("#space-preview");
       d.hidden = false;
@@ -216,8 +221,9 @@ export function installNativeUI(ctx) {
     const objectSource = S.bytes,
       objectSession = S.sessionId;
     const p = S.page,
-      result = await native("inspect", { page: p }),
-      objects = result.objects.map((o) => ({
+      result = await native("inspect", { page: p });
+    if (S.bytes !== objectSource || S.sessionId !== objectSession) return;
+    const objects = result.objects.map((o) => ({
         ...o,
         bounds: o.bounds.map((v, i) => v + (result.pageOrigin?.[i % 2] || 0)),
         matrix: o.matrix.map(
@@ -259,10 +265,12 @@ export function installNativeUI(ctx) {
               edits.push(edit);
               await refreshNative(edits, S.ocr || []);
               commit(clone(S.nodes), { nativeEdits: edits });
+              imageEditor?.dispose();
+              imageEditor = null;
               closeModal();
               toast("已修改实际 PDF 内容，可撤销");
             } finally {
-              ((applying = false), (imageEditor = null));
+              applying = false;
             }
           },
         },
@@ -292,7 +300,12 @@ export function installNativeUI(ctx) {
       viewport,
       transform: [ratio, 0, 0, ratio, 0, 0],
     });
-    await task.promise;
+    try {
+      await task.promise;
+    } catch (err) {
+      if (err?.name === "RenderingCancelledException") return;
+      throw err;
+    }
     if (closed) return;
     function fields(o) {
       imageEditor?.dispose();

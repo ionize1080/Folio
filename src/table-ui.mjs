@@ -267,13 +267,18 @@ export async function tableDialog(ctx) {
             total = table.widths.reduce((a, b) => a + b, 0),
             px = header.clientWidth;
           handle.setPointerCapture(e.pointerId);
+          const endDrag = () => {
+            handle.onpointermove = handle.onpointerup = handle.onpointercancel = null;
+          };
           handle.onpointermove = (q) => {
             $("#table-width").value = Math.max(
               12,
               Math.round(width + ((q.clientX - x) * total) / px),
             );
           };
-          handle.onpointerup = (q) =>
+          handle.onpointercancel = endDrag;
+          handle.onpointerup = (q) => {
+            endDrag();
             guarded(() => {
               const next = gridOperation(table, "width", {
                 column: i,
@@ -288,6 +293,7 @@ export async function tableDialog(ctx) {
               draw();
               queue();
             });
+          };
         };
         el.append(handle);
       }

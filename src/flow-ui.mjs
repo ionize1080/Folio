@@ -3326,8 +3326,10 @@ export function installFlowUI(ctx) {
           const at = (S.nativeEdits || []).findIndex((e) => e.id === id);
           if (at < 0) edits.push(entry);
           else edits.splice(at, 0, entry);
+          const commitSource = S.bytes;
           await arrangedEdits(edits);
           await refreshNative(edits, S.ocr || [], S.ocrReference);
+          if (closed || S.bytes !== commitSource) return;
           commit(clone(S.nodes), { nativeEdits: edits });
         } finally {
           busy = false;

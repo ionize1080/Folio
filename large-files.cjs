@@ -10,12 +10,15 @@ class LargeFiles {
     this.writer = new NativeBridge(root, python);
     this.pick = pick;
     this.entries = new Map();
+    this.registering = 0;
     this.saving = false;
   }
   async register(file) {
-    if (this.entries.size >= 2) throw Error("请先关闭已打开的大文件工作区");
-    const f = await fs.open(file, "r");
+    if (this.entries.size + this.registering >= 2) throw Error("请先关闭已打开的大文件工作区");
+    this.registering++;
+    let f;
     try {
+      f = await fs.open(file, "r");
       const stat = await f.stat();
       if (!stat.isFile() || stat.size < 5 || stat.size > MAX_SIZE)
         throw Error("大文件通道当前支持至 8 GiB，尚需按实际文档验收");
@@ -31,8 +34,10 @@ class LargeFiles {
         size: stat.size,
       };
     } catch (e) {
-      await f.close();
+      if (f) await f.close().catch(() => {});
       throw e;
+    } finally {
+      this.registering--;
     }
   }
   async entry(handle) {

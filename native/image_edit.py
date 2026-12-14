@@ -18,7 +18,8 @@ def operations(writer,page,original,matrix,ctm,crop,image_data=None,fit='contain
  if blend_mode not in ('Normal','Multiply','Screen','Overlay','Darken','Lighten','ColorDodge','ColorBurn','HardLight','SoftLight','Difference','Exclusion','Hue','Saturation','Color','Luminosity'):raise ValueError('图片混合模式无效')
  styling=[]
  if opacity!=1 or blend_mode!='Normal':
-  resources=DictionaryObject(dict(page['/Resources']));states=DictionaryObject(dict(resources.get('/ExtGState',{})));j=1
+  raw_res=page.get('/Resources',{});raw_res=raw_res.get_object() if hasattr(raw_res,'get_object') else raw_res
+  resources=DictionaryObject(dict(raw_res));states=resources.get('/ExtGState',{});states=states.get_object() if hasattr(states,'get_object') else states;states=DictionaryObject(dict(states));j=1
   while NameObject('/FolioImageStyle'+str(j)) in states:j+=1
   name=NameObject('/FolioImageStyle'+str(j));states[name]=DictionaryObject({NameObject('/Type'):NameObject('/ExtGState'),NameObject('/ca'):FloatObject(opacity),NameObject('/CA'):FloatObject(opacity),NameObject('/BM'):NameObject('/'+blend_mode)})
   resources[NameObject('/ExtGState')]=states;page[NameObject('/Resources')]=resources;styling=[([name],b'gs')]
@@ -55,24 +56,26 @@ def operations(writer,page,original,matrix,ctm,crop,image_data=None,fit='contain
   if len(data)>32*1024*1024:raise ValueError('替换图片限 32 MB')
   import fitz
   width=max(1,math.hypot(matrix[0],matrix[1]));height=max(1,math.hypot(matrix[2],matrix[3]))
-  doc=fitz.open();p=doc.new_page(width=width,height=height)
-  from PIL import Image
-  from image_adjustments import validate_dimensions
-  with Image.open(io.BytesIO(data)) as header:
-   iw,ih=header.size;validate_dimensions(iw,ih)
-  if fit not in ('contain','cover','stretch'):raise ValueError('图片适配方式无效')
-  if fit=='stretch':rect=p.rect
-  else:
-   scale=(max if fit=='cover' else min)(width/iw,height/ih);w,h=iw*scale,ih*scale;rect=fitz.Rect((width-w)/2,(height-h)/2,(width+w)/2,(height+h)/2)
-  p.insert_image(rect,stream=data,keep_proportion=False)
-  source=PdfReader(io.BytesIO(doc.tobytes()));sp=source.pages[0]
-  from pypdf.generic import DecodedStreamObject,ArrayObject
-  form=DecodedStreamObject();form.set_data(sp.get_contents().get_data());form.update({NameObject('/Type'):NameObject('/XObject'),NameObject('/Subtype'):NameObject('/Form'),NameObject('/BBox'):ArrayObject([FloatObject(x) for x in [0,0,width,height]]),NameObject('/Matrix'):ArrayObject([FloatObject(x) for x in [1/width,0,0,1/height,0,0]]),NameObject('/Resources'):sp['/Resources'].clone(writer)})
-  from pypdf.generic import NumberObject
-  form[NameObject('/FolioLayerVersion')]=NumberObject(2)
-  form[NameObject('/FolioLayerKind')]=NameObject('/Image')
-  resources=DictionaryObject(dict(page['/Resources']));xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs;xs=DictionaryObject(dict(xs));j=1
-  while NameObject('/FolioImage'+str(j)) in xs:j+=1
-  name=NameObject('/FolioImage'+str(j));xs[name]=writer._add_object(form);resources[NameObject('/XObject')]=xs;page[NameObject('/Resources')]=resources;draw=([name],b'Do');doc.close()
+  with fitz.open() as doc:
+   p=doc.new_page(width=width,height=height)
+   from PIL import Image
+   from image_adjustments import validate_dimensions
+   with Image.open(io.BytesIO(data)) as header:
+    iw,ih=header.size;validate_dimensions(iw,ih)
+   if fit not in ('contain','cover','stretch'):raise ValueError('图片适配方式无效')
+   if fit=='stretch':rect=p.rect
+   else:
+    scale=(max if fit=='cover' else min)(width/iw,height/ih);w,h=iw*scale,ih*scale;rect=fitz.Rect((width-w)/2,(height-h)/2,(width+w)/2,(height+h)/2)
+   p.insert_image(rect,stream=data,keep_proportion=False)
+   source=PdfReader(io.BytesIO(doc.tobytes()));sp=source.pages[0]
+   from pypdf.generic import DecodedStreamObject,ArrayObject
+   form=DecodedStreamObject();form.set_data(sp.get_contents().get_data());form.update({NameObject('/Type'):NameObject('/XObject'),NameObject('/Subtype'):NameObject('/Form'),NameObject('/BBox'):ArrayObject([FloatObject(x) for x in [0,0,width,height]]),NameObject('/Matrix'):ArrayObject([FloatObject(x) for x in [1/width,0,0,1/height,0,0]]),NameObject('/Resources'):sp['/Resources'].clone(writer)})
+   from pypdf.generic import NumberObject
+   form[NameObject('/FolioLayerVersion')]=NumberObject(2)
+   form[NameObject('/FolioLayerKind')]=NameObject('/Image')
+   raw_res=page.get('/Resources',{});raw_res=raw_res.get_object() if hasattr(raw_res,'get_object') else raw_res
+   resources=DictionaryObject(dict(raw_res));xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs;xs=DictionaryObject(dict(xs));j=1
+   while NameObject('/FolioImage'+str(j)) in xs:j+=1
+   name=NameObject('/FolioImage'+str(j));xs[name]=writer._add_object(form);resources[NameObject('/XObject')]=xs;page[NameObject('/Resources')]=resources;draw=([name],b'Do')
  def vals(v):return [FloatObject(x) for x in v]
  return [([],b'q'),*styling,(vals(inv),b'cm'),(vals(matrix),b'cm'),(vals([left,bottom,1-left-right,1-top-bottom]),b're'),([],b'W'),([],b'n'),draw,([],b'Q')]

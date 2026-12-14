@@ -76,13 +76,16 @@ function installAIHost({ app, win, ipc, tabs, sender, requireActive }) {
   });
   ipc("ai-bounds", (bounds) => {
     if (
-      Object.values(bounds).every(
-        (n) => Number.isFinite(n) && n >= 0 && n < 20000,
+      bounds &&
+      typeof bounds === "object" &&
+      ["x", "y", "width", "height"].every(
+        (k) => Number.isFinite(bounds[k]) && bounds[k] >= 0 && bounds[k] < 20000,
       )
     ) {
-      tabs.entries.get(sender()).bounds = bounds;
+      const normalized = { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height };
+      tabs.entries.get(sender()).bounds = normalized;
       if (!requireActive()) return;
-      dock.bounds = bounds;
+      dock.bounds = normalized;
       dock.layout();
     }
   });
@@ -163,40 +166,47 @@ function installAIHost({ app, win, ipc, tabs, sender, requireActive }) {
     for (const dir of snapshotDirs)
       fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
   });
-  let upstream, toolList;
+  let upstream, upstreamPromise, toolList;
   const resultCache = new (require(app.isPackaged ? path.join(process.resourcesPath,'Chatbox/result-cache.cjs') : './integrations/chatbox/result-cache.cjs').ResultCache)();
   async function pdfClient() {
     if (upstream) return upstream;
-    const root = app.isPackaged
-      ? path.join(process.resourcesPath, "Chatbox")
-      : path.join(__dirname, ".ai-runtime", "Chatbox");
-    const { Client } = require(
-      path.join(
-        root,
-        "node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index.js",
-      ),
-    );
-    const { StdioClientTransport } = require(
-      path.join(
-        root,
-        "node_modules/@modelcontextprotocol/sdk/dist/cjs/client/stdio.js",
-      ),
-    );
-    const client = new Client({ name: "Folio", version: "2.0.0" });
-    // Source acceptance must exercise the same verified portable runtime as
-    // the package, not depend on another CI group's private pytest venv.
-    const pdfRuntime = app.isPackaged
-      ? path.join(process.resourcesPath, "pdf-runtime")
-      : path.join(__dirname, ".ai-runtime", "pdf-runtime");
-    await client.connect(
-      new StdioClientTransport({
-        command: path.join(pdfRuntime, "python.exe"),
-        args: [path.join(pdfRuntime, "pdf-server.py")],
-        stderr: "pipe",
-      }),
-    );
-    upstream = client;
-    return client;
+    if (upstreamPromise) return upstreamPromise;
+    upstreamPromise = (async () => {
+      const root = app.isPackaged
+        ? path.join(process.resourcesPath, "Chatbox")
+        : path.join(__dirname, ".ai-runtime", "Chatbox");
+      const { Client } = require(
+        path.join(
+          root,
+          "node_modules/@modelcontextprotocol/sdk/dist/cjs/client/index.js",
+        ),
+      );
+      const { StdioClientTransport } = require(
+        path.join(
+          root,
+          "node_modules/@modelcontextprotocol/sdk/dist/cjs/client/stdio.js",
+        ),
+      );
+      const client = new Client({ name: "Folio", version: "2.0.0" });
+      // Source acceptance must exercise the same verified portable runtime as
+      // the package, not depend on another CI group's private pytest venv.
+      const pdfRuntime = app.isPackaged
+        ? path.join(process.resourcesPath, "pdf-runtime")
+        : path.join(__dirname, ".ai-runtime", "pdf-runtime");
+      await client.connect(
+        new StdioClientTransport({
+          command: path.join(pdfRuntime, "python.exe"),
+          args: [path.join(pdfRuntime, "pdf-server.py")],
+          stderr: "pipe",
+        }),
+      );
+      upstream = client;
+      return client;
+    })().catch((err) => {
+      upstreamPromise = null;
+      throw err;
+    });
+    return upstreamPromise;
   }
   ipc("ai-pdf", async (m) => {
     if(m.action === 'result')return resultCache.read(m);
@@ -235,8 +245,8 @@ function installAIHost({ app, win, ipc, tabs, sender, requireActive }) {
   });
   function request(params) {
     return new Promise((resolve,reject)=>{
-      const id=++seq, timer=setTimeout(()=>{pending.delete(id);reject(Error("操作超时"))},300000);
       const owner = route(params);
+      const id=++seq, timer=setTimeout(()=>{pending.delete(id);reject(Error("操作超时"))},300000);
       pending.set(id,{resolve,reject,timer,owner});
       owner.send("ai-request",{id,params,deadline:Date.now()+300000});
     });

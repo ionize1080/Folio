@@ -934,13 +934,20 @@ export function resolveTocEntries(
       linked.page >= 1 &&
       linked.page <= pageCount &&
       !excluded.has(linked.page)
-    )
+    ) {
+      const preciseTarget =
+        verifiedLink &&
+        (linked.mode === "Fit" || linked.mode === "FitB") &&
+        result.candidates[0]?.target?.mode === "XYZ"
+          ? result.candidates[0].target
+          : linked;
       candidates[verifiedLink ? "unshift" : "push"]({
         page: linked.page,
         score: verifiedLink ? 98 : 60,
         reason: verifiedLink ? "verified-link" : "pdf-link",
-        target: linked,
+        target: preciseTarget,
       });
+    }
     const entryReady =
       e.confidence >= 75 &&
       !e.needsReview &&

@@ -215,6 +215,7 @@ export function installImageAdjustments({
         g.fillStyle = i === selected ? "#da8620" : g.strokeStyle;
         g.fill();
       });
+    selected = Math.max(0, Math.min(points().length - 1, selected));
     $("[data-curve-x]").value = points()[selected][0];
     $("[data-curve-y]").value = points()[selected][1];
     $("[data-curve-x]").disabled = $("[data-curve-y]").disabled =
@@ -411,7 +412,12 @@ export function installImageAdjustments({
         return;
       }
       const xx = Math.max(1, Math.min(254, Math.round(x)));
-      if (points().some((p) => p[0] === xx)) return;
+      const existing = points().findIndex((p) => p[0] === xx);
+      if (existing >= 0) {
+        selected = existing;
+        draw();
+        return;
+      }
       points().push([xx, Math.round(y)]);
       points().sort((a, b) => a[0] - b[0]);
       selected = points().findIndex((p) => p[0] === xx);

@@ -25,18 +25,32 @@ function validate(options = {}) {
   if (!["paper", "white"].includes(theme)) throw Error("无效主题");
   return { url: url.href, mode, fontSize, lineHeight, theme };
 }
+let sharedWebSession = null;
+function isLinkLocalHost(rawUrl) {
+  try {
+    const h = new URL(rawUrl).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+    return /^169\.254\./.test(h) || /^fe[89ab][0-9a-f]:/i.test(h) || h === "fd00:ec2::254";
+  } catch {
+    return false;
+  }
+}
 async function render(options, review) {
-  const o = validate(options),
-    partition = "folio-web-" + require("node:crypto").randomUUID();
-  const ses = session.fromPartition(partition);
-  ses.setPermissionRequestHandler((_, __, cb) => cb(false));
-  ses.setPermissionCheckHandler(() => false);
-  ses.webRequest.onBeforeRequest((d, cb) =>
-    cb({ cancel: !/^https?:|^data:|^about:/.test(d.url) }),
-  );
-  ses.on("will-download", (event) => event.preventDefault());
+  const o = validate(options);
+  if (isLinkLocalHost(o.url)) throw Error("不支持访问链路本地或云元数据地址");
+  const ses = (sharedWebSession ||= (() => {
+    const s = session.fromPartition("folio-web-render");
+    s.setPermissionRequestHandler((_, __, cb) => cb(false));
+    s.setPermissionCheckHandler(() => false);
+    s.webRequest.onBeforeRequest((d, cb) =>
+      cb({ cancel: !/^https?:|^data:|^about:/.test(d.url) || isLinkLocalHost(d.url) }),
+    );
+    s.on("will-download", (event) => event.preventDefault());
+    return s;
+  })());
   const windows = [];
+  let aborted = false;
   const make = () => {
+    if (aborted) throw Error("网页生成已取消或超时");
     const w = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -57,9 +71,12 @@ async function render(options, review) {
       (async () => {
         const page = make();
         await page.loadURL(o.url);
+        if (aborted) throw Error("网页生成已取消或超时");
         const finalURL = page.webContents.getURL();
         let target = page,
-          title = await page.webContents.executeJavaScript("document.title");
+          title = await page.webContents.executeJavaScriptInIsolatedWorld(194, [
+            { code: "String(document.title || '')" },
+          ]);
         if (o.mode === "reader") {
           const source = fs.readFileSync(
             require.resolve("@mozilla/readability/Readability.js"),
@@ -80,6 +97,7 @@ async function render(options, review) {
           if(options.ai === true){
             if(!review)throw Error('AI 排版服务未就绪');
             const choice=await review({kind:'article',pages:{title:article.title,excerpt:article.textContent.slice(0,8000)}});
+            if(aborted)throw Error('网页生成已取消或超时');
             if(!Number.isFinite(choice.fontSize)||choice.fontSize<10||choice.fontSize>14||!Number.isFinite(choice.lineHeight)||choice.lineHeight<1.5||choice.lineHeight>2||!['paper','white'].includes(choice.theme))throw Error('AI 排版参数无效');
             Object.assign(o,{fontSize:choice.fontSize,lineHeight:choice.lineHeight,theme:choice.theme});
           }
@@ -102,9 +120,13 @@ async function render(options, review) {
     for(const img of document.images){img.loading='eager';img.removeAttribute('width');img.removeAttribute('height');}
    })()`);
         }
-        await target.webContents.executeJavaScript(
-          "Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=i.onerror=r;setTimeout(r,5000)}))])",
-        );
+        if (aborted) throw Error("网页生成已取消或超时");
+        await target.webContents.executeJavaScriptInIsolatedWorld(194, [
+          {
+            code: "Promise.all([document.fonts.ready,...Array.from(document.images).map(i=>i.complete?Promise.resolve():new Promise(r=>{i.onload=i.onerror=r;setTimeout(r,5000)}))])",
+          },
+        ]);
+        if (aborted) throw Error("网页生成已取消或超时");
         const bytes = await target.webContents.printToPDF({
           printBackground: true,
           pageSize: "A4",
@@ -116,15 +138,19 @@ async function render(options, review) {
       })(),
       new Promise((_, reject) => {
         timer = setTimeout(
-          () => reject(Error("网页生成超过 60 秒，请稍后重试")),
+          () => {
+            aborted = true;
+            reject(Error("网页生成超过 60 秒，请稍后重试"));
+          },
           options.ai === true ? 240000 : 60000,
         );
       }),
     ]);
   } finally {
+    aborted = true;
     clearTimeout(timer);
     for (const w of windows) if (!w.isDestroyed()) w.destroy();
-    await ses.clearStorageData();
+    await ses.clearStorageData().catch(() => {});
   }
 }
 module.exports = { render, validate };

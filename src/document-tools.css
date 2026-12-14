@@ -181,7 +181,7 @@
 .merge-file-row button { width:32px; height:32px; padding:0; display:grid; place-items:center; }
 .merge-file-row[draggable=true] { cursor:grab; }
 .assembly-dialog footer { display:flex; justify-content:flex-end; padding-top:16px; border-top:1px solid var(--line); }
-.assembly-dialog [data-run] { background:var(--accent); color:var(--accent-fg,#fff); min-height:36px; padding-inline:20px; }
+.assembly-dialog [data-run] { background:var(--accent); color:var(--on-accent,#fff); min-height:36px; padding-inline:20px; }
 .assembly-dialog label { font-size:13px; line-height:1.6; }
 .assembly-dialog .hint,.assembly-dialog p { color:var(--muted); line-height:1.7; }
 @media(max-width:650px){.assembly-dialog .merge-file-row{grid-template-columns:1fr 32px 32px 32px}.merge-file-row input{grid-column:1/-1;grid-row:2}}

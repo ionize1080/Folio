@@ -79,13 +79,25 @@ export class PdfEngine {
     return {
       nodes,
       pageCount: this.pages.length,
-      pages: this.pages.map((p) => ({
-        userUnit: num(p.node.get(N("UserUnit"))) || 1,
-        width: p.getWidth(),
-        height: p.getHeight(),
-        rotation: p.getRotation().angle,
-        box: p.getCropBox(),
-      })),
+      pages: this.pages.map((p) => {
+        const media = p.getMediaBox(),
+          crop = p.getCropBox();
+        const x1 = Math.max(media.x, crop.x),
+          y1 = Math.max(media.y, crop.y);
+        const x2 = Math.min(media.x + media.width, crop.x + crop.width),
+          y2 = Math.min(media.y + media.height, crop.y + crop.height);
+        const box =
+          x2 > x1 && y2 > y1
+            ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
+            : media;
+        return {
+          userUnit: num(p.node.get(N("UserUnit"))) || 1,
+          width: box.width,
+          height: box.height,
+          rotation: ((p.getRotation().angle % 360) + 360) % 360,
+          box,
+        };
+      }),
       warnings: this.warnings,
       metadata: {
         title: this.doc.getTitle() || "",
@@ -120,6 +132,33 @@ export class PdfEngine {
     }
     return map;
   }
+  resolveStructurePage(ref, seen = new Set()) {
+    const key = ref instanceof PDFRef ? ref.toString() : null;
+    if (key) {
+      if (seen.has(key)) return null;
+      seen.add(key);
+    }
+    const d = this.lookup(ref);
+    if (!(d instanceof PDFDict)) return null;
+    const isStruct = !!(d.get(N("S")) || d.get(N("K")) || d.get(N("Pg")));
+    if (!isStruct) return null;
+    const directPg = d.get(N("Pg"));
+    if (directPg instanceof PDFRef && this.refs.has(directPg.toString()))
+      return this.refs.get(directPg.toString());
+    const kids = this.lookup(d.get(N("K")));
+    const list = kids instanceof PDFArray ? kids.asArray() : kids ? [kids] : [];
+    for (const item of list) {
+      const k = this.lookup(item);
+      if (k instanceof PDFDict) {
+        const pg = k.get(N("Pg"));
+        if (pg instanceof PDFRef && this.refs.has(pg.toString()))
+          return this.refs.get(pg.toString());
+        const nested = this.resolveStructurePage(item, seen);
+        if (nested) return nested;
+      }
+    }
+    return this.pages.length ? 1 : null;
+  }
   parseDest(obj, seen = new Set()) {
     let a = this.lookup(obj);
     if (a instanceof PDFDict) a = this.lookup(a.get(N("D")));
@@ -137,14 +176,18 @@ export class PdfEngine {
     if (!(a instanceof PDFArray) || a.size() < 2) return null;
     const pageRef = a.get(0),
       page =
-        pageRef instanceof PDFRef ? this.refs.get(pageRef.toString()) : null,
+        pageRef instanceof PDFRef
+          ? (this.refs.get(pageRef.toString()) ??
+            this.resolveStructurePage(pageRef))
+          : null,
       mode = str(this.lookup(a.get(1)));
-    if (!page || !(mode in MODES) || a.size() < MODES[mode] + 2) return null;
+    if (!page || !(mode in MODES)) return null;
+    if (mode === "FitR" && a.size() < 6) return null;
     return {
       page,
       mode,
       args: Array.from({ length: MODES[mode] }, (_, i) =>
-        num(this.lookup(a.get(i + 2))),
+        i + 2 < a.size() ? num(this.lookup(a.get(i + 2))) : null,
       ),
     };
   }
@@ -324,6 +367,7 @@ export class PdfEngine {
       rootRef = previousRoot instanceof PDFRef?previousRoot:ctx.register(root),
       dicts = new Map(),
       refs = new Map(),
+      usedRefs = new Set([rootRef.toString()]),
       children = childrenMap(nodes);
     ctx.assign(rootRef,root);
     for (const n of nodes) {
@@ -369,7 +413,9 @@ export class PdfEngine {
       dicts.set(n.id, d);
       let ref=this.outlineRefs?.get(n.id);
       if(!ref&&this.reuseSourceRefs!==false&&src){const match=/^(\d+) (\d+) R$/.exec(n.sourceRef||'');if(match)ref=PDFRef.of(+match[1],+match[2]);}
+      if(ref&&usedRefs.has(ref.toString()))ref=null;
       if(ref)ctx.assign(ref,d);else ref=ctx.register(d);
+      usedRefs.add(ref.toString());
       refs.set(n.id,ref);
     }
     // Count is the number of visible descendants if this node were open, not total descendants.
@@ -396,15 +442,12 @@ export class PdfEngine {
         if (count) d.set(N("Count"), PDFNumber.of(n.open ? count : -count));
       });
     }
-    root.set(
-      N("Count"),
-      PDFNumber.of(
-        (children.get(null) || []).reduce(
-          (v, n) => v + 1 + (n.open ? visible.get(n.id) : 0),
-          0,
-        ),
-      ),
+    const rootCount = (children.get(null) || []).reduce(
+      (v, n) => v + 1 + (n.open ? visible.get(n.id) : 0),
+      0,
     );
+    if (rootCount) root.set(N("Count"), PDFNumber.of(rootCount));
+    else root.delete(N("Count"));
     this.doc.catalog.set(N("Outlines"), rootRef);
     this.outlineRefs=refs;
   }
@@ -574,9 +617,12 @@ export class PdfEngine {
     return out.save();
   }
   async merge(bytes) {
+    const out = await PDFDocument.create();
+    for (const p of await out.copyPages(this.doc, this.doc.getPageIndices()))
+      out.addPage(p);
     const other = await PDFDocument.load(bytes, { updateMetadata: false });
-    for (const p of await this.doc.copyPages(other, other.getPageIndices()))
-      this.doc.addPage(p);
-    return this.doc.save();
+    for (const p of await out.copyPages(other, other.getPageIndices()))
+      out.addPage(p);
+    return out.save();
   }
 }

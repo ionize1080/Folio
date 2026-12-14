@@ -262,50 +262,55 @@ def recognize(pdf,r,args):
  import numpy as np
  import onnxruntime as ort
  ort.disable_telemetry_events()
- started=time.perf_counter();page=pdf[args['page']-1];tp=page.get_textpage();text=tp.get_text_range().strip();tp.close()
- if args.get('skipText',True) and not args.get('region'):
-  # A page number or header alone is not evidence of a complete searchable page.
-  complete=len(text)>4 if args.get('skipMode')=='any' else False
-  if args.get('skipMode')!='any' and len(text)>80:
-   tp=page.get_textpage();w,h=page.get_size();middle=tp.get_text_bounded(0,h*.15,w,h*.85).strip();tp.close();complete=len(middle)>50
-  if complete:
-   page.close();return {'blocks':[],'skipped':True,'skipReason':'existing-text-coverage'}
- profile='v5' if args.get('profile')=='v5' else 'v6'
- threads=max(1,min(os.cpu_count() or 1,int(args.get('threads',4))));batch=max(1,min(32,int(args.get('batch',6))));key=(profile,threads,batch)
- if key not in ENGINES:
-  ENGINES.clear()
-  from rapidocr import RapidOCR,OCRVersion,ModelType
-  names=['ch_PP-OCRv5_det_mobile','ch_PP-OCRv5_rec_mobile'] if profile=='v5' else ['multi_PP-OCRv6_det_small','multi_PP-OCRv6_rec_small'];params={'Global.log_level':'error','Global.max_side_len':3200,'Global.text_score':.3,'Rec.rec_batch_num':batch,'EngineConfig.onnxruntime.intra_op_num_threads':threads,'EngineConfig.onnxruntime.inter_op_num_threads':1}
-  for task,name in zip(['Det','Rec','Cls'],names+['ch_ppocr_mobile_v2.0_cls_mobile']):
-   file=ROOT/'models'/f'{name}.onnx'
-   if not file.exists():raise ValueError('离线模型缺失：'+file.name)
-   params[task+'.model_path']=str(file)
-   if task!='Cls':params[task+'.ocr_version']=OCRVersion.PPOCRV5 if profile=='v5' else OCRVersion.PPOCRV6;params[task+'.model_type']=ModelType.MOBILE if profile=='v5' else ModelType.SMALL
-  ENGINES[key]=RapidOCR(params=params)
- loaded=time.perf_counter()
- bmp=page.render(scale=number(args.get('dpi',180),72,300)/72);img=bmp.to_pil().convert('RGB');w,h=img.size;rx=ry=0;region=args.get('region')
- if region:
-  x,y,rw,rh=[number(v,0,1) for v in region];rx=int(x*w);ry=int(y*h);img=img.crop((rx,ry,min(w,int((x+rw)*w)),min(h,int((y+rh)*h))))
- rendered=time.perf_counter()
- from ocr_diagnostics import recognize_with_evidence
- evidence,diagnostics=recognize_with_evidence(ENGINES[key],np.asarray(img));recognized=time.perf_counter();blocks=[]
- def native(pt):
-  x,y=C.c_double(),C.c_double();r.FPDF_DeviceToPage(page,0,0,w,h,0,round(float(pt[0])+rx),round(float(pt[1])+ry),C.byref(x),C.byref(y));return [x.value,y.value]
- for b in evidence:
-  b['quad']=[native(v) for v in b['quad']]
-  for candidate in b['diagnostic']['candidates']:candidate['quad']=[native(v) for v in candidate['quad']]
-  b['diagnostic']['detectedQuad']=[native(v) for v in b['diagnostic']['detectedQuad']]
-  blocks.append({**b,'page':args['page']})
- # Spatial duplicate suppression preserves legitimate repeated words at distinct locations.
- unique=[];buckets={}
- for b in blocks:
-  k=''.join(b['text'].split());seen=buckets.setdefault(k,[])
-  if any(max(abs(b['quad'][j][v]-x['quad'][j][v]) for j in range(4) for v in (0,1))<2 for x in seen):continue
-  seen.append(b);unique.append(b)
- region_quad=[native(pt) for pt in [[0,0],[img.width,0],[img.width,img.height],[0,img.height]]] if region else None
- img.close();bmp.close();page.close()
- from ocr_reading_order import reading_order
- return {'regionQuad':region_quad,'rss':sample_memory(),'blocks':reading_order(unique),'skipped':False,'seconds':recognized-rendered,'diagnostics':diagnostics,'profile':profile,'timing':{'load':loaded-started,'render':rendered-loaded,'recognize':recognized-rendered,'total':time.perf_counter()-started},'engine':'RapidOCR / ONNX Runtime CPU','threads':threads,'batch':batch}
+ started=time.perf_counter();page=pdf[args['page']-1];bmp=None;img=None
+ try:
+  tp=page.get_textpage();text=tp.get_text_range().strip();tp.close()
+  if args.get('skipText',True) and not args.get('region'):
+   # A page number or header alone is not evidence of a complete searchable page.
+   complete=len(text)>4 if args.get('skipMode')=='any' else False
+   if args.get('skipMode')!='any' and len(text)>80:
+    tp=page.get_textpage();w,h=page.get_size();middle=tp.get_text_bounded(0,h*.15,w,h*.85).strip();tp.close();complete=len(middle)>50
+   if complete:
+    return {'blocks':[],'skipped':True,'skipReason':'existing-text-coverage'}
+  profile='v5' if args.get('profile')=='v5' else 'v6'
+  threads=max(1,min(os.cpu_count() or 1,int(args.get('threads',4))));batch=max(1,min(32,int(args.get('batch',6))));key=(profile,threads,batch)
+  if key not in ENGINES:
+   ENGINES.clear()
+   from rapidocr import RapidOCR,OCRVersion,ModelType
+   names=['ch_PP-OCRv5_det_mobile','ch_PP-OCRv5_rec_mobile'] if profile=='v5' else ['multi_PP-OCRv6_det_small','multi_PP-OCRv6_rec_small'];params={'Global.log_level':'error','Global.max_side_len':3200,'Global.text_score':.3,'Rec.rec_batch_num':batch,'EngineConfig.onnxruntime.intra_op_num_threads':threads,'EngineConfig.onnxruntime.inter_op_num_threads':1}
+   for task,name in zip(['Det','Rec','Cls'],names+['ch_ppocr_mobile_v2.0_cls_mobile']):
+    file=ROOT/'models'/f'{name}.onnx'
+    if not file.exists():raise ValueError('离线模型缺失：'+file.name)
+    params[task+'.model_path']=str(file)
+    if task!='Cls':params[task+'.ocr_version']=OCRVersion.PPOCRV5 if profile=='v5' else OCRVersion.PPOCRV6;params[task+'.model_type']=ModelType.MOBILE if profile=='v5' else ModelType.SMALL
+   ENGINES[key]=RapidOCR(params=params)
+  loaded=time.perf_counter()
+  bmp=page.render(scale=number(args.get('dpi',180),72,300)/72);img=bmp.to_pil().convert('RGB');w,h=img.size;rx=ry=0;region=args.get('region')
+  if region:
+   x,y,rw,rh=[number(v,0,1) for v in region];rx=int(x*w);ry=int(y*h);img=img.crop((rx,ry,min(w,int((x+rw)*w)),min(h,int((y+rh)*h))))
+  rendered=time.perf_counter()
+  from ocr_diagnostics import recognize_with_evidence
+  evidence,diagnostics=recognize_with_evidence(ENGINES[key],np.asarray(img));recognized=time.perf_counter();blocks=[]
+  def native(pt):
+   x,y=C.c_double(),C.c_double();r.FPDF_DeviceToPage(page,0,0,w,h,0,round(float(pt[0])+rx),round(float(pt[1])+ry),C.byref(x),C.byref(y));return [x.value,y.value]
+  for b in evidence:
+   b['quad']=[native(v) for v in b['quad']]
+   for candidate in b['diagnostic']['candidates']:candidate['quad']=[native(v) for v in candidate['quad']]
+   b['diagnostic']['detectedQuad']=[native(v) for v in b['diagnostic']['detectedQuad']]
+   blocks.append({**b,'page':args['page']})
+  # Spatial duplicate suppression preserves legitimate repeated words at distinct locations.
+  unique=[];buckets={}
+  for b in blocks:
+   k=''.join(b['text'].split());seen=buckets.setdefault(k,[])
+   if any(max(abs(b['quad'][j][v]-x['quad'][j][v]) for j in range(4) for v in (0,1))<2 for x in seen):continue
+   seen.append(b);unique.append(b)
+  region_quad=[native(pt) for pt in [[0,0],[img.width,0],[img.width,img.height],[0,img.height]]] if region else None
+  from ocr_reading_order import reading_order
+  return {'regionQuad':region_quad,'rss':sample_memory(),'blocks':reading_order(unique),'skipped':False,'seconds':recognized-rendered,'diagnostics':diagnostics,'profile':profile,'timing':{'load':loaded-started,'render':rendered-loaded,'recognize':recognized-rendered,'total':time.perf_counter()-started},'engine':'RapidOCR / ONNX Runtime CPU','threads':threads,'batch':batch}
+ finally:
+  if img is not None:img.close()
+  if bmp is not None:bmp.close()
+  page.close()
 
 def run(args, *, _preview=False, _tagged_preview_page=None):
  global CACHED_PDF,CACHED_PATH

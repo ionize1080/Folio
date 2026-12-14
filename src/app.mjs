@@ -119,6 +119,8 @@ const settings = readSettings(
     quality: 2,
     undo: 40,
     showBookmarks: true,
+    saveMode: "auto",
+    wheelLines: 3,
   },
   localStorage.getItem("folio-settings"),
 );
@@ -295,9 +297,11 @@ async function restore(v) {
     v.ocr !== S.ocr
   )
     await refreshNative(v.nativeEdits || [], v.ocr || [], v.ocrReference);
+  const rotationChanged = v.rotation !== S.rotation;
   Object.assign(S, v);
   documentSession.change();
   setDirty(stateKey() !== S.baseline);
+  if (rotationChanged) thumbnailSidebar?.invalidate();
   rebuild();
   renderPage();
 }
@@ -499,7 +503,8 @@ async function confirmDiscard(closing = false) {
         primary: true,
         run: async () => {
           const result = await savePDF(false, true);
-          done(result?.status === "saved" && !S.dirty);
+          if (result?.status === "saved" && !S.dirty) done(true);
+          else if (result?.status === "canceled") done(false);
         },
       },
     ]);
@@ -797,13 +802,23 @@ async function loadPDF(
       await renderPage();
       const open = await initialAction;
       if (open?.dest) {
-        const d = open.dest,
-          ref = d[0],
-          page =
-            typeof ref === "number"
-              ? ref + 1
-              : await pdf.getPageIndex(ref).then((i) => i + 1);
-        await jump({ target: { page, mode: d[1]?.name, args: d.slice(2) } });
+        try {
+          const d =
+            typeof open.dest === "string"
+              ? await pdf.getDestination(open.dest)
+              : open.dest;
+          if (Array.isArray(d) && d.length) {
+            const ref = d[0],
+              page =
+                typeof ref === "number"
+                  ? ref + 1
+                  : ref && typeof ref === "object"
+                    ? await pdf.getPageIndex(ref).then((i) => i + 1)
+                    : null;
+            if (Number.isInteger(page) && page >= 1 && page <= S.info.pageCount)
+              await jump({ target: { page, mode: d[1]?.name, args: d.slice(2) } });
+          }
+        } catch {}
       }
     }
     syncZoom();
@@ -1120,7 +1135,7 @@ function updateTreeLayout(){
     if(!settings.wrap)return settings.row;
     const n=S.visible[i],depth=Math.min(S.depth.get(n.id)||0,24),font=`${n.italic?'italic':'normal'} ${n.bold?700:400} 12px ${fontFamily}`;
     const pageWidth=Math.max(28,16+measure(String(n.target.page||'↗'),`11px ${fontFamily}`));
-    const available=Math.max(20,width-77-depth*16-pageWidth);
+    const available=Math.max(20,width-81-depth*16-pageWidth);
     return measure(n.title.replace(/\s+/g,' '),font)>available+.25?Math.max(48,settings.row):settings.row;
   });
   $("#tree-spacer").style.height=treeLayout.total+'px';return treeLayout;
@@ -1152,7 +1167,7 @@ function renderTree() {
       row.className = "tree-row" + (selected ? " selected" : "") + (matching?.has(n.id) ? " filter-match" : "");
       row.dataset.id = n.id;
       row.style.height = height + "px";
-      row.style.paddingLeft = Math.min(d, 24) * 16 + 4 + "px";
+      row.style.paddingLeft = Math.min(d, 24) * 16 + 8 + "px";
       row.style.setProperty("--d", Math.min(d, 24));
       row.draggable = true;
       row.role = "treeitem";
@@ -1195,9 +1210,50 @@ function renderTree() {
   }
   else $("#tree").removeAttribute("aria-activedescendant");
 }
+function activeReadingBookmarkId() {
+  if (!S.pdf || !S.page) return null;
+  const pageNodes = [];
+  for (const [id] of rowCache) {
+    const n = S.index.get(id);
+    if (n?.target?.page === S.page) pageNodes.push(n);
+  }
+  if (!pageNodes.length) return null;
+  if (pageNodes.length === 1) return pageNodes[0].id;
+  const chosen = selectedNode();
+  if (chosen && chosen.target?.page === S.page && surface.pinnedNav?.page === S.page)
+    return chosen.id;
+  const entry = surface.entries.get(S.page);
+  if (entry?.viewport) {
+    const hostTop = surface.host.getBoundingClientRect().top;
+    const shellTop = entry.shell.getBoundingClientRect().top;
+    const viewY = Math.max(0, hostTop - shellTop) + 28;
+    const vp = entry.viewport;
+    let bestId = null, bestY = -Infinity;
+    for (const n of pageNodes) {
+      const t = n.target, a = t.args || [];
+      let y = null;
+      if (t.mode === "XYZ" && Number.isFinite(a[1]))
+        y = vp.convertToViewportPoint(Number.isFinite(a[0]) ? a[0] : vp.viewBox[0], a[1])[1];
+      else if (["FitH", "FitBH"].includes(t.mode) && Number.isFinite(a[0]))
+        y = vp.convertToViewportPoint(vp.viewBox[0], a[0])[1];
+      else if (t.mode === "FitR" && a.length >= 4 && a.slice(0, 4).every(Number.isFinite)) {
+        const r = vp.convertToViewportRectangle(a);
+        y = Math.min(r[1], r[3]);
+      }
+      if (y !== null && y <= viewY && y >= bestY) {
+        bestY = y;
+        bestId = n.id;
+      }
+    }
+    if (bestId) return bestId;
+  }
+  if (chosen && chosen.target?.page === S.page) return chosen.id;
+  return pageNodes[0].id;
+}
 function markReadingPage() {
+  const currentId = activeReadingBookmarkId();
   for (const [id, { row }] of rowCache) {
-    const current = S.index.get(id)?.target?.page === S.page;
+    const current = id === currentId;
     if (current === row.hasAttribute("aria-current")) continue;
     if (current) row.setAttribute("aria-current", "page");
     else row.removeAttribute("aria-current");
@@ -1447,8 +1503,7 @@ async function jump(n) {
     toast("此书签包含外部或特殊动作，本软件仅保留、不执行该动作");
     return;
   }
-  const t = clone(n.target),
-    previous = visiblePdfPoint();
+  const t = clone(n.target);
   const nav = ++surface.navigation;
   await surface.finishPageEdit(t.page);
   if (nav !== surface.navigation) return;
@@ -1457,19 +1512,17 @@ async function jump(n) {
   if (["Fit", "FitB"].includes(t.mode)) S.zoom = "fit";
   else if (["FitH", "FitBH"].includes(t.mode)) {
     S.zoom = "width";
-    t.args[0] ??= previous[1];
   } else if (t.mode === "XYZ") {
-    S.zoom = String(t.args[2] || S.scale);
-    t.args[0] ??= previous[0];
-    t.args[1] ??= previous[1];
-  } else {
+    if (Number.isFinite(t.args?.[2]) && t.args[2] > 0)
+      S.zoom = String(t.args[2]);
+  } else if (t.mode === "FitR" || ["FitV", "FitBV"].includes(t.mode)) {
     const page = await S.pdf.getPage(t.page),
       view = page.getViewport({
         scale: 1,
-        rotation: S.rotation[t.page] ?? page.rotate,
+        rotation: surface.rotation(t.page),
       });
     if (nav !== surface.navigation) return;
-    if (t.mode === "FitR") {
+    if (t.mode === "FitR" && t.args?.length >= 4 && t.args.slice(0, 4).every(Number.isFinite)) {
       const r = view.convertToViewportRectangle(t.args),
         w = Math.abs(r[2] - r[0]),
         h = Math.abs(r[3] - r[1]);
@@ -1482,7 +1535,6 @@ async function jump(n) {
         );
     } else if (["FitV", "FitBV"].includes(t.mode)) {
       S.zoom = String(($("#canvas-host").clientHeight - 56) / view.height);
-      t.args[0] ??= previous[0];
     }
   }
   if (settings.ignoreZoom) S.zoom = inheritedZoom;
@@ -1493,12 +1545,22 @@ function syncZoom() {
   const select = $("#zoom");
   const target = String(S.zoom);
   if (select.value === target) return;
-  if (![...select.options].some((o) => o.value === target)) {
-    const o = document.createElement("option");
-    o.value = target;
-    o.textContent = Math.round(Number(S.zoom) * 100) + "%";
-    select.append(o);
+  const preset = [...select.options].find(
+    (o) => !o.dataset.custom && o.value === target,
+  );
+  let custom = select.querySelector("option[data-custom]");
+  if (preset) {
+    custom?.remove();
+    select.value = target;
+    return;
   }
+  if (!custom) {
+    custom = document.createElement("option");
+    custom.dataset.custom = "true";
+    select.append(custom);
+  }
+  custom.value = target;
+  custom.textContent = Math.round(Number(S.zoom) * 100) + "%";
   select.value = target;
 }
 function capture() {
@@ -2442,9 +2504,13 @@ function annotateDialog() {
     ],
   );
 }
+let activeDrawLayer = null;
 function startDraw(type, text,style={}) {
+  stopDraw();
   const layer = $("#draw-layer");
   if (!layer) return;
+  const drawPage = S.page, drawView = S.view;
+  activeDrawLayer = layer;
   layer.classList.add("active");
   status("在页面上拖动添加批注 · Esc 退出");
   let start, box, points=[];
@@ -2454,7 +2520,7 @@ function startDraw(type, text,style={}) {
     start = [e.clientX - r.left, e.clientY - r.top];points=[start];
     box = document.createElement("div");
     box.className = "selection-box";
-    if(freehand){box=document.createElementNS("http://www.w3.org/2000/svg","svg");box.setAttribute("width",r.width);box.setAttribute("height",r.height);box.style.pointerEvents="none";box.innerHTML=`<polyline fill="none" stroke="${style.color||"#5267db"}" stroke-width="${(style.width||2)*S.view.scale}" stroke-linecap="round" stroke-linejoin="round" opacity="${style.opacity??1}"/>`;}
+    if(freehand){box=document.createElementNS("http://www.w3.org/2000/svg","svg");box.setAttribute("width",r.width);box.setAttribute("height",r.height);box.style.pointerEvents="none";box.innerHTML=`<polyline fill="none" stroke="${style.color||"#5267db"}" stroke-width="${(style.width||2)*drawView.scale}" stroke-linecap="round" stroke-linejoin="round" opacity="${style.opacity??1}"/>`;}
     layer.replaceChildren(box);
     layer.setPointerCapture(e.pointerId);
   };
@@ -2478,13 +2544,21 @@ function startDraw(type, text,style={}) {
         Math.max(0, Math.min(r.width, e.clientX - r.left)),
         Math.max(0, Math.min(r.height, e.clientY - r.top)),
       ];
-    if (Math.abs(end[0] - start[0]) < 3 || Math.abs(end[1] - start[1]) < 3) {
-      end[0] = Math.min(r.width, start[0] + 24);
-      end[1] = Math.min(r.height, start[1] + 24);
+    if (!freehand) {
+      if (Math.abs(end[0] - start[0]) < 3 && Math.abs(end[1] - start[1]) < 3) {
+        end[0] = Math.min(r.width, start[0] + 24);
+        end[1] = Math.min(r.height, start[1] + 24);
+      } else {
+        if (Math.abs(end[0] - start[0]) < 3) end[0] = Math.min(r.width, start[0] + 12);
+        if (Math.abs(end[1] - start[1]) < 3) end[1] = Math.min(r.height, start[1] + 12);
+      }
+    } else if (points.length < 2 && Math.hypot(end[0] - start[0], end[1] - start[1]) < 2) {
+      end[0] = Math.min(r.width, start[0] + 4);
+      end[1] = Math.min(r.height, start[1] + 4);
     }
-    const path=freehand?[...points,end].map(p=>S.view.convertToPdfPoint(...p)):null;
-    const a = S.view.convertToPdfPoint(...start),
-      b = S.view.convertToPdfPoint(...end),
+    const path=freehand?[...points,end].map(p=>drawView.convertToPdfPoint(...p)):null;
+    const a = drawView.convertToPdfPoint(...start),
+      b = drawView.convertToPdfPoint(...end),
       rect = [
         Math.min(a[0], b[0]),
         Math.min(a[1], b[1]),
@@ -2496,7 +2570,7 @@ function startDraw(type, text,style={}) {
         ...S.annotations,
         {
           id: uid(),
-          page: S.page,
+          page: drawPage,
           type,
           text,
           rect,
@@ -2511,11 +2585,14 @@ function startDraw(type, text,style={}) {
   };
 }
 function stopDraw() {
-  const layer = $("#draw-layer");
-  if (!layer) return;
-  layer.classList.remove("active");
-  layer.replaceChildren();
-  layer.onpointerdown = layer.onpointermove = layer.onpointerup = null;
+  const layers = new Set([activeDrawLayer, $("#draw-layer"), ...$$(".draw.active")].filter(Boolean));
+  activeDrawLayer = null;
+  if (!layers.size) return;
+  for (const layer of layers) {
+    layer.classList.remove("active");
+    layer.replaceChildren();
+    layer.onpointerdown = layer.onpointermove = layer.onpointerup = null;
+  }
   status("就绪");
 }
 const searchTextCache = new WeakMap();
@@ -2930,6 +3007,7 @@ const surface = new PageSurface(
   },
   error,
 );
+surface.onScroll = () => markReadingPage();
 function showTargetMarker() {
   const m = surface.marker,
     e = surface.entries.get(S.page);
@@ -3497,8 +3575,8 @@ function multiGenerateDialog() {
           `<div class="rule-card" data-rule="${i}" data-level="${Math.min(i + 1, 6)}"><div class="rule-toolbar"><input class="rg-level" data-field="level" type="number" min="1" value="${r.level}" readonly aria-label="层级" tabindex="-1"><input data-field="name" value="${esc(r.name)}" aria-label="层级名称"><label class="check rg-switch"><input data-field="enabled" type="checkbox" ${r.enabled ? "checked" : ""}>启用</label><span class="rule-actions"><button type="button" data-duplicate title="复制此层级" aria-label="复制此层级">${icon("copy")}</button><button type="button" data-move="-1" title="上移一级" aria-label="上移">${icon("up")}</button><button type="button" data-move="1" title="下移一级" aria-label="下移">${icon("down")}</button><button type="button" data-delete class="danger" title="删除此层级" aria-label="删除此层级">${icon("trash")}</button></span></div>
 <section class="rg-section"><h4>匹配哪些行</h4><input data-field="pattern" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off" aria-label="正则表达式" placeholder="正则表达式，例如 ^第.+章"><small class="rule-pattern-error" role="status"></small><div class="pattern-chips" role="group" aria-label="常用模式">${PATTERN_CHIPS.map(([label, pattern]) => `<button type="button" translate="no" data-pattern="${esc(pattern)}" title="${esc(pattern)}">${label}</button>`).join("")}</div><div class="rg-live-sample" hidden></div></section>
 <section class="rg-section"><h4>书签标题</h4><div class="form-grid"><label>标题取自<select data-field="titleMode"><option value="template" ${!r.titleMode || r.titleMode === "template" ? "selected" : ""}>模板</option><option value="line" ${r.titleMode === "line" ? "selected" : ""}>整行文字</option><option value="match" ${r.titleMode === "match" ? "selected" : ""}>匹配部分</option></select></label><label>模板<input data-field="template" value="${esc(r.template)}" spellcheck="false" title="$0 整个匹配，$1 / $2 捕获组，{page} 页码"></label></div><div class="rg-token-chips" role="group" aria-label="插入模板变量">${[["$0", "完整匹配"], ["$1", "第 1 组"], ["$2", "第 2 组"], ["{page}", "页码"]].map(([tok, tip]) => `<button type="button" data-token="${tok}" title="插入 ${tip}">${tok}</button>`).join("")}</div><label class="check"><input data-field="requireGroups" type="checkbox" ${r.requireGroups !== false ? "checked" : ""}>模板用到的捕获组为空时跳过</label></section>
-<section class="rg-section"><h4>跳转位置</h4><div class="form-grid"><label>标题上方留白<span class="rg-input-unit"><input data-field="offset" type="number" step="any" value="${r.offset}"><span class="rg-unit">${unitLabel()}</span></span></label><label>定位到捕获组<input data-field="targetGroup" type="number" min="0" value="${r.targetGroup || 0}" title="0 表示匹配开头"></label></div></section>
-<section class="rg-section"><h4>书签样式</h4><div class="property-row rg-style"><label class="rg-toggle" title="粗体"><input data-field="bold" type="checkbox" ${r.bold ? "checked" : ""}><b>B</b></label><label class="rg-toggle" title="斜体"><input data-field="italic" type="checkbox" ${r.italic ? "checked" : ""}><i>I</i></label><label class="rg-color" title="颜色"><input data-field="color" type="color" value="${r.color}"></label></div></section></div>`,
+<section class="rg-section"><h4>跳转位置</h4><div class="form-grid"><label>标题上方留白<span class="rg-input-unit"><input data-field="offset" type="number" step="any" value="${Number.isFinite(Number(r.offset)) ? Number(r.offset) : 16}"><span class="rg-unit">${unitLabel()}</span></span></label><label>定位到捕获组<input data-field="targetGroup" type="number" min="0" value="${Math.max(0, Math.floor(Number(r.targetGroup) || 0))}" title="0 表示匹配开头"></label></div></section>
+<section class="rg-section"><h4>书签样式</h4><div class="property-row rg-style"><label class="rg-toggle" title="粗体"><input data-field="bold" type="checkbox" ${r.bold ? "checked" : ""}><b>B</b></label><label class="rg-toggle" title="斜体"><input data-field="italic" type="checkbox" ${r.italic ? "checked" : ""}><i>I</i></label><label class="rg-color" title="颜色"><input data-field="color" type="color" value="${/^#[0-9a-f]{6}$/i.test(r.color || "") ? r.color : "#263449"}"></label></div></section></div>`,
       )
       .join("");
     activeRule = Math.max(0, Math.min(activeRule, rules.length - 1));
@@ -3773,15 +3851,20 @@ function multiGenerateDialog() {
     previewPage++;
     drawResults();
   };
+  let targetRenderTask = null, targetRenderSeq = 0;
   $("#multi-preview").onclick = (e) => {
     const el = e.target.closest("[data-preview]");
     if (!el) return;
     $("#multi-preview .preview-item.active")?.classList.remove("active");
     el.classList.add("active");
+    const seq = ++targetRenderSeq;
+    targetRenderTask?.cancel();
     guarded(async () => {
-      const n = previewNodes[+el.dataset.preview],
-        p = await S.pdf.getPage(n.target.page),
-        vp = p.getViewport({
+      const n = previewNodes[+el.dataset.preview];
+      if (!n) return;
+      const p = await S.pdf.getPage(n.target.page);
+      if (cancelled || seq !== targetRenderSeq) return;
+      const vp = p.getViewport({
           scale: 1.2,
           rotation: surface.rotation(n.target.page),
         }),
@@ -3790,6 +3873,7 @@ function multiGenerateDialog() {
           n.target.args[1],
         ),
         canvas = $("#multi-target-preview");
+      if (!canvas) return;
       $("#multi-target-wrap").hidden = false;
       $("#multi-target-label").textContent = `落点预览 · 第 ${n.target.page} 页`;
       canvas.hidden = false;
@@ -3797,11 +3881,18 @@ function multiGenerateDialog() {
       canvas.height = 170;
       const x = Math.max(0, point[0] - 30),
         y = Math.max(0, point[1] - 24);
-      await p.render({
+      targetRenderTask = p.render({
         canvasContext: canvas.getContext("2d"),
         viewport: vp,
         transform: [1, 0, 0, 1, -x, -y],
-      }).promise;
+      });
+      try {
+        await targetRenderTask.promise;
+      } catch (err) {
+        if (err?.name === "RenderingCancelledException") return;
+        throw err;
+      }
+      if (cancelled || seq !== targetRenderSeq) return;
       const ctx = canvas.getContext("2d");
       ctx.fillStyle = "rgba(86,100,217,.16)";
       for (const s of n.origin?.titleSegments || [])
@@ -4445,7 +4536,7 @@ window.desktop?.onClose(async () => {
     toast("正在处理文档，请完成后关闭");
     return;
   }
-  if (await confirmDiscard()) window.desktop.close();
+  if (await confirmDiscard(true)) window.desktop.close();
 });
 window.addEventListener("beforeunload", (e) => {
   if ((S.dirty || S.flowDraftDirty) && !window.desktop) {

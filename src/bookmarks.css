@@ -137,6 +137,7 @@ label.has-choice > .choice { margin-top: 0; }
 .st-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 .st-state[data-status=high] { background: color-mix(in oklab, var(--ok) 13%, var(--panel)); color: var(--ok); }
 .st-state[data-status=review], .st-state[data-status=manual] { background: color-mix(in oklab, #f0b64a 18%, var(--panel)); color: #a76f0b; }
+body.dark .st-state[data-status=review], body.dark .st-state[data-status=manual] { color: #f5c66c; }
 .st-state[data-status=unmatched] { background: color-mix(in oklab, var(--danger) 10%, var(--panel)); color: var(--danger); }
 .st-detail { border: 0; border-top: 1px solid var(--line); border-radius: 0 0 var(--r-md) var(--r-md); background: var(--panel2); }
 .st-detail > summary { font-size: 12px; font-weight: 550; color: var(--muted); padding: 6px 14px; }
@@ -187,7 +188,7 @@ label.has-choice > .choice { margin-top: 0; }
 
 /* ───────────── 7. Bookmark tree ───────────── */
 .tree-row { --guide: color-mix(in oklab, var(--text) 9%, transparent); border-radius: var(--r-sm); margin-inline: 6px; transition: background-color var(--t-fast) var(--ease); }
-.tree-row::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: calc(var(--d, 0) * 16px); pointer-events: none;
+.tree-row::before { content: ""; position: absolute; left: 8px; top: 0; bottom: 0; width: calc(var(--d, 0) * 16px); pointer-events: none;
   background: repeating-linear-gradient(90deg, transparent 0 7px, var(--guide) 7px 8px, transparent 8px 16px); }
 .tree-row .page { font-variant-numeric: tabular-nums; font-size: 11px; color: var(--muted); background: var(--panel2); border-radius: 99px; padding: 1px 8px; min-width: 28px; text-align: center; }
 .tree-row.selected .page { background: color-mix(in oklab, var(--accent) 16%, var(--panel)); color: var(--accent); }
@@ -403,6 +404,7 @@ html[lang=en] .rules-v2 .rg-settings .form-grid:has(#multi-line-mode) { grid-tem
 .rules-v2 #multi-summary strong { font-size: 20px; font-weight: 700; color: var(--text); letter-spacing: -.01em; }
 .rules-v2 #multi-summary[data-state=empty] strong { font-size: 15px; color: var(--muted); }
 .rules-v2 #multi-summary .rg-issues { color: #b0731a; font-weight: 600; }
+body.dark .rules-v2 #multi-summary .rg-issues { color: #f5c66c; }
 .rules-v2 .rg-results-nav { display: flex; align-items: center; gap: 4px; }
 .rules-v2 .rg-results-nav[hidden] { display: none; }
 .rules-v2 .rg-results-nav input { flex: 1; min-width: 0; height: 30px; min-height: 30px; font-size: 12.5px; }
@@ -448,7 +450,8 @@ html[lang=en] .rules-v2 .rg-settings .form-grid:has(#multi-line-mode) { grid-tem
 @media (max-width: 760px) {
   .rules-v2 .rules-workspace { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr) minmax(0, 1fr); }
   .rules-v2 .rules-nav { grid-row: auto; max-height: 160px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .rules-v2 .rg-footer-options { display: none; }
+  .rules-v2 #modal-footer { flex-wrap: wrap; gap: 8px; }
+  .rules-v2 .rg-footer-options { flex-wrap: wrap; gap: 8px; width: 100%; margin-right: 0; }
 }
 
 #modal.rules-v2 #modal-body .rg-style > label { flex: none; margin: 0; }

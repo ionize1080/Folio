@@ -469,6 +469,10 @@ export async function ocrDialogV4(ctx) {
       }
       nativeStarted = true;
       await refreshNative(S.nativeEdits || [], r.blocks, r.reference);
+      if (cancelApply || closed) {
+        if (!closed) $("#ocr-status").textContent = "已取消应用，原文档未改动。";
+        return;
+      }
       commit(structuredClone(S.nodes), {
         ocr: r.blocks,
         ocrReference: r.reference,
@@ -993,12 +997,14 @@ export async function ocrDialogV4(ctx) {
     stopRegion?.();
     $("#ocr-region").value = "";
   };
+  let scrollTimer;
   setCleanup(() => {
     stream?.destroy();
     stopRegion?.();
     closed = true;
     epoch++;
     clearTimeout(pollTimer);
+    clearTimeout(scrollTimer);
     renderTask?.cancel();
     disposePicker();
     closeButton.onclick = previousClose;
@@ -1014,18 +1020,21 @@ export async function ocrDialogV4(ctx) {
         (b) => b.toString(16).padStart(2, "0"),
       ).join("")
     : null;
+  if (closed) return;
   if (
     S.ocrTask?.bytes === S.bytes &&
     currentInputHash &&
     S.ocrTask.inputHash === currentInputHash
   ) {
     const existing = await api({ action: "status" });
+    if (closed) return;
     if (existing?.id === S.ocrTask.id) {
       job = existing.id;
       mergeInfo(existing);
       running = existing.running;
     }
   }
+  if (closed || !$("#ocr-canvas")) return;
   if (!states.size) {
     for (const p of [
       ...new Set([...S.ocr.map((b) => b.page), ...localCorrections.keys()]),
@@ -1143,8 +1152,8 @@ export async function ocrDialogV4(ctx) {
     remembered = JSON.parse(localStorage.getItem(reviewKey) || "null");
   } catch {}
   await loadPage(scope.includes(remembered?.page) ? remembered.page : scope[0]);
+  if (closed) return;
   if (remembered?.offset) host.scrollTop += remembered.offset;
-  let scrollTimer;
   host.addEventListener(
     "scroll",
     () => {

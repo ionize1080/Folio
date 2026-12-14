@@ -6,7 +6,7 @@ import pikepdf as p
 def ident(obj): return '%d:%d' % obj.objgen
 def array(obj): return list(obj) if isinstance(obj,p.Array) else [] if obj is None else [obj]
 def saved(pdf, **info):
-    out=io.BytesIO();pdf.save(out);data=out.getvalue()
+    out=io.BytesIO();pdf.save(out,encryption=True);data=out.getvalue()
     with p.open(io.BytesIO(data)) as check:
         if len(check.pages)!=len(pdf.pages): raise ValueError('页数校验失败')
     if len(data)>80*1024**2: raise ValueError('结果超过 80 MB')
@@ -166,20 +166,21 @@ def render(args):
         doc=source
         if not 1<=number<=len(doc):raise ValueError('页码无效')
         states=o.get('layers')
-        if states is not None:
-            if not isinstance(states,dict) or len(states)>1000:raise ValueError('图层状态无效')
-            groups=doc.get_ocgs();on=[];off=[]
-            for key,value in states.items():
-                if not re.fullmatch(r'\d+:0',key) or int(key.split(':')[0]) not in groups or type(value)!=bool:raise ValueError('图层 ID 或状态无效')
-            for ref,group in groups.items():
-                (on if states.get(str(ref)+':0',group['on']) else off).append(ref)
-            doc.set_layer(-1,on=on,off=off)
-            # MuPDF's renderer must reopen to observe changed default states.
-            data=doc.tobytes();doc=fitz.open(stream=data,filetype='pdf')
-        page=doc[number-1];r=page.rect;clip=fitz.Rect(r.x0+x*r.width,r.y0+y*r.height,r.x0+(x+w)*r.width,r.y0+(y+h)*r.height)
-        if math.ceil(clip.width*dpi/72)*math.ceil(clip.height*dpi/72)>12_000_000:raise ValueError('单次渲染最多 1200 万像素，请降低 DPI 或缩小区域')
-        pix=page.get_pixmap(matrix=fitz.Matrix(dpi/72,dpi/72),clip=clip,alpha=False,annots=o.get('annotations',True) is not False)
-        data=pix.tobytes('png');matrix=fitz.Matrix(72/dpi,0,0,72/dpi,pix.x*72/dpi,pix.y*72/dpi)*page.derotation_matrix*~page.transformation_matrix
-        output={'image':base64.b64encode(data).decode(),'mimeType':'image/png','page':number,'dpi':dpi,'width':pix.width,'height':pix.height,'region':region,'imageToPdf':list(matrix),'renderer':'MuPDF'}
-        if doc is not source:doc.close()
-        return output
+        try:
+            if states is not None:
+                if not isinstance(states,dict) or len(states)>1000:raise ValueError('图层状态无效')
+                groups=doc.get_ocgs();on=[];off=[]
+                for key,value in states.items():
+                    if not re.fullmatch(r'\d+:0',key) or int(key.split(':')[0]) not in groups or type(value)!=bool:raise ValueError('图层 ID 或状态无效')
+                for ref,group in groups.items():
+                    (on if states.get(str(ref)+':0',group['on']) else off).append(ref)
+                doc.set_layer(-1,on=on,off=off)
+                # MuPDF's renderer must reopen to observe changed default states.
+                data=doc.tobytes();doc=fitz.open(stream=data,filetype='pdf')
+            page=doc[number-1];r=page.rect;clip=fitz.Rect(r.x0+x*r.width,r.y0+y*r.height,r.x0+(x+w)*r.width,r.y0+(y+h)*r.height)
+            if math.ceil(clip.width*dpi/72)*math.ceil(clip.height*dpi/72)>12_000_000:raise ValueError('单次渲染最多 1200 万像素，请降低 DPI 或缩小区域')
+            pix=page.get_pixmap(matrix=fitz.Matrix(dpi/72,dpi/72),clip=clip,alpha=False,annots=o.get('annotations',True) is not False)
+            data=pix.tobytes('png');matrix=fitz.Matrix(72/dpi,0,0,72/dpi,pix.x*72/dpi,pix.y*72/dpi)*page.derotation_matrix*~page.transformation_matrix
+            return {'image':base64.b64encode(data).decode(),'mimeType':'image/png','page':number,'dpi':dpi,'width':pix.width,'height':pix.height,'region':region,'imageToPdf':list(matrix),'renderer':'MuPDF'}
+        finally:
+            if doc is not source:doc.close()

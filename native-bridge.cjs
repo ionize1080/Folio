@@ -124,6 +124,7 @@ class NativeBridge {
             "image-preview": 300000,
           }[args.command] ||
             300000);
+        const payload = JSON.stringify({ ...args, requestId, epoch }) + "\n";
         let timer;
         const finish = (fn, value) => {
           clearTimeout(timer);
@@ -149,7 +150,7 @@ class NativeBridge {
           this.cancel();
         }, limit);
         this.process.stdin.write(
-          JSON.stringify({ ...args, requestId, epoch }) + "\n",
+          payload,
           (e) => {
             if (e && this.pending === pending) {
               this.pending = null;

@@ -80,14 +80,14 @@ def run(manifest):
     write(str(manifest) + '.helper.json', {'pid': os.getpid()})
     try:
         report('preparing', 'Verifying and extracting the update. Keep Folio open.')
-        if digest(m['file']) != m['hash']:
+        if digest(m['file']).lower() != str(m['hash']).lower():
             raise ValueError('Update checksum mismatch')
         stage.mkdir()
         extract(m['file'], stage)
         new = stage / 'Folio-PDF-Studio'
         info = json.loads((new / 'BUILD-INFO.json').read_text(encoding='utf-8'))
         for file, key in [('Folio.exe', 'exe_sha256'), ('resources/app.asar', 'asar_sha256')]:
-            if digest(new / file) != info[key]:
+            if digest(new / file).lower() != str(info[key]).lower():
                 raise ValueError('Packaged binary checksum mismatch')
         version = info['version'] + ('-' + info['releaseChannel'] if info.get('releaseChannel') else '')
         if version.lower() != m['version'].lstrip('v').lower():
@@ -117,18 +117,32 @@ def run(manifest):
     except Exception as error:
         if child and child.poll() is None:
             subprocess.run(['taskkill.exe', '/PID', str(child.pid), '/T', '/F'], creationflags=0x08000000, capture_output=True)
+        failed_dir = Path(str(stage) + '-failed')
+        rollback_error = None
         if moved:
-            if target.exists():
-                move(target, str(stage) + '-failed')
-            move(backup, target)
-        report('failed', 'Original retained: ' + str(error))
-        if kernel.WaitForSingleObject(parent, 0) == 0:
-            start()
+            try:
+                if target.exists():
+                    move(target, failed_dir)
+                move(backup, target)
+            except Exception as rb_err:
+                rollback_error = rb_err
+        detail = f'Original retained: {error}' if not rollback_error else f'Rollback incomplete ({rollback_error}); backup at {backup}: {error}'
+        try:
+            report('failed', detail)
+        except Exception:
+            pass
+        if not rollback_error and kernel.WaitForSingleObject(parent, 0) == 0:
+            try:
+                start()
+            except Exception:
+                pass
+        if failed_dir.exists():
+            shutil.rmtree(failed_dir, ignore_errors=True)
         raise
     finally:
         kernel.CloseHandle(parent)
         if stage.exists():
-            shutil.rmtree(stage)
+            shutil.rmtree(stage, ignore_errors=True)
 
 if __name__ == '__main__':
     run(sys.argv[1])

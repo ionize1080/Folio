@@ -1556,8 +1556,8 @@ body[data-right="narrow"] .inspector > .panel-rail {
   transition: background-color 0.12s;
 }
 .tree-row.drop-inside {
-  background: #e6ebff !important;
-  box-shadow: inset 0 0 0 2px #6475df;
+  background: var(--accent-soft) !important;
+  box-shadow: inset 0 0 0 2px var(--accent);
   border-radius: 6px;
 }
 .tree-row.drop-before {
@@ -4991,6 +4991,10 @@ body.ai-resizing { cursor:col-resize; user-select:none; }
 .graphics-dialog textarea,.graphics-dialog input,.assembly-dialog input,.graphics-dialog select,.assembly-dialog select { width:100%;box-sizing:border-box; }
 .graphics-dialog details { margin:12px 0;padding:10px;border:1px solid var(--line,#ccd1d8);border-radius:6px; }
 .assembly-dialog li { display:flex;gap:8px;align-items:center;margin:8px 0; }.assembly-dialog li span { flex:1;overflow:hidden;text-overflow:ellipsis; }
+body.ai-sidebar-open.focus-reading > main { grid-template-columns: 0 minmax(100px, 1fr) var(--ai-width,480px) !important; }
+body.ai-sidebar-open.focus-reading .inspector { display: block !important; }
+body.ai-sidebar-open:is(.image-edit-mode, .object-select-mode) > main { margin-right: 0; }
+body.ai-sidebar-open:is(.image-edit-mode, .object-select-mode) .inspector { display: block !important; }
 body.ai-sidebar-open .inspector,body.ai-sidebar-open .inspector * { visibility: hidden !important; }
 .folio-ai-open { white-space: nowrap; }
 

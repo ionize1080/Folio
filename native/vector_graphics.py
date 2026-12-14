@@ -40,7 +40,8 @@ def list_graphics(page):
 
 
 def place(writer,page,edits):
-    resources=DictionaryObject(dict(page['/Resources']))
+    raw_res=page.get('/Resources',{});raw_res=raw_res.get_object() if hasattr(raw_res,'get_object') else raw_res
+    resources=DictionaryObject(dict(raw_res))
     xs=DictionaryObject(dict(objects(page)))
     resources[N('/XObject')]=xs
     page[N('/Resources')]=resources

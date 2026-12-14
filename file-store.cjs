@@ -12,7 +12,15 @@ class FileStore {
     this.handles = new Map();
     this.tickets = new Map();
     this.streams = new Map();
-    this.versions = new Map();
+    this.versions = process.platform === "win32"
+      ? new (class extends Map {
+          #k(k) { return typeof k === "string" ? path.resolve(k).toLowerCase() : k; }
+          get(k) { return super.get(this.#k(k)); }
+          set(k, v) { return super.set(this.#k(k), v); }
+          has(k) { return super.has(this.#k(k)); }
+          delete(k) { return super.delete(this.#k(k)); }
+        })()
+      : new Map();
     this.versionOrder = new WeakMap();
     this.versionSequence = 0;
   }
@@ -200,21 +208,22 @@ class FileStore {
   }
   async appendStream({ id, offset, bytes }) {
     const e = this.streams.get(id);
+    const buf = bytes ? Buffer.from(bytes) : null;
     if (
       !e ||
       e.writing ||
       offset !== e.offset ||
-      !bytes ||
-      bytes.length > 4 * 1024 ** 2 ||
-      e.offset + bytes.length > e.total
+      !buf ||
+      buf.length > 4 * 1024 ** 2 ||
+      e.offset + buf.length > e.total
     )
       throw Error("文件写入序列无效");
     e.writing = true;
     try {
-      await e.f.writeFile(Buffer.from(bytes));
+      await e.f.writeFile(buf);
       await storageBudget.add(e.tmp, { pinned: true });
-      e.hash.update(Buffer.from(bytes));
-      e.offset += bytes.length;
+      e.hash.update(buf);
+      e.offset += buf.length;
       e.time = Date.now();
       return e.offset;
     } catch (err) {

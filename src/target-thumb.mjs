@@ -35,13 +35,14 @@ export function installTargetThumb({ S, host, read }) {
       return;
     }
     const pdf = S.pdf;
+    const rotation = (((S.rotation?.[pageNumber] ?? S.info?.pages?.[pageNumber - 1]?.rotation ?? 0) % 360) + 360) % 360;
     let view = rendered?.view;
-    if (rendered?.pdf !== pdf || rendered?.pageNumber !== pageNumber) {
+    if (rendered?.pdf !== pdf || rendered?.pageNumber !== pageNumber || rendered?.rotation !== rotation) {
       const page = await pdf.getPage(pageNumber);
       if (t !== token) return;
-      const base = page.getViewport({ scale: 1 });
+      const base = page.getViewport({ scale: 1, rotation });
       const scale = W / base.width;
-      view = page.getViewport({ scale });
+      view = page.getViewport({ scale, rotation });
       const ratio = Math.min(devicePixelRatio || 1, 2);
       const off = document.createElement("canvas");
       off.width = Math.ceil(view.width * ratio); off.height = Math.ceil(view.height * ratio);
@@ -52,11 +53,17 @@ export function installTargetThumb({ S, host, read }) {
       canvas.width = off.width; canvas.height = off.height;
       canvas.style.width = view.width + "px"; canvas.style.height = view.height + "px";
       canvas.getContext("2d").drawImage(off, 0, 0);
-      rendered = { pdf, pageNumber, view };
+      rendered = { pdf, pageNumber, rotation, view };
     }
     canvas.hidden = false; empty.hidden = true;
 
-    const m = markerFor(mode, args), px = (x, y) => view.convertToViewportPoint(x ?? 0, y ?? 0);
+    const m = markerFor(mode, args);
+    const [topX, topY] = view.convertToPdfPoint(0, 0);
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    const px = (x, y) => {
+      const [vx, vy] = view.convertToViewportPoint(x ?? topX, y ?? topY);
+      return [clamp(vx, 0, view.width), clamp(vy, 0, view.height)];
+    };
     mark.hidden = m.kind === "none";
     mark.dataset.kind = m.kind;
     mark.style.cssText = "";
@@ -65,9 +72,23 @@ export function installTargetThumb({ S, host, read }) {
       mark.style.cssText = `left:${m.x == null ? 0 : x}px;top:${m.y == null ? 0 : y}px`;
       mark.dataset.loose = String(m.x == null || m.y == null);
     } else if (m.kind === "line") {
-      mark.style.cssText = `top:${m.y == null ? 0 : px(0, m.y)[1]}px`;
+      const p1 = px(view.viewBox[0], m.y), p2 = px(view.viewBox[2], m.y);
+      if (Math.abs(p1[1] - p2[1]) <= Math.abs(p1[0] - p2[0])) {
+        mark.dataset.kind = "line";
+        mark.style.cssText = `top:${m.y == null ? 0 : p1[1]}px`;
+      } else {
+        mark.dataset.kind = "vline";
+        mark.style.cssText = `left:${m.y == null ? 0 : p1[0]}px`;
+      }
     } else if (m.kind === "vline") {
-      mark.style.cssText = `left:${m.x == null ? 0 : px(m.x, 0)[0]}px`;
+      const p1 = px(m.x, view.viewBox[1]), p2 = px(m.x, view.viewBox[3]);
+      if (Math.abs(p1[0] - p2[0]) <= Math.abs(p1[1] - p2[1])) {
+        mark.dataset.kind = "vline";
+        mark.style.cssText = `left:${m.x == null ? 0 : p1[0]}px`;
+      } else {
+        mark.dataset.kind = "line";
+        mark.style.cssText = `top:${m.x == null ? 0 : p1[1]}px`;
+      }
     } else if (m.kind === "rect" && [m.l, m.b, m.r, m.t].every(Number.isFinite)) {
       const [x1, y1] = px(m.l, m.t), [x2, y2] = px(m.r, m.b);
       mark.style.cssText = `left:${Math.min(x1, x2)}px;top:${Math.min(y1, y2)}px;width:${Math.abs(x2 - x1)}px;height:${Math.abs(y2 - y1)}px`;

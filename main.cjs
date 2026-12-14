@@ -118,6 +118,7 @@ function ipc(name, fn) {
 const {readCreativeAsset,readCreativeUIFonts}=require('./creative-studio.cjs');
 const creativeRoot=app.isPackaged?path.join(process.resourcesPath,'creative'):path.join(__dirname,'.creative-web');
 ipc('creative-studio',async a=>{
+  a=objectPayload(a,'素材');
   const owner=sender();
   if(a.action==='ui-fonts')return readCreativeUIFonts(a.language);
   if(a.action!=='asset')throw Error('编辑命令应由 Folio 内的画布执行');
@@ -193,6 +194,11 @@ else app.whenReady().then(async () => {
   });
   const sources = new Map();
   const workers = new Map();
+  app.on("before-quit", () => {
+    for (const group of workers.values())
+      for (const bridge of Object.values(group)) { bridge.cancel(); void bridge.clearCache(); }
+    workers.clear();
+  });
   function editorWorker(kind) {
     if (sender() === win.webContents) return {native, background:backgroundNative, qpdf:qpdfNative}[kind];
     let group = workers.get(sender());

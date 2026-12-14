@@ -44,7 +44,7 @@ def process(args):
         condition=o.get('condition','Custom CMYK' if supplied else 'Generic CMYK proof')
         if not isinstance(condition,str) or len(condition)>256:raise ValueError('印刷条件名称无效')
         # Encode arbitrary Unicode as a PostScript hex string; no executable interpolation.
-        label='<feff'+condition.encode('utf-16-be').hex()+'>';profile=icc.as_posix().replace('(','\\(').replace(')','\\)')
+        label='<feff'+condition.encode('utf-16-be').hex()+'>';profile=icc.as_posix().replace('\\','\\\\').replace('(','\\(').replace(')','\\)')
         version={'x1a':'PDF/X-1a:2001','x3':'PDF/X-3:2002','x4':'PDF/X-4'}[standard]
         definition=tmp/'intent.ps';definition.write_text('''%!
 [/GTS_PDFXVersion ('''+version+''') /Title (Print production copy) /Trapped /False /DOCINFO pdfmark
@@ -55,7 +55,7 @@ def process(args):
 [{OutputIntent_PDFX} << /Type /OutputIntent /S /GTS_PDFX /DestOutputProfile {icc_PDFX}
 /OutputConditionIdentifier '''+label+''' /Info '''+label+''' /RegistryName (http://www.color.org) >> /PUT pdfmark
 [{Catalog} << /OutputIntents [{OutputIntent_PDFX}] >> /PUT pdfmark
-''',encoding='ascii')
+''',encoding='utf-8')
         run([engine('gs'),'-dSAFER','-dBATCH','-dNOPAUSE','-dQUIET','-sDEVICE=pdfwrite','-dPDFX='+str(levels[standard]),
              '-dPDFXCompatibilityPolicy=2','-sColorConversionStrategy=CMYK','-sOutputICCProfile='+str(icc),
              '-dEmbedAllFonts=true','-dAutoRotatePages=/None','--permit-file-read='+str(icc),'-sOutputFile='+str(out),definition,args['input']])

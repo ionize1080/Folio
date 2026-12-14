@@ -304,6 +304,11 @@ class UpdateManager {
         JSON.stringify({ manifest: path.basename(manifest) }),
       );
       const helperRoot = manifest + ".runtime";
+      try {
+        for (const name of await fs.readdir(this.home))
+          if (name.endsWith(".runtime"))
+            await fs.rm(path.join(this.home, name), { recursive: true, force: true }).catch(() => {});
+      } catch {}
       await fs.mkdir(helperRoot, { recursive: true });
       const runtime = path.join(process.resourcesPath || __dirname, "native/runtime");
       for (const name of ["python.exe", "python312.dll", "python3.dll", "python312.zip", "python312._pth", "vcruntime140.dll", "vcruntime140_1.dll", "_ctypes.pyd", "libffi-8.dll", "_hashlib.pyd", "libcrypto-3.dll"])

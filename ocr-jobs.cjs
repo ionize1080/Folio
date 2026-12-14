@@ -198,7 +198,14 @@ class OCRJobs {
     try {
       await fs.access(input);
     } catch {
-      await fs.writeFile(input, data);
+      const tmpIn = input + ".tmp." + crypto.randomUUID();
+      try {
+        await fs.writeFile(tmpIn, data);
+        await fs.rename(tmpIn, input);
+      } catch (e) {
+        await fs.unlink(tmpIn).catch(() => {});
+        throw e;
+      }
     }
     const unique = [...new Set(pages)].sort((a, b) => a - b),
       done = [],
@@ -223,7 +230,14 @@ class OCRJobs {
             reviewBase.filter((b) => b.page === page),
             { regionQuad: r.regionQuad },
           );
-          await fs.writeFile(path.join(dir, `${page}.json`), JSON.stringify(r));
+          const tmpPage = path.join(dir, `${page}.json.tmp.${crypto.randomUUID()}`);
+          try {
+            await fs.writeFile(tmpPage, JSON.stringify(r));
+            await fs.rename(tmpPage, path.join(dir, `${page}.json`));
+          } catch (e) {
+            await fs.unlink(tmpPage).catch(() => {});
+            throw e;
+          }
         }
         done.push(page);
         states.set(page, this.pageSummary(page, r));
@@ -234,6 +248,24 @@ class OCRJobs {
     }
     const plan = resourcePlan({ mode, workers, threads });
     plan.workers = Math.min(plan.workers, Math.max(1, pending.length));
+    const tmpTask = path.join(dir, "task.json.tmp." + crypto.randomUUID());
+    try {
+      await fs.writeFile(
+        tmpTask,
+        JSON.stringify({
+          schema: 5,
+          id,
+          options,
+          pages: unique,
+          created: Date.now(),
+          bytes: data.length,
+        }),
+      );
+      await fs.rename(tmpTask, path.join(dir, "task.json"));
+    } catch (e) {
+      await fs.unlink(tmpTask).catch(() => {});
+      throw e;
+    }
     let resolve;
     const j = (this.job = {
       id,
@@ -267,17 +299,6 @@ class OCRJobs {
       finish: () => resolve(),
     });
     j.tasks = [j.completion];
-    await fs.writeFile(
-      path.join(dir, "task.json"),
-      JSON.stringify({
-        schema: 5,
-        id,
-        options,
-        pages: unique,
-        created: Date.now(),
-        bytes: data.length,
-      }),
-    );
     this.pump(j);
     return this.status();
   }

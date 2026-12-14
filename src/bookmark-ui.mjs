@@ -99,6 +99,7 @@ export function installBookmarkUI({
       choices = new Map(),
       closed = false,
       worker,
+      workerTimer,
       revision = 0,
       renderTask,
       cache = new Map(),
@@ -120,8 +121,9 @@ export function installBookmarkUI({
             let count = 0;
             for (const r of results) {
               const c = r.candidates[choices.get(r.id) ?? -1];
-              if (c) {
-                map.get(r.id).target = c.target;
+              const target = c ? map.get(r.id) : null;
+              if (c && target) {
+                target.target = c.target;
                 count++;
               }
             }
@@ -138,7 +140,9 @@ export function installBookmarkUI({
     let activeId = null;
     async function scan() {
       const rev = ++revision;
+      clearTimeout(workerTimer);
       worker?.terminate();
+      worker = null;
       $("#cal-apply").disabled = true;
       const ids = scopeIds($("#cal-scope").value),
         nodes = S.nodes.filter(
@@ -205,25 +209,32 @@ export function installBookmarkUI({
         radius,
       };
       const r = await new Promise((resolve, reject) => {
-        worker = new Worker(
+        const w = new Worker(
           new URL("./calibrate-worker.mjs", import.meta.url),
           { type: "module" },
         );
+        worker = w;
+        const done = (fn, value) => {
+          if (workerTimer === timeout) workerTimer = 0;
+          clearTimeout(timeout);
+          w.terminate();
+          if (worker === w) worker = null;
+          fn(value);
+        };
         const timeout = setTimeout(() => {
-          worker.terminate();
-          reject(Error("匹配超时，请简化标题预处理正则"));
+          if (closed || rev !== revision) return done(resolve, []);
+          done(reject, Error("匹配超时，请简化标题预处理正则"));
         }, 6000);
-        worker.onmessage = (e) => {
-          clearTimeout(timeout);
-          worker.terminate();
-          e.data.error ? reject(Error(e.data.error)) : resolve(e.data.results);
+        workerTimer = timeout;
+        w.onmessage = (e) => {
+          if (closed || rev !== revision) return done(resolve, []);
+          e.data.error ? done(reject, Error(e.data.error)) : done(resolve, e.data.results);
         };
-        worker.onerror = (e) => {
-          clearTimeout(timeout);
-          worker.terminate();
-          reject(Error(e.message));
+        w.onerror = (e) => {
+          if (closed || rev !== revision) return done(resolve, []);
+          done(reject, Error(e.message));
         };
-        worker.postMessage(args);
+        w.postMessage(args);
       });
       if (closed || rev !== revision) return;
       const previous = new Map(
@@ -363,8 +374,10 @@ export function installBookmarkUI({
     const changed = (e) => {
       if (e.target.closest("#cal-results")) return;
       clearTimeout(timer);
+      clearTimeout(workerTimer);
       revision++;
       worker?.terminate();
+      worker = null;
       $("#cal-apply").disabled = true;
       timer = setTimeout(() => guarded(scan), 300);
     };
@@ -373,7 +386,9 @@ export function installBookmarkUI({
       closed = true;
       revision++;
       clearTimeout(timer);
+      clearTimeout(workerTimer);
       worker?.terminate();
+      worker = null;
       renderTask?.cancel();
       cache.clear();
       $("#modal-body").removeEventListener("input", changed);

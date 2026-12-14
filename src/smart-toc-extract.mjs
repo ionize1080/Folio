@@ -19,6 +19,14 @@ async function internalTarget(pdf, destination) {
             : await pdf.getPageIndex(dest[0]);
         if (!Number.isInteger(index) || index < 0 || index >= pdf.numPages)
           return null;
+        const mode = dest[1]?.name;
+        const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+        if (mode === "XYZ")
+          return { kind: "dest", page: index + 1, mode: "XYZ", args: [num(dest[2]), num(dest[3]), num(dest[4])] };
+        if (["FitH", "FitBH", "FitV", "FitBV"].includes(mode))
+          return { kind: "dest", page: index + 1, mode, args: [num(dest[2])] };
+        if (mode === "FitR" && dest.slice(2, 6).every((v) => typeof v === "number" && Number.isFinite(v)))
+          return { kind: "dest", page: index + 1, mode: "FitR", args: dest.slice(2, 6) };
         return { kind: "dest", page: index + 1, mode: "Fit", args: [] };
       })().catch(() => null),
     );

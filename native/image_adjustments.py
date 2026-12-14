@@ -115,7 +115,8 @@ def add_image(writer, page, image, original=None):
         mask=DecodedStreamObject();mask.set_data(image.getchannel('A').tobytes());mask.update({N('/Type'):N('/XObject'),N('/Subtype'):N('/Image'),N('/Width'):I(rgb.width),N('/Height'):I(rgb.height),N('/BitsPerComponent'):I(8),N('/ColorSpace'):N('/DeviceGray')})
         obj[N('/SMask')]=writer._add_object(mask.flate_encode())
     from pypdf.generic import DictionaryObject
-    resources=DictionaryObject(dict(page['/Resources']));xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs;xs=DictionaryObject(dict(xs));i=1
+    raw_res=page.get('/Resources',{});raw_res=raw_res.get_object() if hasattr(raw_res,'get_object') else raw_res
+    resources=DictionaryObject(dict(raw_res));xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs;xs=DictionaryObject(dict(xs));i=1
     while '/FolioAdjusted'+str(i) in xs:i+=1
     name=N('/FolioAdjusted'+str(i));xs[name]=writer._add_object(obj.flate_encode());resources[N('/XObject')]=xs;page[N('/Resources')]=resources
     return ([name],b'Do')
@@ -148,7 +149,9 @@ def vision_result(image, args, size):
     width,height = work.size
     left,top = (l+x*(1-l-r))*width, (t+y*(1-t-b))*height
     right,bottom = left+w*(1-l-r)*width, top+h*(1-t-b)*height
-    work = work.crop((math.floor(left),math.floor(top),math.ceil(right),math.ceil(bottom)))
+    x0,y0 = max(0,min(width-1,math.floor(left))), max(0,min(height-1,math.floor(top)))
+    x1,y1 = max(x0+1,min(width,math.ceil(right))), max(y0+1,min(height,math.ceil(bottom)))
+    work = work.crop((x0,y0,x1,y1))
     work.thumbnail((edge,edge),Image.Resampling.LANCZOS)
     hist = work.convert('L').histogram()
     total,cumulative = sum(hist),0
@@ -200,8 +203,8 @@ def replace_pixels(args):
     replacement.load()
     region,_ = vision_options({'region':args.get('region',[0,0,1,1])})
     x,y,w,h = region
-    left,top = math.floor(x*source.width),math.floor(y*source.height)
-    right,bottom = math.ceil((x+w)*source.width),math.ceil((y+h)*source.height)
+    left,top = max(0,min(source.width-1,math.floor(x*source.width))),max(0,min(source.height-1,math.floor(y*source.height)))
+    right,bottom = max(left+1,min(source.width,math.ceil((x+w)*source.width))),max(top+1,min(source.height,math.ceil((y+h)*source.height)))
     if region == (0,0,1,1):
         result = replacement.convert('RGBA' if 'A' in replacement.getbands() else 'RGB')
     else:

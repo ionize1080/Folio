@@ -722,7 +722,8 @@ export function smartTocDialog({
     };
   setCleanup(() => {
     closed = true;
-    $("#modal").classList.remove("smart-toc-dialog");
+    $("#modal").classList.remove("smart-toc-dialog", "native-dialog");
+    delete $("#modal-body").dataset.stage;
     stop();
     draw++;
     renderTask?.cancel();

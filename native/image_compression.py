@@ -20,7 +20,7 @@ def process(args):
                     item['width']=max(item['width'],abs(rect.width));item['height']=max(item['height'],abs(rect.height))
         for xref,item in images.items():
             raw=doc.extract_image(xref)
-            if not raw or item['mask'] or raw['width']*raw['height']>40_000_000 or not item['width']:
+            if not raw or item['mask'] or raw['width']*raw['height']>40_000_000 or not item['width'] or not item['height']:
                 skipped+=1;continue
             # Line art and bitonal scans stay lossless; JPEG would introduce ringing.
             if raw.get('bpc',8)==1:skipped+=1;continue
@@ -31,7 +31,7 @@ def process(args):
                 buf=io.BytesIO();im.save(buf,format='JPEG',quality=quality,optimize=True)
             if len(buf.getvalue())<len(raw['image'])*.95:
                 doc[item['page']].replace_image(xref,stream=buf.getvalue());changed+=1
-        data=doc.tobytes(garbage=4,deflate=True)
+        data=doc.tobytes(garbage=4,deflate=True,encryption=fitz.PDF_ENCRYPT_KEEP)
     import pathlib
     original=pathlib.Path(args['input']).read_bytes()
     if len(data)>=len(original):data=original;changed=0

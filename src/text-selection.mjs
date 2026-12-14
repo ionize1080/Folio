@@ -80,6 +80,6 @@ export function installTextSelection(surface){
     });
   });
   const stop=e=>{if(dragging&&e.type==='pointerup'&&anchor?.node.isConnected){const p=caret(e.clientX,e.clientY);if(p)getSelection().setBaseAndExtent(anchor.node,anchor.offset,p.node,p.offset);}dragging=false;measurements=new WeakMap();schedule();};host.addEventListener('pointerup',stop);host.addEventListener('pointercancel',stop);
-  host.addEventListener('dblclick',e=>{if(surface.hand||surface.space||!e.target.closest('.textLayer'))return;measurements=new WeakMap();const point=caret(e.clientX,e.clientY,true);if(!point)return;e.preventDefault();const text=point.node.data,segments=[...new Intl.Segmenter(undefined,{granularity:'word'}).segment(text)],word=segments.find(s=>s.index<=point.offset&&s.index+s.segment.length>point.offset);if(word)getSelection().setBaseAndExtent(point.node,word.index,point.node,word.index+word.segment.length);schedule();});
+  host.addEventListener('dblclick',e=>{if(surface.hand||surface.space||!e.target.closest('.textLayer'))return;measurements=new WeakMap();const point=caret(e.clientX,e.clientY,true);if(!point)return;e.preventDefault();const text=point.node.data,pos=Math.min(point.offset,Math.max(0,text.length-1)),segments=[...new Intl.Segmenter(undefined,{granularity:'word'}).segment(text)],word=segments.find(s=>s.index<=pos&&s.index+s.segment.length>pos);if(word)getSelection().setBaseAndExtent(point.node,word.index,point.node,word.index+word.segment.length);schedule();});
   return {paint,schedule};
 }

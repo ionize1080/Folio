@@ -57,13 +57,20 @@ def make_form(writer, page, edit):
         raise ValueError('Invalid studio placement')
     if edit.get('pdfData'):
         data=base64.b64decode(edit['pdfData'],validate=True)
+        if len(data)>32*1024*1024:raise ValueError('Studio PDF exceeds 32 MB limit')
     else:
         image=base64.b64decode(edit['imageData'],validate=True)
+        if len(image)>32*1024*1024:raise ValueError('Studio image exceeds 32 MB limit')
+        from PIL import Image
+        from image_adjustments import validate_dimensions
+        with Image.open(io.BytesIO(image)) as header:
+            validate_dimensions(*header.size)
         with fitz.open() as doc:
             pg=doc.new_page(width=w,height=h);pg.insert_image(pg.rect,stream=image,keep_proportion=False);data=doc.tobytes()
     source=PdfReader(io.BytesIO(data))
     if len(source.pages)!=1:raise ValueError('Apply one artboard at a time')
     original=source.pages[0];vw,vh=float(original.mediabox.width),float(original.mediabox.height)
+    if vw<=0 or vh<=0:raise ValueError('Invalid studio artboard dimensions')
     matrix=edit.get('matrix') or [w,0,0,h,x,y]
     if len(matrix)!=6 or not all(math.isfinite(v) for v in matrix) or abs(matrix[0]*matrix[3]-matrix[1]*matrix[2])<1e-10:
         raise ValueError('Invalid studio transformation')
@@ -71,8 +78,11 @@ def make_form(writer, page, edit):
     opacity=float(edit.get('opacity',1));blend=edit.get('blendMode','Normal')
     if not math.isfinite(opacity) or not 0<=opacity<=1:raise ValueError('Invalid opacity')
     if blend not in ('Normal','Multiply','Screen','Overlay','Darken','Lighten','ColorDodge','ColorBurn','HardLight','SoftLight','Difference','Exclusion','Hue','Saturation','Color','Luminosity'):raise ValueError('Invalid blend mode')
-    inner=DecodedStreamObject();inner.set_data(original.get_contents().get_data())
-    inner.update({N('/Type'):N('/XObject'),N('/Subtype'):N('/Form'),N('/BBox'):ArrayObject([FloatObject(v) for v in original.mediabox]),N('/Resources'):original['/Resources'].clone(writer),N('/Group'):DictionaryObject({N('/S'):N('/Transparency'),N('/I'):BooleanObject(True)})})
+    contents=original.get_contents()
+    inner=DecodedStreamObject();inner.set_data(contents.get_data() if contents is not None else b'')
+    orig_res=original.get('/Resources')
+    cloned_res=orig_res.clone(writer) if orig_res is not None else DictionaryObject()
+    inner.update({N('/Type'):N('/XObject'),N('/Subtype'):N('/Form'),N('/BBox'):ArrayObject([FloatObject(v) for v in original.mediabox]),N('/Resources'):cloned_res,N('/Group'):DictionaryObject({N('/S'):N('/Transparency'),N('/I'):BooleanObject(True)})})
     if '/Group' in original:inner[N('/Group')]=original['/Group'].clone(writer)
     form=DecodedStreamObject();form.set_data(b'q /Style gs /Artwork Do Q')
     form.update({N('/Type'):N('/XObject'),N('/Subtype'):N('/Form'),
@@ -121,7 +131,8 @@ def place(writer,page,edits):
                 stream=ContentStream(page.get('/Contents'),writer)
                 stream.operations=[([name],op) if op==b'Do' and ar and ar[0]==legacy else (ar,op) for ar,op in stream.operations]
                 page[N('/Contents')]=writer._add_object(stream)
-                objects(page).pop(legacy,None)
+                resources=DictionaryObject(dict(page.get('/Resources',{})));xs=DictionaryObject(dict(objects(page)));xs.pop(legacy,None)
+                resources[N('/XObject')]=xs;page[N('/Resources')]=resources
             elif not existed:calls.append(([name],b'Do'))
     if calls:
         start=ContentStream(None,writer);start.operations=[([],b'q')]

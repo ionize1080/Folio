@@ -21,7 +21,12 @@ class AIDock {
       check, window:()=>this.detached || this.win, hide:()=>{this.visible=false;this.layout()},
       settings:value=>profileTools.settings(value,{root,pipe,token}), migrateSettings:profileTools.migrateSettings};
     const {ipcMain} = require('electron');
-    const handle = (name, fn) => ipcMain.handle(name, (e,...args)=>{check(e);return fn(...args)});
+    this.handlers = [];
+    const handle = (name, fn) => {
+      ipcMain.removeHandler(name);
+      this.handlers.push(name);
+      ipcMain.handle(name, (e,...args)=>{check(e);return fn(...args)});
+    };
     handle('folio:display', mode=>this.setMode(mode));
     handle('folio:state', ()=>({...this.state(),auto:!!this.approvalAuto}));
     handle('folio:approval', ()=>request({name:'folio_ui', arguments:{action:'approval'}}));
@@ -51,7 +56,7 @@ class AIDock {
     this.win.contentView.addChildView(view);
     this.layout();
     try {await view.webContents.loadFile(path.join(root,'native/dist/renderer/index.html'));}
-    catch(error) {this.visible=false;this.layout();throw error;}
+    catch(error) {this.close();throw error;}
     this.send('folio:approval',approvalAuto);
     this.send('folio:display',this.mode);
     return {running:true};
@@ -103,7 +108,18 @@ class AIDock {
     }
     this.send('folio:display',this.mode);
   }
-  close() {this.closing=true;this.view?.webContents.close();this.view=null;this.detached?.destroy();this.detached=null;this.onState(this.state())}
+  close() {
+    this.closing=true;
+    const {ipcMain} = require('electron');
+    for (const name of this.handlers || []) ipcMain.removeHandler(name);
+    this.handlers = [];
+    if(this.view && !this.view.webContents.isDestroyed())this.view.webContents.close();
+    this.view=null;
+    if(this.detached && !this.detached.isDestroyed())this.detached.destroy();
+    this.detached=null;
+    this.visible=false;
+    this.onState(this.state());
+  }
 }
 module.exports={AIDock};
 

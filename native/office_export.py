@@ -82,7 +82,10 @@ def text_for(ids, words):
     parts=[words[x]['text'] for x in ids]
     return ' '.join(parts)
 
+_XML_ILLEGAL=re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
+
 def literal(cell, value):
+    if isinstance(value,str):value=_XML_ILLEGAL.sub('',value)
     cell.value=value
     # PDF text beginning with =,+,-,@ must never become a spreadsheet formula.
     if isinstance(value,str):cell.data_type='s'
@@ -175,7 +178,10 @@ def repair_word_geometry(doc,plan):
         for row in table._tbl.tr_lst:
             col=0
             for cell in row.tc_lst:
-                props=cell.tcPr;span=props.gridSpan.val if props.gridSpan is not None else 1
+                props=cell.tcPr
+                if props is None:
+                    col+=1;continue
+                span=props.gridSpan.val if props.gridSpan is not None else 1
                 if props.tcW is not None and props.tcW.type=='dxa' and (props.vMerge is None or props.vMerge.val=='restart') and col+span<=n:
                     equation=[0]*n;equation[col:col+span]=[1]*span;a.append(equation);b.append(props.tcW.w)
                 col+=span

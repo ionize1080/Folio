@@ -323,13 +323,15 @@ export function installPageImages(ctx) {
       crops.querySelector("[data-replace]").onchange = (e) =>
         guarded(async () => {
           const f = e.target.files[0];
-          if (!f) return;
+          const target = chosen;
+          if (!f || !target) return;
           if (f.size > 32 * 1024 ** 2) throw Error("替换图片限 32 MB");
           const b = new Uint8Array(await f.arrayBuffer());
+          if (closed || chosen !== target) return;
           let s = "";
           for (let i = 0; i < b.length; i += 32768)
             s += String.fromCharCode(...b.subarray(i, i + 32768));
-          chosen.imageData = btoa(s);
+          target.imageData = btoa(s);
           mark();
           editor.refresh();
         });
@@ -491,9 +493,12 @@ export function installPageImages(ctx) {
       q("footer progress").hidden = false;
       applying = (async () => {
         try {
+          const source = S.bytes;
           await editor.flush();
+          if (closed || S.bytes !== source) return;
           const values = edits();
           await refreshNative(values, S.ocr || []);
+          if (closed || S.bytes !== source) return;
           commit(clone(S.nodes), { nativeEdits: values });
           changed = false;
           dirty();

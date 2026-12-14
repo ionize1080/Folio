@@ -186,7 +186,7 @@ export function installAI({
       objectSelection:S.objectSelection?.selection() || null
     };
   }
-  const graphicsContext={S,rev,applyContent,approve:a=>auto || confirm("AI · "+S.name+" · "+a.action+"\\n"+JSON.stringify(a).slice(0,2200))};
+  const graphicsContext={S,rev,applyContent,approve:a=>auto || confirm("AI · "+S.name+" · "+a.action+"\n"+JSON.stringify(a).slice(0,2200))};
   const imageTool=installImageTools(graphicsContext);
   const uiContext={...graphicsContext,approve:()=>true};
   const uiImage=installImageTools(uiContext);

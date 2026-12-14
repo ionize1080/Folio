@@ -52,53 +52,54 @@ def render(m):
     if not isinstance(layout,dict) or layout.get('version')!=1 or layout.get('text')!=m['text']:raise ValueError('快速排版已过期，请重新预览')
     gs=layout.get('glyphs',[])
     if not isinstance(gs,list) or len(gs)>100000 or ''.join(g.get('text','') for g in gs)!=m['text']:raise ValueError('快速排版字符映射不完整')
-    doc=fitz.open();page=doc.new_page(width=m['pageWidth'],height=m['pageHeight']);fonts={};offset=0
-    from glyph_writer import GlyphWriter
-    writer=GlyphWriter(page)
-    from ligatures import LIGATURES, cluster
-    initials={s[0] for s in LIGATURES}
-    painted=0
-    for index,g in enumerate(gs):
-        ch=g['text'];end=offset+len(ch.encode('utf-16-le'))//2
-        if g.get('start')!=offset or g.get('end')!=end:raise ValueError('快速排版选区映射无效')
-        offset=end
-        if len(ch)!=1:raise ValueError('快速排版字符无效')
-        for k in ('originX','baseline','x','y','w','h','size'):
-            v=g.get(k)
-            if isinstance(v,bool) or not isinstance(v,(float,int)) or not math.isfinite(v) or abs(v)>100000:raise ValueError('快速排版坐标无效')
-        if not 4<=g['size']<=150 or g['w']<0 or g['h']<0:raise ValueError('快速排版尺寸无效')
-        if ch in '\n\r\t':continue
-        if ord(ch)<32:raise ValueError('不支持的控制字符')
-        key=g.get('fontKey');font=fonts.get(key)
-        if font is None:
-            font=load_font(key)
-            if not font:raise ValueError('快速排版字体不可用')
-            fonts[key]=font
-        color=g.get('color','#202020')
-        if not re.fullmatch('#[0-9a-fA-F]{6}',color):raise ValueError('快速排版颜色无效')
-        rgb=tuple(int(color[i:i+2],16)/255 for i in (1,3,5))
-        angle=g.get('rotation',0)
-        if angle not in (0,90,180,270):raise ValueError('文字旋转无效')
-        bold=bool(g.get('bold')) and not g.get('fontBold');italic=bool(g.get('italic')) and not g.get('fontItalic')
-        sx=g.get('scale',1)
-        if not isinstance(sx,(float,int)) or not math.isfinite(sx) or not .05<=sx<=20:raise ValueError('文字比例无效')
-        x,y=g['originX'],g['baseline']
-        stroke=g.get('strokeWidth',0) if bold else 0
-        if not isinstance(stroke,(int,float)) or not math.isfinite(stroke) or not 0<=stroke<=20:raise ValueError('描边无效')
-        stroke=stroke or g['size']*.025
-        if index<painted:continue
-        # Only the cluster we actually paint may cover an absent standalone
-        # glyph. Nearby, overlapping candidate ligatures are not evidence.
-        scalar,actual,count=cluster(gs,index,font['coverage']) if ch in initials else (ch,ch,1)
-        if count==1 and ord(ch) not in font['coverage']:raise ValueError('快速排版字体缺字：'+ch)
-        painted=index+count
-        writer.add(scalar,actual,font['path'],x,y,g['size'],rgb,sx,angle,bold,italic,stroke)
-    writer.finish()
-    from text_semantics import expand_preview
-    original_box,preview_bounds=expand_preview(page)
-    svg=page.get_svg_image(text_as_path=True);page.set_mediabox(original_box)
-    from font_metrics import subset_fonts
-    subset_fonts(doc);blob=doc.tobytes(garbage=3,deflate=True);doc.close()
+    with fitz.open() as doc:
+        page=doc.new_page(width=m['pageWidth'],height=m['pageHeight']);fonts={};offset=0
+        from glyph_writer import GlyphWriter
+        writer=GlyphWriter(page)
+        from ligatures import LIGATURES, cluster
+        initials={s[0] for s in LIGATURES}
+        painted=0
+        for index,g in enumerate(gs):
+            ch=g['text'];end=offset+len(ch.encode('utf-16-le'))//2
+            if g.get('start')!=offset or g.get('end')!=end:raise ValueError('快速排版选区映射无效')
+            offset=end
+            if len(ch)!=1:raise ValueError('快速排版字符无效')
+            for k in ('originX','baseline','x','y','w','h','size'):
+                v=g.get(k)
+                if isinstance(v,bool) or not isinstance(v,(float,int)) or not math.isfinite(v) or abs(v)>100000:raise ValueError('快速排版坐标无效')
+            if not 4<=g['size']<=150 or g['w']<0 or g['h']<0:raise ValueError('快速排版尺寸无效')
+            if ch in '\n\r\t':continue
+            if ord(ch)<32:raise ValueError('不支持的控制字符')
+            key=g.get('fontKey');font=fonts.get(key)
+            if font is None:
+                font=load_font(key)
+                if not font:raise ValueError('快速排版字体不可用')
+                fonts[key]=font
+            color=g.get('color','#202020')
+            if not re.fullmatch('#[0-9a-fA-F]{6}',color):raise ValueError('快速排版颜色无效')
+            rgb=tuple(int(color[i:i+2],16)/255 for i in (1,3,5))
+            angle=g.get('rotation',0)
+            if angle not in (0,90,180,270):raise ValueError('文字旋转无效')
+            bold=bool(g.get('bold')) and not g.get('fontBold');italic=bool(g.get('italic')) and not g.get('fontItalic')
+            sx=g.get('scale',1)
+            if not isinstance(sx,(float,int)) or not math.isfinite(sx) or not .05<=sx<=20:raise ValueError('文字比例无效')
+            x,y=g['originX'],g['baseline']
+            stroke=g.get('strokeWidth',0) if bold else 0
+            if not isinstance(stroke,(int,float)) or not math.isfinite(stroke) or not 0<=stroke<=20:raise ValueError('描边无效')
+            stroke=stroke or g['size']*.025
+            if index<painted:continue
+            # Only the cluster we actually paint may cover an absent standalone
+            # glyph. Nearby, overlapping candidate ligatures are not evidence.
+            scalar,actual,count=cluster(gs,index,font['coverage']) if ch in initials else (ch,ch,1)
+            if count==1 and ord(ch) not in font['coverage']:raise ValueError('快速排版字体缺字：'+ch)
+            painted=index+count
+            writer.add(scalar,actual,font['path'],x,y,g['size'],rgb,sx,angle,bold,italic,stroke)
+        writer.finish()
+        from text_semantics import expand_preview
+        original_box,preview_bounds=expand_preview(page)
+        svg=page.get_svg_image(text_as_path=True);page.set_mediabox(original_box)
+        from font_metrics import subset_fonts
+        subset_fonts(doc);blob=doc.tobytes(garbage=3,deflate=True)
     from generated_cmaps import repair
     blob=repair(blob,generated=True)
     f=m['frame'];overflow=any(g['x']<f['x']-.5 or g['y']<f['y']-.5 or g['x']+g['w']>f['x']+f['width']+.5 or g['y']+g['h']>f['y']+f['height']+.5 for g in gs if g['text'].strip())

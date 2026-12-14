@@ -11,24 +11,30 @@ def raw_strings(v):
     if isinstance(v,ArrayObject): return ArrayObject([raw_strings(x) for x in v])
     return v
 
+def _page_resources(page):
+    res=page.get('/Resources')
+    res=res.get_object() if hasattr(res,'get_object') else res
+    return res if isinstance(res,dict) else {}
+
 def map_objects(page):
     stream=ContentStream(page.get('/Contents'),page.pdf)
     from clip_contract import clip_states
     clipping=clip_states(stream.operations)
     objects=[]; start=None; shown=[];path_started=False;marks=[];graphics={};graphics_stack=[]
-    fonts=page['/Resources'].get('/XObject',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
+    res=_page_resources(page)
+    fonts=res.get('/XObject',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     for i,(args,op) in enumerate(stream.operations):
         previous_count=len(objects)
         if op==b'q':graphics_stack.append(graphics.copy())
         elif op==b'Q':graphics=graphics_stack.pop() if graphics_stack else {}
         elif op==b'gs' and args:
-            gs=page['/Resources'].get('/ExtGState',{});gs=gs.get_object() if hasattr(gs,'get_object') else gs
+            gs=res.get('/ExtGState',{});gs=gs.get_object() if hasattr(gs,'get_object') else gs
             state=gs.get(args[0],{});state=state.get_object() if hasattr(state,'get_object') else state
             graphics.update(state)
         if op in (b'BDC',b'BMC'):
             properties=args[1] if op==b'BDC' and len(args)>1 else {}
             if isinstance(properties,NameObject):
-                table=page['/Resources'].get('/Properties',{});table=table.get_object() if hasattr(table,'get_object') else table
+                table=res.get('/Properties',{});table=table.get_object() if hasattr(table,'get_object') else table
                 properties=table.get(properties,{})
             properties=properties.get_object() if hasattr(properties,'get_object') else properties
             value=properties.get('/ActualText') if isinstance(properties,dict) else None
@@ -84,7 +90,7 @@ def map_objects(page):
 
 def decoded_texts(page,stream):
     from pypdf._cmap import get_encoding
-    fonts=page['/Resources'].get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
+    fonts=_page_resources(page).get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     cache={};decoded={};font=None;stack=[]
     for at,(args,op) in enumerate(stream.operations):
         if op==b'q':stack.append(font)

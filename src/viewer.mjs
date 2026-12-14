@@ -43,6 +43,7 @@ export class PageSurface {
     this.wheelZoomTarget = null;
     this.epoch = 0;
     this.navigation = 0;
+    this.pinnedNav = null;
     this.past = [];
     this.future = [];
     host.tabIndex = 0;
@@ -90,6 +91,7 @@ export class PageSurface {
     this.signature = "";
     this.renderSignature = "";
     this.activated = null;
+    this.pinnedNav = null;
     this.host.querySelector("#page-shell")?.remove();
     this.host.querySelector("#page-stage")?.remove();
     this.stage = document.createElement("div");
@@ -140,6 +142,7 @@ export class PageSurface {
     if (!keep) {
       this.navigation++;
       this.navigating = null;
+      this.pinnedNav = null;
       // A queued scroll callback may arrive while the old PDF is being
       // destroyed. It must not remount pages from that document.
       this.boxes = [];
@@ -523,7 +526,18 @@ export class PageSurface {
     const visible = wanted.filter(
       (b) => this.distance(b, x + w / 2, y + h / 2) === 0,
     );
-    const b = visible.find((b) => b.page === this.s.page) || wanted[0];
+    if (
+      this.pinnedNav &&
+      (performance.now() > this.pinnedNav.until ||
+        Math.abs(x - this.pinnedNav.x) > 2 ||
+        Math.abs(y - this.pinnedNav.y) > 2)
+    ) {
+      this.pinnedNav = null;
+    }
+    const pinnedBox =
+      this.pinnedNav && this.boxByPage.get(this.pinnedNav.page);
+    const b =
+      pinnedBox || visible.find((b) => b.page === this.s.page) || wanted[0];
     const force = this.forceActivate;
     this.forceActivate = false;
     const activatePage = editingBox ? editingPage : b && !this.navigating ? b.page : null;
@@ -532,6 +546,7 @@ export class PageSurface {
     // (marks, overlays, toolbar sync). Skip it when nothing it depends on changed.
     if (activatePage != null && (force || !this.isActive(activatePage)))
       this.activate(activatePage);
+    this.onScroll?.();
     this.scheduleTiles();
   }
   async ensure(b) {
@@ -902,15 +917,41 @@ export class PageSurface {
       const pdfPage=await this.s.pdf.getPage(page);if(nav!==this.navigation)return;
       this.s.page=page;await this.refresh(null,false);if(nav!==this.navigation)return;
       const b=this.boxByPage.get(page);if(!b)return;
-      const vp=pdfPage.getViewport({scale:this.s.scale,rotation:this.rotation(page)}),v=pdfPage.view,a=target?.args||[];
-      let point;
-      if(target?.mode==='XYZ')point=vp.convertToViewportPoint(a[0]??v[0],a[1]??v[3]);
-      else if(['FitH','FitBH'].includes(target?.mode))point=vp.convertToViewportPoint(v[0],a[0]??v[3]);
-      else if(['FitV','FitBV'].includes(target?.mode))point=vp.convertToViewportPoint(a[0]??v[0],v[3]);
-      else if(target?.mode==='FitR'){const r=vp.convertToViewportRectangle(a);point=[Math.min(r[0],r[2]),Math.min(r[1],r[3])];}
-      this.marker=point?{page,point,native:vp.convertToPdfPoint(...point)}:null;
-      this.scrollLeft=Math.max(0,b.x+(point?.[0]||0)-(point?16:24));
-      this.scrollTop=Math.max(0,b.y+(point?.[1]||0)-(point?16:0));
+      const vp=pdfPage.getViewport({scale:this.s.scale,rotation:this.rotation(page)}),a=target?.args||[];
+      const clamp=(val,lo,hi)=>Math.max(lo,Math.min(hi,val));
+      const [topX,topY]=vp.convertToPdfPoint(0,0);
+      let point=null,hasX=false,hasY=false;
+      if(target?.mode==='XYZ'){
+        hasX=Number.isFinite(a[0]);
+        hasY=Number.isFinite(a[1]);
+        const p=vp.convertToViewportPoint(hasX?a[0]:topX,hasY?a[1]:topY);
+        point=[clamp(p[0],0,vp.width),clamp(p[1],0,vp.height)];
+      }else if(['FitH','FitBH'].includes(target?.mode)){
+        hasY=Number.isFinite(a[0]);
+        const p=vp.convertToViewportPoint(topX,hasY?a[0]:topY);
+        point=[0,clamp(p[1],0,vp.height)];
+      }else if(['FitV','FitBV'].includes(target?.mode)){
+        hasX=Number.isFinite(a[0]);
+        const p=vp.convertToViewportPoint(hasX?a[0]:topX,topY);
+        point=[clamp(p[0],0,vp.width),0];
+      }else if(target?.mode==='FitR'&&a.length>=4&&a.slice(0,4).every(Number.isFinite)){
+        hasX=hasY=true;
+        const r=vp.convertToViewportRectangle(a);
+        point=[clamp(Math.min(r[0],r[2]),0,vp.width),clamp(Math.min(r[1],r[3]),0,vp.height)];
+      }
+      this.marker=point&&(hasX||hasY)?{page,point,native:vp.convertToPdfPoint(...point)}:null;
+      const vw=this.host.clientWidth;
+      if(b.w<=vw){
+        this.scrollLeft=Math.max(0,b.x-Math.max(0,(vw-b.w)/2));
+      }else if(point&&hasX){
+        const maxLeft=Math.max(0,b.x+b.w-vw+16);
+        this.scrollLeft=Math.max(0,Math.min(b.x+point[0]-16,maxLeft));
+      }else{
+        this.scrollLeft=Math.max(0,b.x-24);
+      }
+      const padY=point&&hasY&&point[1]>0?16:0;
+      this.scrollTop=Math.max(0,Math.max(b.y,b.y+(point?.[1]||0)-padY));
+      this.pinnedNav={page,x:this.scrollLeft,y:this.scrollTop,until:performance.now()+300};
       this.positionPages();
       await this.ensure(b);if(nav!==this.navigation)return;
       await this.update();if(nav===this.navigation)this.activate(page);
@@ -919,6 +960,7 @@ export class PageSurface {
   async zoom(value, cx, cy) {
     this.navigation++;
     this.navigating = null;
+    this.pinnedNav = null;
     const a = this.capture(cx, cy);
     this.s.zoom = value;
     await this.refresh(a);
@@ -975,9 +1017,11 @@ export class PageSurface {
         : this.host.scrollTop <= 1;
     if (at) {
       e.preventDefault();
-      if (fresh && now - this.boundary > 350) {
+      const step = this.layout === "two" ? 2 : 1;
+      const next = Math.max(1, Math.min(this.s.info.pageCount, this.s.page + (down ? 1 : -1) * step));
+      if (next !== this.s.page && fresh && now - this.boundary > 350) {
         this.boundary = now;
-        this.go(this.s.page + (down ? 1 : -1) * (this.layout === "two" ? 2 : 1))
+        this.go(next)
           .then(() => {
             if (!down) this.host.scrollTop = this.host.scrollHeight;
           })
@@ -991,12 +1035,16 @@ export class PageSurface {
       ["single", "two"].includes(this.layout) &&
       ((dir > 0 && h.scrollTop + h.clientHeight >= h.scrollHeight - 2) ||
         (dir < 0 && h.scrollTop <= 1))
-    )
-      return this.go(this.s.page + dir * (this.layout === "two" ? 2 : 1)).then(
+    ) {
+      const step = this.layout === "two" ? 2 : 1;
+      const next = Math.max(1, Math.min(this.s.info.pageCount, this.s.page + dir * step));
+      if (next === this.s.page) return;
+      return this.go(next).then(
         () => {
           if (dir < 0) h.scrollTop = h.scrollHeight;
         },
       );
+    }
     if (this.layout === "horizontal") this.scrollLeft += dir * h.clientWidth * 0.9;
     else this.scrollTop += dir * h.clientHeight * 0.9;
   }

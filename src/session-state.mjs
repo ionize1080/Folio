@@ -39,6 +39,7 @@ export function readSettings(defaults, text) {
     theme: ["system", "light", "dark"],
     palette: ["cobalt","jade","amber","mulberry","slate","custom"],
     whitespaceUnit: ["pt", "mm", "cm", "in"],
+    saveMode: ["auto", "compact"],
   };
   const ranges = {
     cornerRadius: [0, 16],
@@ -47,6 +48,7 @@ export function readSettings(defaults, text) {
     inspectorWidth: [220, 520],
     row: [24, 64],
     quality: [1, 4],
+    wheelLines: [1, 30],
   };
   for (const key of Object.keys(defaults)) {
     const v = value[key];

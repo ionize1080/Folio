@@ -1,6 +1,7 @@
 """Export a reviewed table as text cells; XLSX never evaluates PDF content."""
-import base64,csv,io,zipfile
+import base64,csv,io,re,zipfile
 from xml.sax.saxutils import escape
+_XML_ILLEGAL=re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]')
 
 def export(table,kind):
     rows,cols=table['rows'],table['columns']
@@ -21,11 +22,11 @@ def export(table,kind):
     if kind in ('csv','tsv'):
         buf=io.StringIO(newline='');writer=csv.writer(buf,delimiter=',' if kind=='csv' else '\t',lineterminator='\r\n')
         # Spreadsheet programs may auto-evaluate formula-looking CSV cells.
-        writer.writerows([["'"+v if v.lstrip().startswith(('=','+','@')) else v for v in row] for row in grid])
+        writer.writerows([["'"+v if v.lstrip().startswith(('=','+','-','@')) else v for v in row] for row in grid])
         return {'base64':base64.b64encode(('\ufeff'+buf.getvalue()).encode()).decode()}
     if kind!='xlsx':raise ValueError('导出格式无效')
     ns='http://schemas.openxmlformats.org/spreadsheetml/2006/main'
-    data=''.join('<row r="%d">%s</row>'%(r+1,''.join('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>'%(ref(r,c),escape(v)) for c,v in enumerate(row))) for r,row in enumerate(grid))
+    data=''.join('<row r="%d">%s</row>'%(r+1,''.join('<c r="%s" t="inlineStr"><is><t xml:space="preserve">%s</t></is></c>'%(ref(r,c),escape(_XML_ILLEGAL.sub('',v))) for c,v in enumerate(row))) for r,row in enumerate(grid))
     sheet=f'<worksheet xmlns="{ns}"><sheetData>{data}</sheetData>'
     if merges:sheet+='<mergeCells count="%d">%s</mergeCells>'%(len(merges),''.join('<mergeCell ref="'+s+'"/>' for s in merges))
     sheet+='</worksheet>'

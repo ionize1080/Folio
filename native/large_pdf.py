@@ -64,47 +64,51 @@ def process(args, emit=None):
             if not chunk:break
             output.write(chunk);copied+=len(chunk)
             progress('copy',2+copied/max(1,total)*68,completed=copied,total=total)
-    with open_document({**args,'input':args['output']}) as doc:
-        root_key=doc.xref_get_key(doc.pdf_catalog(),'Outlines')
-        if root_key[0]=='xref':root=int(root_key[1].split()[0])
-        else:
-            root=doc.get_new_xref();doc.update_object(root,'<< /Type /Outlines >>')
-            doc.xref_set_key(doc.pdf_catalog(),'Outlines',f'{root} 0 R')
-        children={root:[]};stack=[root];allocated=[]
-        for row in rows:
-            old=known.get(row['id']);ref=int(row['id']) if old else doc.get_new_xref()
-            if not old:doc.update_object(ref,'<< >>')
-            doc.xref_set_key(ref,'Title',fitz.get_pdf_str(row['title']))
-            if not old or row['page']!=old['page']:
-                doc.xref_set_key(ref,'A','null');doc.xref_set_key(ref,'Dest',f'[{doc.page_xref(row["page"]-1)} 0 R /XYZ null null null]')
-            stack=stack[:row['level']];parent=stack[-1];stack.append(ref)
-            children.setdefault(parent,[]).append(ref);children.setdefault(ref,[])
-            doc.xref_set_key(ref,'Parent',f'{parent} 0 R');allocated.append(ref)
-        # Parents precede children. One reverse pass avoids rewalking every
-        # subtree, which became quadratic with deeply nested bookmarks.
-        collapsed={}
-        for ref in children:
-            value=doc.xref_get_key(ref,'Count');collapsed[ref]=value[0]=='int' and int(value[1])<0
-        totals={};visible={}
-        for ref in reversed(children):
-            totals[ref]=sum(1+totals[c] for c in children[ref])
-            visible[ref]=sum(1+(0 if collapsed[c] else visible[c]) for c in children[ref])
-        for index,(ref,siblings) in enumerate(children.items()):
-            for key,value in [('First',f'{siblings[0]} 0 R' if siblings else 'null'),('Last',f'{siblings[-1]} 0 R' if siblings else 'null')]:doc.xref_set_key(ref,key,value)
-            # Count should be the number of visible descendants; retain collapse
-            # state while recomputing hierarchy after edits.
-            count=-totals[ref] if collapsed[ref] else visible[ref]
-            doc.xref_set_key(ref,'Count',str(count))
-            for i,child in enumerate(siblings):
-                doc.xref_set_key(child,'Prev',f'{siblings[i-1]} 0 R' if i else 'null')
-                doc.xref_set_key(child,'Next',f'{siblings[i+1]} 0 R' if i+1<len(siblings) else 'null')
-            if index%1000==0:progress('outlines',70+20*index/max(1,len(children)))
-        progress('write',92)
-        doc.saveIncr()
-    progress('verify',96)
-    with open_document({**args,'input':args['output']}) as check:
-        actual=outline_info(check)
-        if [(r['level'],r['title'],r['page']) for r in actual] != [(r['level'],r['title'],r['page']) for r in rows]:
-            raise ValueError('书签写回校验失败，未替换目标文件')
+    try:
+        with open_document({**args,'input':args['output']}) as doc:
+            root_key=doc.xref_get_key(doc.pdf_catalog(),'Outlines')
+            if root_key[0]=='xref':root=int(root_key[1].split()[0])
+            else:
+                root=doc.get_new_xref();doc.update_object(root,'<< /Type /Outlines >>')
+                doc.xref_set_key(doc.pdf_catalog(),'Outlines',f'{root} 0 R')
+            children={root:[]};stack=[root];allocated=[]
+            for row in rows:
+                old=known.get(row['id']);ref=int(row['id']) if old else doc.get_new_xref()
+                if not old:doc.update_object(ref,'<< >>')
+                doc.xref_set_key(ref,'Title',fitz.get_pdf_str(row['title']))
+                if not old or row['page']!=old['page']:
+                    doc.xref_set_key(ref,'A','null');doc.xref_set_key(ref,'Dest',f'[{doc.page_xref(row["page"]-1)} 0 R /XYZ null null null]')
+                stack=stack[:row['level']];parent=stack[-1];stack.append(ref)
+                children.setdefault(parent,[]).append(ref);children.setdefault(ref,[])
+                doc.xref_set_key(ref,'Parent',f'{parent} 0 R');allocated.append(ref)
+            # ISO 32000-2 §12.3.3 Tables 150-151: /Count is visible descendants
+            # if this item were open (negative when closed for non-root items;
+            # never negative for root, omitted when zero).
+            collapsed={}
+            for ref in children:
+                value=doc.xref_get_key(ref,'Count');collapsed[ref]=ref!=root and value[0]=='int' and int(value[1])<0
+            visible={}
+            for ref in reversed(children):
+                visible[ref]=sum(1+(0 if collapsed[c] else visible[c]) for c in children[ref])
+            for index,(ref,siblings) in enumerate(children.items()):
+                for key,value in [('First',f'{siblings[0]} 0 R' if siblings else 'null'),('Last',f'{siblings[-1]} 0 R' if siblings else 'null')]:doc.xref_set_key(ref,key,value)
+                count=(-visible[ref] if collapsed[ref] else visible[ref]) if visible[ref] else 0
+                doc.xref_set_key(ref,'Count',str(count) if count else 'null')
+                for i,child in enumerate(siblings):
+                    doc.xref_set_key(child,'Prev',f'{siblings[i-1]} 0 R' if i else 'null')
+                    doc.xref_set_key(child,'Next',f'{siblings[i+1]} 0 R' if i+1<len(siblings) else 'null')
+                if index%1000==0:progress('outlines',70+20*index/max(1,len(children)))
+            progress('write',92)
+            doc.saveIncr()
+        progress('verify',96)
+        with open_document({**args,'input':args['output']}) as check:
+            actual=outline_info(check)
+            if [(r['level'],r['title'],r['page']) for r in actual] != [(r['level'],r['title'],r['page']) for r in rows]:
+                raise ValueError('书签写回校验失败，未替换目标文件')
+    except Exception:
+        try:
+            if os.path.exists(args['output']):os.unlink(args['output'])
+        except OSError:pass
+        raise
     progress('complete',100)
     return {'verified':True,'bookmarks':len(rows),'bytes':os.path.getsize(args['output'])}

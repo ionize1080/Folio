@@ -4,9 +4,9 @@
 
 A local-first PDF workspace for Windows x64, built for **long-document bookmarks, in-page text and image editing, OCR review, and optional Chatbox AI assistance**. The portable package includes its runtime, fonts and models. No separate Python or Node.js installation is needed.
 
-**Folio 2.10.0** adds sequential Bates numbering, multiline fields, checkboxes and extraction of embedded images. It also reduces memory use when working with large fonts. [Release history](docs/HISTORY.md)
+**Folio 2.10.1** improves ISO 32000-2 bookmark destination accuracy, cleans up bookmark sidebar selection states, prevents duplicate outline reference corruption, preserves encryption across image/structure operations, and resolves audited UI, IPC and updater bugs. [Release history](docs/HISTORY.md)
 
-[Download the Windows x64 portable ZIP](https://github.com/ionize1080/Folio/releases/download/v2.10.0/Folio-PDF-Studio-2.10.0-portable-win-x64.zip) · [2.10.0 release notes](docs/RELEASE-2.10.0.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
+[Download the Windows x64 portable ZIP](https://github.com/ionize1080/Folio/releases/download/v2.10.1/Folio-PDF-Studio-2.10.1-portable-win-x64.zip) · [2.10.1 release notes](docs/RELEASE-2.10.1.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
 
 ![Reading a PDF with the bookmark sidebar and page controls in Folio 2.9.0](docs/images/2.9.0/read.png)
 
@@ -23,7 +23,7 @@ Open the [demo PDF](docs/examples/Folio-Demo.pdf) and press `Ctrl+Shift+P`. Type
 
 In **About → Check for updates**, download the update and choose **Install and restart**. To upgrade manually, close Folio, extract the entire new ZIP into a separate folder, launch its `Folio.exe` and check the version in **About**.
 
-The release also includes a [source archive](https://github.com/ionize1080/Folio/releases/download/v2.10.0/Folio-PDF-Studio-2.10.0-source.zip), [checksums](https://github.com/ionize1080/Folio/releases/download/v2.10.0/Folio-PDF-Studio-2.10.0-SHA256.txt) and a [validation report](https://github.com/ionize1080/Folio/releases/download/v2.10.0/Folio-PDF-Studio-2.10.0-validation.json).
+The release also includes a [source archive](https://github.com/ionize1080/Folio/releases/download/v2.10.1/Folio-PDF-Studio-2.10.1-source.zip), [checksums](https://github.com/ionize1080/Folio/releases/download/v2.10.1/Folio-PDF-Studio-2.10.1-SHA256.txt) and a [validation report](https://github.com/ionize1080/Folio/releases/download/v2.10.1/Folio-PDF-Studio-2.10.1-validation.json).
 
 ## Work with Chatbox
 

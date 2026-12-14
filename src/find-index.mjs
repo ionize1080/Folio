@@ -121,7 +121,7 @@ export function* pageMarks(pageHits, current) {
         active: current?.page === hit.page && current.first <= run && run <= current.last,
       };
     }
-    next = hit.last + 1;
+    next = Math.max(next, hit.last + 1);
   }
 }
 

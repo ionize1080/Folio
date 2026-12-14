@@ -428,7 +428,10 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile }) {
         if(['export-word','export-excel'].includes(action)){
           options.ocr=get('ocr-policy')!=='skip';options.skipOCRReview=get('ocr-policy')==='skip-review';options.ai=get('ai')==='true'; options.layout=get('layout')||'faithful';options.numeric=get('numeric')!=='false';
           const range=get('pages')?.trim();
-          if(range){options.pages=[];for(const piece of range.split(',')){const match=piece.trim().match(/^(\d+)(?:-(\d+))?$/);if(!match)throw Error('页码格式示例：1-3,5');const first=Number(match[1]),last=Number(match[2]||match[1]);if(last<first||last-first>99)throw Error('单次最多 100 页');for(let p=first;p<=last;p++)options.pages.push(p);}}
+          if(range){
+            options.pages=pageRange(range,S.info.pageCount);
+            if(options.pages.length>100)throw Error('单次最多 100 页');
+          }
         }
         options=await structureOptions(action,q('[data-fields]'))||options;
         const r = await run({ action, options });

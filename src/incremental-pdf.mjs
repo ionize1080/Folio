@@ -1,4 +1,4 @@
-import {PDFContext, PDFDocument, PDFDict, PDFArray, PDFStream, PDFName, PDFRef,
+import {PDFContext, PDFDocument, PDFDict, PDFArray, PDFStream, PDFName, PDFRef, PDFNull,
   PDFNumber, PDFString, PDFHexString, PDFObjectParser, PDFCrossRefStream} from './vendor/pdf-lib.js';
 const encode = s => new TextEncoder().encode(s);
 const ascii = new TextDecoder('latin1');
@@ -258,7 +258,7 @@ export async function graftDocument(base,source,progress=()=>{}){
     if(i%100===0&&performance.now()-lastYield>=8){progress({stage:'复用原有页面资源',completed:i,total:objects.length});await new Promise(r=>setTimeout(r,0));lastYield=performance.now();}
   }
   function copy(value){
-    if(value instanceof PDFRef){const ref=refs.get(value.toString());if(!ref)throw Error('页面资源引用缺失，已停止保存');return ref;}
+    if(value instanceof PDFRef){return refs.get(value.toString())||PDFNull;}
     if(memo.has(value))return memo.get(value);
     if(value instanceof PDFStream){const out=value.clone(context);memo.set(value,out);out.dict=copy(value.dict);return out;}
     if(!(value instanceof PDFDict||value instanceof PDFArray))return value;

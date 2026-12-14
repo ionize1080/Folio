@@ -73,14 +73,14 @@ def office(args):
     if ext in ('png','jpg','jpeg','webp','bmp','tif','tiff','gif'):
         from PIL import Image, ImageSequence
         import fitz, io
-        doc=fitz.open()
-        with Image.open(args['input']) as image:
-            for frame in ImageSequence.Iterator(image):
-                if len(doc)>=100 or frame.width*frame.height>40_000_000:raise ValueError('图片页数或像素超出预算')
-                buf=io.BytesIO();frame.convert('RGB').save(buf,format='PNG')
-                width,height=frame.size;scale=min(1,14400/max(width,height))
-                page=doc.new_page(width=width*scale,height=height*scale);page.insert_image(page.rect,stream=buf.getvalue())
-        data=doc.tobytes(deflate=True);pages=len(doc);doc.close()
+        with fitz.open() as doc:
+            with Image.open(args['input']) as image:
+                for frame in ImageSequence.Iterator(image):
+                    if len(doc)>=100 or frame.width*frame.height>40_000_000:raise ValueError('图片页数或像素超出预算')
+                    buf=io.BytesIO();frame.convert('RGB').save(buf,format='PNG')
+                    width,height=frame.size;scale=min(1,14400/max(width,height))
+                    page=doc.new_page(width=width*scale,height=height*scale);page.insert_image(page.rect,stream=buf.getvalue())
+            data=doc.tobytes(deflate=True);pages=len(doc)
         return {'bytes':base64.b64encode(data).decode(),'extension':'pdf','pages':pages,'engine':'Pillow / MuPDF'}
     if ext not in ('doc','docx','xls','xlsx','ppt','pptx','odt','ods','odp','rtf','txt','csv','md','html'):
         raise ValueError('不支持此输入格式')

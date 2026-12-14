@@ -159,15 +159,23 @@ def finish_pages(writer,readers,order,marks):
                 b=page.mediabox;scale=min(width/float(b.width),height/float(b.height))
                 dx=(width-float(b.width)*scale)/2-float(b.left)*scale;dy=(height-float(b.height)*scale)/2-float(b.bottom)*scale
                 page.scale(scale,scale);page.add_transformation(Transformation().translate(dx,dy))
-                # scale() updates annotation rectangles; move their geometry with the content.
+                # pypdf's scale() updates /Rect but not /QuadPoints (ISO 32000-2 §12.5.6.10).
+                from pypdf.generic import FloatObject
                 for ref in page.get('/Annots',[]):
                     a=ref.get_object()
-                    for key in ['/Rect','/QuadPoints']:
-                        if key in a:
-                            from pypdf.generic import FloatObject
-                            a[NameObject(key)]=ArrayObject([FloatObject(float(v)+(dx if i%2==0 else dy)) for i,v in enumerate(a[key])])
+                    if '/Rect' in a:
+                        a[NameObject('/Rect')]=ArrayObject([FloatObject(float(v)+(dx if i%2==0 else dy)) for i,v in enumerate(a['/Rect'])])
+                    if '/QuadPoints' in a:
+                        a[NameObject('/QuadPoints')]=ArrayObject([FloatObject(float(v)*scale+(dx if i%2==0 else dy)) for i,v in enumerate(a['/QuadPoints'])])
                 page.mediabox=RectangleObject([0,0,width,height]);page.cropbox=page.mediabox
-            else:page.scale_to(width,height)
+            else:
+                b=page.mediabox;sx=width/float(b.width);sy=height/float(b.height)
+                page.scale_to(width,height)
+                from pypdf.generic import FloatObject
+                for ref in page.get('/Annots',[]):
+                    a=ref.get_object()
+                    if '/QuadPoints' in a:
+                        a[NameObject('/QuadPoints')]=ArrayObject([FloatObject(float(v)*(sx if i%2==0 else sy)) for i,v in enumerate(a['/QuadPoints'])])
         if item.get('crop'):
             left,top,right,bottom=map(float,item['crop']);box=page.cropbox
             if not all(math.isfinite(v) and v>=0 for v in (left,top,right,bottom)) or left+right>=box.width or top+bottom>=box.height:raise ValueError('裁剪须保留可见页面')

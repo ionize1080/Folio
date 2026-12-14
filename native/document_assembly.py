@@ -1,5 +1,5 @@
 """Compose new documents while importing remapped outlines and annotations."""
-import base64,io,tempfile
+import base64,io,re,tempfile
 from pathlib import Path
 from pypdf import PdfReader,PdfWriter
 
@@ -15,6 +15,7 @@ def assemble(args):
         total+=len(raw)
         if total>768*1024**2:raise ValueError('合并文档超过 768 MB 处理预算')
         ext=str(part.get('format') or Path(part.get('name','file.pdf')).suffix.lstrip('.') or 'pdf').lower()
+        if not re.fullmatch(r'[a-z0-9]{1,12}',ext):raise ValueError('不支持的文件格式')
         if not part.get('current') and ext!='pdf':
             from conversion_engines import office
             with tempfile.TemporaryDirectory(prefix='folio-merge-') as tmp:

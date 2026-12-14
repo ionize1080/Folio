@@ -32,14 +32,19 @@ function serviceError(result,status,key=''){
   const reason=status===401?'；请检查生图模型提供方的 API 密钥':status===403?'；请检查模型权限与服务区域':status===429?'；请稍后重试':'';
   return Error('图片生成失败'+(status?'，HTTP '+status:'')+(typeof code==='string'?' · '+code.slice(0,100):'')+(message?'：'+message:reason));
 }
-function privateIP(address){return /^(127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::|f[cd]|fe80)/i.test(address);}
+const {publicAddress}=require('./bookmark-links.cjs');
+function privateIP(address){
+  const host=String(address||'').replace(/^\[|\]$/g,'');
+  return net.isIP(host)?!publicAddress(host):false;
+}
 async function safeDownload(url,endpoint){
   if(url.username||url.password)throw Error('图片下载地址不得包含登录信息');
   if(url.origin===new URL(endpoint).origin)return;
-  if(url.protocol!=='https:'||['localhost','[::1]'].includes(url.hostname)||privateIP(url.hostname))throw Error('图片服务返回了不受信任的下载地址');
-  if(/(^|\.)(aliyuncs\.com|qianwenaiapi\.com)$/.test(url.hostname))return;
-  const addresses=net.isIP(url.hostname)?[{address:url.hostname}]:await dns.lookup(url.hostname,{all:true});
-  if(!addresses.length||addresses.some(a=>privateIP(a.address)))throw Error('图片服务返回了内部网络地址');
+  const host=url.hostname.replace(/^\[|\]$/g,'').toLowerCase();
+  if(url.protocol!=='https:'||host==='localhost'||host.endsWith('.localhost')||privateIP(host))throw Error('图片服务返回了不受信任的下载地址');
+  if(/(^|\.)(aliyuncs\.com|qianwenaiapi\.com)$/.test(host))return;
+  const addresses=net.isIP(host)?[{address:host}]:await dns.lookup(host,{all:true});
+  if(!addresses.length||addresses.some(a=>!publicAddress(a.address)))throw Error('图片服务返回了内部网络地址');
 }
 function pixels(data){
   const png=data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
@@ -86,7 +91,7 @@ async function generate(options,fetcher=fetch,keyReader=credentials,config={}){
         try {response=await fetcher(url,{signal,redirect:'manual'});break;}
         catch(error){if(attempt||signal.aborted)throw connectionError(error,true);}
       }
-      if([301,302,303,307,308].includes(response.status)){await response.body?.cancel();url=new URL(response.headers.get('location'),url);continue;}
+      if([301,302,303,307,308].includes(response.status)){await response.body?.cancel();const loc=response.headers.get('location');if(!loc)throw Error('图片下载重定向缺少目标地址');url=new URL(loc,url);continue;}
       if(!response.ok)throw Error('生成图片下载失败');return pixels(await limited(response,32*1024**2));
     }
     throw Error('图片下载重定向过多');

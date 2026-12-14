@@ -28,6 +28,7 @@ export function installObjectSelection({
     await S.flowEdit?.finish(true);
     await S.imageEdit?.finish(true);
     if (rev !== opening) return;
+    if (active?.busy?.()) return;
     active?.destroy();
     surface.hand = mode === "hand";
     surface.host.classList.toggle("hand-mode", surface.hand);
@@ -348,6 +349,13 @@ export function installObjectSelection({
         const x = +q("[data-dx]").value,
           y = +q("[data-dy]").value;
         if (!Number.isFinite(x + y)) throw Error("位移数值无效");
+        const entry = surface.entries.get(page);
+        if (entry?.viewport) {
+          const s = entry.viewport.scale || 1;
+          const a = entry.viewport.convertToPdfPoint(0, 0);
+          const b = entry.viewport.convertToPdfPoint(x * s, y * s);
+          return change({ move: [b[0] - a[0], b[1] - a[1]] });
+        }
         return change({ move: [x, -y] });
       });
     q("[data-text]").onclick = () =>
@@ -380,6 +388,7 @@ export function installObjectSelection({
     active = {
       selection: () => ({page, mode, count:selected.size, items:selectedObjects().slice(0,100).map(({index,type,bounds,text}) => ({index,type,bounds,text:text?.slice(0,500)}))}),
       destroy,
+      busy: () => applying,
       overlay: draw,
       change,
       selectAll: q("[data-all]").onclick,
@@ -441,6 +450,7 @@ export function installObjectSelection({
     start,
     stop() {
       ++opening;
+      if (active?.busy?.()) return;
       active?.destroy();
       surface.hand = false;
       surface.host.classList.remove("hand-mode");

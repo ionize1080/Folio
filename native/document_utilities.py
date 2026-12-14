@@ -113,9 +113,12 @@ def process(args):
    if action=='metadata':
     fields=options.get('fields',{})
     if not isinstance(fields,dict) or len(fields)>200:raise ValueError('元数据字段无效')
+    normalized={}
     for key,value in fields.items():
-     key='/'+str(key).lstrip('/')
+     clean=str(key).lstrip('/')
+     key='/'+clean
      if key=='/' or len(key)>256 or (value is not None and (not isinstance(value,str) or len(value)>65536)):raise ValueError('元数据字段无效')
+     normalized[clean]=value
      if value is None:
       if key in pdf.docinfo:del pdf.docinfo[key]
      else:pdf.docinfo[key]=value
@@ -123,8 +126,8 @@ def process(args):
     mapping={'Title':'dc:title','Author':'dc:creator','Subject':'dc:description','Keywords':'pdf:Keywords','Creator':'xmp:CreatorTool','Producer':'pdf:Producer','CreationDate':'xmp:CreateDate','ModDate':'xmp:ModifyDate'}
     with pdf.open_metadata(set_pikepdf_as_editor=False,update_docinfo=False) as xmp:
      for key,tag in mapping.items():
-      if key not in fields:continue
-      value=fields[key]
+      if key not in normalized:continue
+      value=normalized[key]
       if value is None:
        if tag in xmp:del xmp[tag]
       elif key in ('CreationDate','ModDate'):
@@ -153,6 +156,8 @@ def process(args):
    with pikepdf.open(io.BytesIO(data),password=options.get('ownerPassword',options.get('password',''))) as check:
     if len(check.pages)!=info['pages']:raise ValueError('页数校验失败')
     if action=='linearize' and not check.is_linearized:raise ValueError('线性化校验失败')
+    info['encrypted']=check.is_encrypted
+    info['linearized']=check.is_linearized
    return {**info,'bytes':base64.b64encode(data).decode(),'extension':'pdf','size':len(data)}
  if action in ('forms','fill','create-form','export-images','export-text'):
   import fitz

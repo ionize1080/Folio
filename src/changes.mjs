@@ -118,22 +118,21 @@ export function adjustWhitespace(
     }
     let a = clone(t.args),
       mode = t.mode;
-    const top = mode === "XYZ" ? a[1] : a[0];
-    if (top == null) {
-      skipped.push({ title: n.title, reason: "顶部为 null，缺少绝对锚点" });
-      continue;
-    }
     if (r % 180 && mode !== "XYZ") {
+      if (a[0] == null) {
+        skipped.push({ title: n.title, reason: "顶部为 null，缺少绝对锚点" });
+        continue;
+      }
       if (!convert) {
         skipped.push({ title: n.title, reason: "旋转页需转换为 XYZ" });
         continue;
       }
       mode = "XYZ";
-      a = [p.box.x, top, null];
+      a = [p.box.x, a[0], null];
     }
     const i = mode === "XYZ" ? (r % 180 ? 0 : 1) : 0;
     if (a[i] == null) {
-      skipped.push({ title: n.title, reason: "偏移方向坐标为 null" });
+      skipped.push({ title: n.title, reason: mode === "XYZ" && r % 180 ? "偏移方向坐标为 null" : "顶部为 null，缺少绝对锚点" });
       continue;
     }
     a[i] += delta * ([0, 270].includes(r) ? 1 : -1);
