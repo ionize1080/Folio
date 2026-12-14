@@ -6,7 +6,7 @@ import pikepdf as p
 def ident(obj): return '%d:%d' % obj.objgen
 def array(obj): return list(obj) if isinstance(obj,p.Array) else [] if obj is None else [obj]
 def saved(pdf, **info):
-    out=io.BytesIO();pdf.save(out,encryption=True);data=out.getvalue()
+    out=io.BytesIO();pdf.save(out,encryption=bool(pdf.is_encrypted));data=out.getvalue()
     with p.open(io.BytesIO(data)) as check:
         if len(check.pages)!=len(pdf.pages): raise ValueError('页数校验失败')
     if len(data)>80*1024**2: raise ValueError('结果超过 80 MB')

@@ -63,6 +63,14 @@ def test_encryption_preserved_in_image_compression_and_structure():
         with pikepdf.open(io.BytesIO(base64.b64decode(lres["bytes"])), password="owner123") as check:
             assert check.is_encrypted, "pdf_structure stripped owner encryption"
 
+        plain = Path(tmp) / "plain.pdf"
+        with pikepdf.new() as pdf:
+            pdf.add_blank_page()
+            pdf.save(plain)
+        pres = pdf_structure.layers({"input": str(plain), "options": {"operation": "create", "name": "L2", "pages": [1]}})
+        with pikepdf.open(io.BytesIO(base64.b64decode(pres["bytes"]))) as check:
+            assert not check.is_encrypted, "pdf_structure unexpectedly encrypted plain PDF"
+
 
 def test_blank_page_without_resources():
     writer = PdfWriter()
