@@ -58,7 +58,10 @@ export function installTargetThumb({ S, host, read }) {
     canvas.hidden = false; empty.hidden = true;
 
     const m = markerFor(mode, args);
-    const [topX, topY] = view.convertToPdfPoint(0, 0);
+    const vb = view.viewBox || [0, 0, view.width, view.height];
+    const [topX, topY] = typeof view.convertToPdfPoint === "function"
+      ? view.convertToPdfPoint(0, 0)
+      : [vb[0], vb[3]];
     const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
     const px = (x, y) => {
       const [vx, vy] = view.convertToViewportPoint(x ?? topX, y ?? topY);
@@ -72,7 +75,7 @@ export function installTargetThumb({ S, host, read }) {
       mark.style.cssText = `left:${m.x == null ? 0 : x}px;top:${m.y == null ? 0 : y}px`;
       mark.dataset.loose = String(m.x == null || m.y == null);
     } else if (m.kind === "line") {
-      const p1 = px(view.viewBox[0], m.y), p2 = px(view.viewBox[2], m.y);
+      const p1 = px(vb[0], m.y), p2 = px(vb[2], m.y);
       if (Math.abs(p1[1] - p2[1]) <= Math.abs(p1[0] - p2[0])) {
         mark.dataset.kind = "line";
         mark.style.cssText = `top:${m.y == null ? 0 : p1[1]}px`;
@@ -81,7 +84,7 @@ export function installTargetThumb({ S, host, read }) {
         mark.style.cssText = `left:${m.y == null ? 0 : p1[0]}px`;
       }
     } else if (m.kind === "vline") {
-      const p1 = px(m.x, view.viewBox[1]), p2 = px(m.x, view.viewBox[3]);
+      const p1 = px(m.x, vb[1]), p2 = px(m.x, vb[3]);
       if (Math.abs(p1[0] - p2[0]) <= Math.abs(p1[1] - p2[1])) {
         mark.dataset.kind = "vline";
         mark.style.cssText = `left:${m.x == null ? 0 : p1[0]}px`;
