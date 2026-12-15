@@ -131,6 +131,17 @@ test("saved paragraph metadata never permits non-whitespace style mismatches", (
   assert.match(model.styleMappingWarning, /文字不一致/);
 });
 
+test("a wrapped saved caption cannot take over the first table cell", () => {
+  const caption = [object(0, "Table", 50, 80, 40), object(1, "12.3", 50, 98, 30)]
+    .map(o => ({...o, flowGroup: 4, flowText: "Table 12.3"}));
+  const table = [{id: "t", cells: [{id:"cell", row:0, column:0, bounds:[45,90,170,158]}]}];
+  const models = pageCandidates([...caption, object(2, "Item", 50, 120, 35)], 600, 800, [], table)
+    .map(c => c.model);
+  assert.equal(models.length, 2);
+  assert.equal(models.find(m => m.cell)?.text, "Item");
+  assert.deepEqual(models.find(m => m.text === "Table 12.3").sources.map(s => s.index), [0,1]);
+});
+
 test("saved table cells restore logical soft and hard breaks after physical reflow", () => {
   const text = "first\nsecond\nhard";
   const source = [

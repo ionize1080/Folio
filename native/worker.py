@@ -258,19 +258,36 @@ def render_fragment(pdf,r,edits,blocks):
  for page in pages.values():page.close()
  out=io.BytesIO();pdf.save(out);return out.getvalue()
 
+def searchable_text(page,r,mode=None):
+ # A large text layer can be a sequence of glyph indices, particularly in
+ # bitmap Type 3 books. Sample independent positions, ignoring generated gaps.
+ tp=page.get_textpage()
+ try:
+  text=tp.get_text_range().strip()
+  if mode=='any':return len(text)>4
+  if len(text)<=80:return False
+  w,h=page.get_size()
+  middle=tp.get_text_bounded(0,h*.15,w,h*.85).strip()
+  if len(middle)<=50:return False
+  invalid=sum((ord(c)<32 and c not in '\t\r\n') or '\x7f'<=c<='\x9f' or c=='\ufffd' for c in middle)
+  if invalid>max(4,len(middle)//10):return False
+  n=tp.count_chars()
+  probe=getattr(r,'FPDFText_HasUnicodeMapError',None)
+  if not probe or not n:return True
+  # Explicitly sample the last part of the page even for very large text layers.
+  count=min(192,n)
+  errors=sum(probe(tp,(2*i+1)*n//(2*count))==1 for i in range(count))
+  return errors*4<count
+ finally:tp.close()
+
 def recognize(pdf,r,args):
  import numpy as np
  import onnxruntime as ort
  ort.disable_telemetry_events()
  started=time.perf_counter();page=pdf[args['page']-1];bmp=None;img=None
  try:
-  tp=page.get_textpage();text=tp.get_text_range().strip();tp.close()
   if args.get('skipText',True) and not args.get('region'):
-   # A page number or header alone is not evidence of a complete searchable page.
-   complete=len(text)>4 if args.get('skipMode')=='any' else False
-   if args.get('skipMode')!='any' and len(text)>80:
-    tp=page.get_textpage();w,h=page.get_size();middle=tp.get_text_bounded(0,h*.15,w,h*.85).strip();tp.close();complete=len(middle)>50
-   if complete:
+   if searchable_text(page,r,args.get('skipMode')):
     return {'blocks':[],'skipped':True,'skipReason':'existing-text-coverage'}
   profile='v5' if args.get('profile')=='v5' else 'v6'
   threads=max(1,min(os.cpu_count() or 1,int(args.get('threads',4))));batch=max(1,min(32,int(args.get('batch',6))));key=(profile,threads,batch)
@@ -285,15 +302,58 @@ def recognize(pdf,r,args):
     if task!='Cls':params[task+'.ocr_version']=OCRVersion.PPOCRV5 if profile=='v5' else OCRVersion.PPOCRV6;params[task+'.model_type']=ModelType.MOBILE if profile=='v5' else ModelType.SMALL
    ENGINES[key]=RapidOCR(params=params)
   loaded=time.perf_counter()
-  bmp=page.render(scale=number(args.get('dpi',180),72,300)/72);img=bmp.to_pil().convert('RGB');w,h=img.size;rx=ry=0;region=args.get('region')
+  from ocr_raster import resolution,uses_jpx,jpx_image
+  scale=resolution(page,number(args.get('dpi',180),72,300))
+  jpx=uses_jpx(page);recovered=False
+  if jpx and args.get('_readerBitmap'):
+   from ocr_raster import verified_bitmap
+   img=verified_bitmap(page,scale,args['_readerBitmap']);recovered=True
+  elif jpx:
+   import subprocess
+   try:img,recovered=jpx_image(page,args,scale)
+   except (ValueError,OSError,subprocess.TimeoutExpired) as exc:
+    if args.get('_readerAvailable'):
+     from ocr_raster import fallback_request
+     return {'readerRequest':fallback_request(page,args,scale)}
+    raise ValueError('此页的 JPEG 2000 图像无法解码，原件未更改。可单独重试此页。') from exc
+  else:
+   bmp=page.render(scale=scale);img=bmp.to_pil().convert('RGB')
+  w,h=img.size;rx=ry=0;region=args.get('region')
   if region:
-   x,y,rw,rh=[number(v,0,1) for v in region];rx=int(x*w);ry=int(y*h);img=img.crop((rx,ry,min(w,int((x+rw)*w)),min(h,int((y+rh)*h))))
+   x,y,rw,rh=[number(v,0,1) for v in region];rx=int(x*w);ry=int(y*h)
+   right=min(w,int((x+rw)*w));bottom=min(h,int((y+rh)*h))
+   if right<=rx or bottom<=ry:raise ValueError('OCR 选区为空，请重新框选')
+   crop=img.crop((rx,ry,right,bottom));img.close();img=crop
+  preview=bool(region and args.get('paragraphPreview') is True)
+  cw,ch=img.size
+  angle=page.get_rotation()%360 if preview else 0
+  if angle:
+   # The paragraph editor uses original, unrotated page coordinates. Undo
+   # /Rotate on the small crop only, never on the shared document handle.
+   from PIL import Image
+   upright=img.transpose({90:Image.Transpose.ROTATE_90,180:Image.Transpose.ROTATE_180,270:Image.Transpose.ROTATE_270}[angle])
+   img.close();img=upright
   rendered=time.perf_counter()
   from ocr_diagnostics import recognize_with_evidence
   evidence,diagnostics=recognize_with_evidence(ENGINES[key],np.asarray(img));recognized=time.perf_counter();blocks=[]
+  diagnostics.update(rasterizer=('PDF.js' if args.get('_readerBitmap') else 'Ghostscript') if jpx else 'PDFium',effectiveDpi=round(72*scale,2))
+  if recovered:diagnostics['renderWarning']='原文件中的 JPEG 2000 图像有解码异常，请对照原页核对识别结果'
+  if preview:
+   with img.copy() as small:
+    small.thumbnail((1350,510))
+    picture=io.BytesIO();small.save(picture,'PNG')
+    diagnostics['paragraphPreview']=base64.b64encode(picture.getvalue()).decode('ascii')
   def native(pt):
-   x,y=C.c_double(),C.c_double();r.FPDF_DeviceToPage(page,0,0,w,h,0,round(float(pt[0])+rx),round(float(pt[1])+ry),C.byref(x),C.byref(y));return [x.value,y.value]
+   u,v=map(float,pt)
+   if angle==90:u,v=cw-v,u
+   elif angle==180:u,v=cw-u,ch-v
+   elif angle==270:u,v=v,ch-u
+   x,y=C.c_double(),C.c_double();r.FPDF_DeviceToPage(page,0,0,w,h,0,round(u+rx),round(v+ry),C.byref(x),C.byref(y));return [x.value,y.value]
   for b in evidence:
+   if recovered:
+    b['needsReview']=True
+    b['diagnostic']['reasons'].append('image-decoding')
+    b['diagnostic']['renderWarning']=diagnostics['renderWarning']
    b['quad']=[native(v) for v in b['quad']]
    for candidate in b['diagnostic']['candidates']:candidate['quad']=[native(v) for v in candidate['quad']]
    b['diagnostic']['detectedQuad']=[native(v) for v in b['diagnostic']['detectedQuad']]
@@ -306,7 +366,16 @@ def recognize(pdf,r,args):
    seen.append(b);unique.append(b)
   region_quad=[native(pt) for pt in [[0,0],[img.width,0],[img.width,img.height],[0,img.height]]] if region else None
   from ocr_reading_order import reading_order
-  return {'regionQuad':region_quad,'rss':sample_memory(),'blocks':reading_order(unique),'skipped':False,'seconds':recognized-rendered,'diagnostics':diagnostics,'profile':profile,'timing':{'load':loaded-started,'render':rendered-loaded,'recognize':recognized-rendered,'total':time.perf_counter()-started},'engine':'RapidOCR / ONNX Runtime CPU','threads':threads,'batch':batch}
+  ordered=reading_order(unique)
+  if preview and not angle and not jpx and args.get('maskBoxes'):
+   try:
+    from bitmap_font import restore_line
+    face=restore_line(page,ordered,args['maskBoxes'])
+    if face:diagnostics['maskFont']=face
+   except (ValueError,RuntimeError,TypeError,ArithmeticError,OSError):
+    # OCR and manual correction are still available without a source face.
+    diagnostics['maskFontUnavailable']=True
+  return {'regionQuad':region_quad,'rss':sample_memory(),'blocks':ordered,'skipped':False,'seconds':recognized-rendered,'diagnostics':diagnostics,'profile':profile,'timing':{'load':loaded-started,'render':rendered-loaded,'recognize':recognized-rendered,'total':time.perf_counter()-started},'engine':'RapidOCR / ONNX Runtime CPU','threads':threads,'batch':batch}
  finally:
   if img is not None:img.close()
   if bmp is not None:bmp.close()
@@ -317,7 +386,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
  if args.get('command') in ('large-info','large-save','large-page','large-text'):
   from large_pdf import process
   return process(args,emit)
- if args.get('command') in ('qpdf-status','qpdf-decrypt'):
+ if args.get('command') in ('qpdf-status','qpdf-decrypt','qpdf-repair'):
   from qpdf_tools import process
   return process(args)
  if args.get('command')=='replace':return replace(args['source'],args['target'])
@@ -357,6 +426,9 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
  if args.get('command')=='table-render':
   from table_render import render
   return render(args['table'])
+ if args.get('command')=='fit-ink':
+  from fit_ink import process as fit_ink
+  return fit_ink(args)
  if args.get('command')=='flow-layout':
   from story import layout,fit_frame
   if args['model'].get('fitFrame') is True:return fit_frame(args['model'])
@@ -452,7 +524,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
  if args.get('command')=='apply' and not args.get('resolvedForms'):
   from form_compat import reopen
   numbers=[e.get('page',1) for e in args.get('edits',[])]
-  data=reopen(data,numbers)
+  data=reopen(data,numbers,edit_view=True)
  with p.PdfDocument(data) as pdf:
   cmd=args['command'];page=args.get('page',1)
   if not isinstance(page,int) or not 1<=page<=len(pdf):raise ValueError('页码无效')
@@ -482,13 +554,21 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
    from content import check_editable,map_objects
    from pypdf import PdfReader
    pg=PdfReader(io.BytesIO(data)).pages[page_no-1]
-   parsed=map_objects(pg);mapped=check_editable(pg,out['objects'],parsed,artwork_only=artwork)
+   try:
+    parsed=map_objects(pg)
+   except NotImplementedError:
+    # Unsupported stream filters must never be rewritten as empty streams.
+    # Keep the byte stream untouched and allow independent additions.
+    parsed=None;mapped=None
+    for o in out['objects']:
+     o.update(editable=False,flowEditable=False,styleEditable=False,reason='原内容使用了不支持的编码，已保留原始数据')
+   else:mapped=check_editable(pg,out['objects'],parsed,artwork_only=artwork)
    if artwork:
     kinds=('image',) if args.get('imagesOnly') else ('image','path')
     out['objects']=[o for o in out['objects'] if o['type'] in kinds]
    else:
     from font_match import inspect_fonts
-    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0],source_page=pg)
+    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0],source_page=pg) if parsed else {}
     from table_geometry import inspect_tables
     out['tables']=inspect_tables(data,page_no)
    # PDFium object coordinates are in PDF user space; the visible editor uses
@@ -509,7 +589,10 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
    editable=sum(bool(o.get('flowEditable')) for o in out['objects'])
    nested=sum(o.get('nestedContent',{}).get('text',0) for o in out['objects'])
    out['editSummary']={'editableTextObjects':editable,'nestedTextObjects':nested}
-   if not editable:
+   if parsed is None:
+    out['editSummary']['message']='部分原内容无法解码，已保留原始数据。仍可添加文字和批注。'
+    out['editSummary']['unsupportedEncoding']=True
+   elif not editable:
     out['editSummary']['message']=('文字位于受保护的复合对象内，暂不能安全替换；可添加文字' if nested else '本页没有可安全替换的文字；扫描页可先 OCR，也可添加文字')
    return out
   if cmd=='apply':
@@ -530,7 +613,8 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
      d.close()
    def progress(number):
     if args.get('progress'):emit({'progress':{'page':number,'stage':'write'}})
-   data=compose(data,args.get('edits',[]),read_blocks(args),inspect,fragment,progress,preview=_preview,tagged_preview_page=_tagged_preview_page)
+   data=compose(data,args.get('edits',[]),read_blocks(args),inspect,fragment,progress,preview=_preview,
+                tagged_preview_page=_tagged_preview_page,targeted=not args.get('ocrFile') and not args.get('ocr'))
    if 'output' in args:Path(args['output']).write_bytes(data);return {'bytes':len(data)}
    return {'bytes':base64.b64encode(data).decode()}
   if cmd=='ocr':return recognize(pdf,p.raw,args)

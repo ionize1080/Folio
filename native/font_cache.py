@@ -9,6 +9,64 @@ import time
 from pathlib import Path
 
 
+if os.name == 'nt':
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+
+    _kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    _open_shared = _kernel.CreateFileW
+    _open_shared.restype = wintypes.HANDLE
+    _open_shared.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                            wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE)
+    _kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    _rename = _kernel.SetFileInformationByHandle
+    _rename.argtypes = (wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD)
+    _rename.restype = wintypes.BOOL
+
+    class _RenameInfo(ctypes.Structure):
+        _fields_ = [('flags', wintypes.DWORD), ('root', wintypes.HANDLE),
+                    ('length', wintypes.DWORD), ('name', wintypes.WCHAR * 1)]
+
+
+def _replace_shared_metadata(temporary, path):
+    """NTFS can keep an old metadata snapshot alive until its last read."""
+    if os.name != 'nt' or path.suffix != '.json':
+        return False
+    handle = _open_shared(temporary, 0x10000, 1 | 2 | 4, None, 3, 0, None)  # DELETE
+    if handle == wintypes.HANDLE(-1).value:
+        return False
+    try:
+        name = os.path.abspath(path).encode('utf-16-le')
+        buffer = ctypes.create_string_buffer(ctypes.sizeof(_RenameInfo) + len(name))
+        request = _RenameInfo.from_buffer(buffer)
+        request.flags = 1 | 2  # REPLACE_IF_EXISTS | POSIX_SEMANTICS
+        request.length = len(name)
+        ctypes.memmove(ctypes.addressof(buffer) + _RenameInfo.name.offset, name, len(name))
+        # FileRenameInfoEx. Older filesystems retain the bounded retry path.
+        return bool(_rename(handle, 22, buffer, len(buffer)))
+    finally:
+        _kernel.CloseHandle(handle)
+
+
+def read_cache_bytes(path):
+    """Readers keep a snapshot but allow another worker to publish the next one."""
+    if os.name != 'nt':
+        return path.read_bytes()
+    # Python's default Windows open denies FILE_SHARE_DELETE, so a stream
+    # of simultaneous readers can starve os.replace even with backoff.
+    handle = _open_shared(os.fspath(path), 0x80000000, 1 | 2 | 4, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | os.O_BINARY)
+    except BaseException:
+        _kernel.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, 'rb') as source:
+        return source.read()
+
+
 def sharing_violation(error):
     # pathlib's Windows read-open failures can have errno=EACCES without a
     # winerror, whereas replace reports Win32 sharing/access-denied codes.
@@ -19,7 +77,7 @@ def sharing_violation(error):
 
 def _matches(path, data):
     try:
-        return path.stat().st_size == len(data) and path.read_bytes() == data
+        return path.stat().st_size == len(data) and read_cache_bytes(path) == data
     except OSError:
         return False
 
@@ -41,6 +99,8 @@ def _publish(path, data):
                 break
             except OSError as error:
                 if _matches(path, data):
+                    break
+                if sharing_violation(error) and _replace_shared_metadata(temporary, path):
                     break
                 # Windows readers may briefly deny delete/replace sharing.
                 # Keep the complete temporary file and bound that wait to
@@ -78,7 +138,7 @@ def publish_font(cache, key, blob, info):
     # Existing writers used different JSON whitespace/order. Semantic equality
     # keeps their valid entries stable too; malformed JSON is atomically repaired.
     try:
-        previous = json.loads(path.read_text(encoding='utf-8'))
+        previous = json.loads(read_cache_bytes(path))
         if _valid_metadata(previous):
             # Names can be aliases of the same content and codepoint order is
             # irrelevant. Retain those valid entries, including their timestamp.
@@ -86,9 +146,11 @@ def publish_font(cache, key, blob, info):
                     and (not info.get('browserReadyVersion') or previous.get('browserReadyVersion')==info['browserReadyVersion'])
                     and set(previous['coverage']) == set(info['coverage'])):
                 return
-            # A system/builtin writer has not validated subset metrics. Its
-            # broader legacy coverage must never replace verified v2 coverage.
-            if previous.get('coverageVersion') == 2 and info.get('coverageVersion') != 2:
+            # Old writers may still be running when the rebuilt worker opens
+            # a draft. Never broaden verified subset coverage on downgrade.
+            if (previous.get('coverageVersion') in (2,3) and
+                    (info.get('coverageVersion') not in (2,3) or
+                     info['coverageVersion']<previous['coverageVersion'])):
                 return
     except (OSError, ValueError):
         pass

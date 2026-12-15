@@ -5,11 +5,19 @@ const fs = require("node:fs/promises"),
   path = require("node:path"),
   crypto = require("node:crypto");
 // Renderer receives opaque capabilities, never arbitrary writable filesystem paths.
+const changedFile = message => Object.assign(new Error(message), {code:"EFILECHANGED"});
+const copyErrors = new Set(["EPERM","EBUSY","EACCES","EROFS","ENOENT","ENOSPC","EFILECHANGED"]);
+function offerCopy(error) {
+  if (!copyErrors.has(error.code)) throw error;
+  return {offerCopy:error.code==="EFILECHANGED"?"changed":error.code==="ENOSPC"?"full":"unavailable"};
+}
 class FileStore {
   constructor(pick, replace = fs.rename) {
     this.replace = replace;
     this.pick = pick;
     this.handles = new Map();
+    this.openVersions = new Map();
+    this.writers = new Map();
     this.tickets = new Map();
     this.streams = new Map();
     this.versions = process.platform === "win32"
@@ -28,10 +36,11 @@ class FileStore {
     // Async reads can finish out of order. A later open or completed save
     // owns the path's version, even if an older, larger read finishes last.
     const current = this.versions.get(file);
-    if (current && this.versionOrder.get(current) > order) return;
     const version = { identity: this.identity(stat), sha256 };
+    if (current && this.versionOrder.get(current) > order) return version;
     this.versionOrder.set(version, order);
     this.versions.set(file, version);
+    return version;
   }
   async grantRead(file, bytes) {
     if (!Buffer.isBuffer(bytes)) throw new TypeError("Expected a file buffer");
@@ -47,14 +56,13 @@ class FileStore {
       hash.update(bytes.subarray(at, at + chunk));
     }
     const id = crypto.randomUUID();
-    this.recordVersion(file, stat, hash.digest("hex"), order);
+    this.openVersions.set(id,this.recordVersion(file, stat, hash.digest("hex"), order));
     this.handles.set(id, file);
     return id;
   }
   grant(file, bytes) {
     const id = crypto.randomUUID();
     file = path.resolve(file);
-    this.handles.set(id, file);
     if (bytes || !this.versions.has(file)) {
       const stat = syncFS.statSync(file, {bigint:true});
       const hash = crypto.createHash("sha256");
@@ -72,6 +80,8 @@ class FileStore {
       }
       this.recordVersion(file, stat, hash.digest("hex"));
     }
+    this.handles.set(id,file);
+    this.openVersions.set(id,this.versions.get(file));
     return id;
   }
   identity(s) {
@@ -95,7 +105,7 @@ class FileStore {
       }
       const after = await f.stat({bigint:true});
       if (before !== this.identity(after) || stamp !== this.changeStamp(after))
-        throw Error("文件正在被其他程序修改，请另存副本");
+        throw changedFile("文件正在被其他程序修改，请另存副本");
       const value={identity:before,sha256:hash.copy().digest('hex')};
       Object.defineProperties(value,{hashState:{value:hash},stamp:{value:stamp}});return value;
     } catch (e) {
@@ -111,13 +121,32 @@ class FileStore {
     // same file still contains every byte we opened. The hash covers content
     // and the device/file ID keeps an identical replacement distinguishable.
     if (actual?.identity !== expected?.identity || actual?.sha256 !== expected?.sha256)
-      throw Error(
+      throw changedFile(
         "目标文件已被其他程序修改、替换或删除。请另存副本，或重新打开文件后再保存。",
       );
     return actual;
   }
-  async savedVersion(file, sha256) {
-    this.recordVersion(file, await fs.stat(file, {bigint:true}), sha256);
+  async savedVersion(file, sha256, handle) {
+    const version=this.recordVersion(file, await fs.stat(file, {bigint:true}), sha256);
+    // A second tab (or a background re-open) can own the same path. Only the
+    // handle which wrote these bytes advances to this version.
+    if (handle) this.openVersions.set(handle,version);
+  }
+  async withWriter(file, operation) {
+    // A second check must see the first writer's completed revision, not
+    // race its check-and-append or rollback. Other files remain concurrent.
+    const key=process.platform==="win32"?file.toLowerCase():file;
+    const previous=this.writers.get(key);
+    let release;
+    const turn=new Promise(resolve=>{release=resolve;});
+    this.writers.set(key,turn);
+    try {
+      if (previous) await previous;
+      return await operation();
+    } finally {
+      if (this.writers.get(key)===turn) this.writers.delete(key);
+      release();
+    }
   }
   async prepare({
     name,
@@ -126,6 +155,9 @@ class FileStore {
     forceAs = false,
     protect = true,
     working = false,
+    copyOnly = false,
+    copyTitle,
+    retryCopy = false,
   }) {
     if (
       typeof name !== "string" ||
@@ -145,35 +177,50 @@ class FileStore {
         "xml",
         "ttf",
         "otf",
+        "attachment",
       ].includes(kind)
     )
       throw Error("Invalid save request");
     let file =
-      kind === "pdf" && handle && !forceAs && (!protect || working)
+      kind === "pdf" && handle && !forceAs && !copyOnly && (!protect || working)
         ? this.handles.get(handle)
         : null;
-    const reuse = !!file;
     if (!file) {
-      file = await this.pick(path.basename(name), kind);
+      const title = copyOnly && typeof copyTitle === "string" ? copyTitle.slice(0,160) : undefined;
+      let suggested = path.basename(name), extension = kind;
+      if (kind === "attachment") {
+        // A PDF can supply any file name. Keep the original name for data
+        // files and add a neutral extension to other types at extraction.
+        suggested = suggested.replace(/[\u202a-\u202e\u2066-\u2069]/g, "").replace(/[. ]+$/, "");
+        extension = path.extname(suggested).slice(1).toLowerCase();
+        if (!/^(?:pdf|csv|tsv|txt|md|json|xml|xsd|rtf|docx?|xlsx?|pptx?|od[tsp]|jpe?g|png|bmp|gif|tiff?|webp|heic|avif|zip|7z|rar|gz|tar|mp[34]|mov|wav|ogg|ttf|otf|icc|icm|bin)$/u.test(extension)) {
+          extension = "bin";
+          suggested = (suggested || "attachment") + ".bin";
+        }
+      }
+      file = await this.pick(suggested, extension, title);
       if (!file) return null;
     }
     file = path.resolve(file);
-    const expected = reuse ? this.versions.get(file) : await this.version(file);
     // Full content verification happens immediately before writing. Checking a
     // second time here doubled disk reads on every incremental save.
-    if (
-      kind === "pdf" &&
-      protect &&
-      !working &&
-      handle &&
-      path.resolve(file).toLowerCase() ===
-        this.handles.get(handle)?.toLowerCase()
-    )
+    const source = kind==="pdf" && handle && this.handles.get(handle);
+    const reuse = source && (process.platform==="win32"
+      ? file.toLowerCase()===source.toLowerCase() : file===source);
+    if (reuse && copyOnly && retryCopy) return {offerCopy:"original"};
+    if (reuse && (copyOnly || (protect && !working)))
       throw Error("原文件保护已开启，请选择不同的副本文件名");
+    let expected;
+    try {
+      expected = reuse ? this.openVersions.get(handle) : await this.version(file);
+    } catch (error) {
+      if (copyOnly && retryCopy) return offerCopy(error);
+      throw error;
+    }
     const ticket = crypto.randomUUID();
     for (const [id, v] of this.tickets)
       if (Date.now() - v.time > 3600000) this.tickets.delete(id);
-    this.tickets.set(ticket, { file, kind, expected, time: Date.now() });
+    this.tickets.set(ticket, { file, kind, expected, handle:reuse?handle:null, time: Date.now() });
     return { ticket, name: path.basename(file), baseHash: expected?.sha256 };
   }
   async beginStream({ ticket, kind, total }) {
@@ -198,6 +245,7 @@ class FileStore {
       f,
       tmp,
       file: grant.file,
+      handle: grant.handle,
       expected: grant.expected,
       hash: crypto.createHash("sha256"),
       total,
@@ -238,6 +286,9 @@ class FileStore {
     if (!e || e.writing || e.offset !== e.total)
       throw Error("文件尚未完整写入");
     e.writing = true;
+    return this.withWriter(e.file,()=>this.writeStream(id,e));
+  }
+  async writeStream(id,e) {
     try {
       await e.f.sync();
       await e.f.close();
@@ -245,7 +296,7 @@ class FileStore {
       await this.replace(e.tmp, e.file);
       storageBudget.forget(e.tmp);
       await storageBudget.trim();
-      await this.savedVersion(e.file, e.hash.digest("hex"));
+      await this.savedVersion(e.file, e.hash.digest("hex"), e.handle);
       this.streams.delete(id);
       return {
         name: path.basename(e.file),
@@ -270,6 +321,16 @@ class FileStore {
   async close() {
     for (const id of [...this.streams.keys()]) await this.abortStream(id);
   }
+  async saveFromEditor(options,onProgress) {
+    try {
+      return await this.save(options,onProgress);
+    } catch (e) {
+      // Only the interactive editor has a retained full revision to export.
+      // A failed rollback, invalid ticket or bad payload is not recoverable here.
+      if (!options.offerCopy || options.kind !== "pdf") throw e;
+      return offerCopy(e);
+    }
+  }
   async save(options,onProgress) {
     const { bytes, kind } = options;
     if (
@@ -285,6 +346,10 @@ class FileStore {
     if (!grant || grant.kind !== kind || Date.now() - grant.time > 3600000)
       throw Error("保存位置已失效，请重新选择");
     this.tickets.delete(id);
+    return this.withWriter(grant.file,()=>this.writePrepared(grant,options,onProgress));
+  }
+  async writePrepared(grant,options,onProgress) {
+    const {bytes,kind}=options;
     const file = grant.file;
     if(options.append){
       if(kind!=='pdf'||!Number.isSafeInteger(options.baseLength)||options.baseLength<1||options.baseHash!==grant.expected?.sha256)
@@ -295,12 +360,12 @@ class FileStore {
         handle=await fs.open(file,'r+');
         const stat=await handle.stat({bigint:true});
         if(stat.size!==BigInt(options.baseLength)||this.identity(stat)!==checked.identity||
-           this.changeStamp(stat)!==checked.stamp)throw Error('文件已被修改，请另存副本');
+           this.changeStamp(stat)!==checked.stamp)throw changedFile('文件已被修改，请另存副本');
         let at=0;started=true;
         const chunk=Buffer.from(bytes);
         while(at<chunk.length){const {bytesWritten}=await handle.write(chunk,at,Math.min(4*1024**2,chunk.length-at),options.baseLength+at);if(!bytesWritten)throw Error('增量写入中断');at+=bytesWritten;onProgress?.({stage:'写入修改',completed:at,total:chunk.length});}
         await handle.sync();await handle.close();handle=null;
-        await this.savedVersion(file,checked.hashState.update(chunk).digest('hex'));
+        await this.savedVersion(file,checked.hashState.update(chunk).digest('hex'),grant.handle);
         return {name:path.basename(file),handle:this.grant(file),working:true,sha256:this.versions.get(file).sha256,incremental:true};
       }catch(err){
         if(handle&&started){
@@ -329,6 +394,7 @@ class FileStore {
       await this.savedVersion(
         file,
         crypto.createHash("sha256").update(Buffer.from(bytes)).digest("hex"),
+        grant.handle,
       );
     } catch (err) {
       await f?.close().catch(() => {});
@@ -339,9 +405,10 @@ class FileStore {
         EBUSY: "目标文件被占用",
         ENOSPC: "磁盘空间不足",
       };
-      throw Error(
+      throw Object.assign(new Error(
         `保存 ${path.basename(file)} 失败：${labels[err.code] || err.message}`,
-      );
+        {cause:err},
+      ),{code:err.code});
     } finally {
       storageBudget.forget(tmp);
       await storageBudget.trim();

@@ -1,3 +1,4 @@
+import {annotationRect} from "./annotation-style.mjs";
 const encoder = new TextEncoder(),
   hashes = new WeakMap();
 export async function digest(bytes) {
@@ -105,6 +106,13 @@ export function unpackState(state, assets) {
         throw Error("工程数值无效：" + k);
       if (typeof x === "object") check(x, depth + 1);
     }
+  }
+  for (const a of state.annotations) {
+    if (!a || !Number.isInteger(a.page) || a.page < 1 ||
+        !Array.isArray(a.rect) || a.text != null && typeof a.text !== "string")
+      throw Error("工程批注无效");
+    check(a);
+    annotationRect(a);
   }
   const nativeEdits = state.nativeEdits.map((edit) => {
     if (!edit || typeof edit !== "object" || Array.isArray(edit))

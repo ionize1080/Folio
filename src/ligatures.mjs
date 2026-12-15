@@ -55,3 +55,52 @@ export function sourceLigature(glyphs, index, coverage) {
   }
   return { text: first.text, count: 1 };
 }
+
+// A local edit can move a source ligature to another offset or line. Only
+// retain complete clusters in the unchanged prefix/suffix and the same face.
+export function reflowLigatures(model, measure) {
+  const source = model.originalLayout?.glyphs, old = model.originalLayout?.text;
+  const metrics = new Map();
+  if (!source?.length || !old || model.writingMode?.startsWith("vertical"))
+    return metrics;
+  const text = model.text, delta = text.length - old.length;
+  let prefix = 0, suffix = old.length;
+  while (prefix < old.length && old[prefix] === text[prefix]) prefix++;
+  while (suffix > prefix && suffix + delta > prefix &&
+         old[suffix - 1] === text[suffix + delta - 1]) suffix--;
+  const runs = model.runs || [];
+  let ri = 0;
+  const styleAt = (pos) => {
+    while (ri < runs.length && runs[ri].end <= pos) ri++;
+    return runs[ri]?.start <= pos ? { ...model, ...runs[ri] } : model;
+  };
+  for (let i = 0; i+1 < source.length; i++) {
+    const first = source[i];
+    if ((first.text !== "f" && first.text !== "s") ||
+        Math.abs(first.originX - source[i+1].originX) > 0.001) continue;
+    const inherited = source.slice(i,i+4).map(g => ({...g,...g.style}));
+    const cluster = sourceLigature(inherited, 0, ligatureCoverage);
+    if (cluster.count < 2) continue;
+    const group = inherited.slice(0,cluster.count);
+    const shift = first.start >= suffix ? delta : 0;
+    if ((first.start < suffix && group.at(-1).end > prefix) ||
+        group.some(g => text.slice(g.start+shift,g.end+shift) !== g.text)) continue;
+    const style = styleAt(first.start+shift);
+    if ((style.latinFontKey || style.fontKey) !== inherited[0].fontKey ||
+        group.some(g => {
+          const other = styleAt(g.start+shift);
+          return other !== style && ["fontKey","latinFontKey","size","color","bold",
+            "italic","strokeWidth","charSpacing","horizontalScale"].some(k => style[k] !== other[k]);
+        })) continue;
+    const measured = measure(cluster.text,style);
+    if (measured.fallback || (measured.sourceKey ?? measured.fontKey) !== inherited[0].fontKey)
+      continue;
+    group.forEach((g,index) => metrics.set(g.start+shift,{
+      ...measured, width: index ? 0 : measured.width,
+      continuation: index > 0, clusterAdvance: index === group.length-1 ? measured.width : 0,
+      clusterEnd: index === group.length-1,
+    }));
+    i += cluster.count - 1;
+  }
+  return metrics;
+}

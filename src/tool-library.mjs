@@ -7,9 +7,9 @@ export const toolGroups = [
   ["文件与恢复", "folder", ["save-as", "save-project", "recover", "metadata", "decrypt"]],
   ["创建与转换", "exchange", ["office-import", "web-pdf", "export-word", "export-excel", "document-utilities"]],
   ["页面与检查", "page-grid", ["page-organizer", "insert-blank-page", "pages", "document-assembly", "page-diff"]],
-  ["目录与书签", "bookmark", ["bookmark-every", "bookmark-sort", "batch", "exchange", "bookmark-qc"]],
+  ["目录与书签", "bookmark", ["bookmark-tools", "bookmark-toc", "bookmark-every", "bookmark-sort", "batch", "exchange", "bookmark-qc"]],
   ["跳转与校准", "page-target", ["calibrate", "calibrate-pages", "whitespace"]],
-  ["文字与表格", "text", ["edit-content", "font-tools", "table-structure", "ocr-preview"]],
+  ["文字与表格", "text", ["edit-content", "font-tools", "text-outlines", "table-structure", "ocr-preview"]],
   ["图像与绘图", "brush", ["photo-studio", "vector-studio", "graphics-editor"]],
 ];
 

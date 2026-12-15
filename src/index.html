@@ -100,8 +100,17 @@
             ><button data-action="save-as" data-doc title="另存为 Ctrl+Shift+S">
               <i data-icon="save-as"></i><span>另存为</span>
             </button>
+            <button data-action="text-outlines" data-doc>
+              <i data-icon="text-outline"></i>文本转曲
+            </button>
             <button data-action="ocr-preview" data-doc>
               <i data-icon="text-lines"></i>文字预览
+            </button>
+            <button data-action="bookmark-tools" data-doc>
+              <i data-icon="bookmark-plus"></i>书签工具
+            </button>
+            <button data-action="bookmark-toc" data-doc>
+              <i data-icon="contents"></i>创建目录页
             </button>
             <button data-action="calibrate" data-doc>
               <i data-icon="crosshair"></i>目标校准
@@ -161,6 +170,7 @@
             <button
               type="button"
               id="sidebar-tab-bookmarks"
+              aria-label="书签"
               role="tab"
               data-sidebar-tab="bookmarks"
               aria-selected="true"
@@ -172,6 +182,7 @@
             <button
               type="button"
               id="sidebar-tab-thumbnails"
+              aria-label="缩略图"
               role="tab"
               data-sidebar-tab="thumbnails"
               aria-selected="false"
@@ -179,6 +190,11 @@
               title="页面缩略图 Ctrl+T"
             >
               <i data-icon="thumbs"></i><span>缩略图</span><span id="thumb-page-count" class="sidebar-badge">0</span>
+            </button>
+            <button type="button" id="sidebar-tab-comments" data-sidebar-tab="comments"
+              role="tab" aria-selected="false" tabindex="-1" aria-controls="comments-panel"
+              aria-label="批注列表" title="批注列表">
+              <i data-icon="comments"></i><span>批注</span><span id="comments-count" class="sidebar-badge" hidden>0</span>
             </button>
           </div>
         </div>
@@ -317,11 +333,28 @@
             </button>
           </div>
         </section>
+        <section id="comments-panel" role="tabpanel" aria-labelledby="sidebar-tab-comments" hidden>
+          <div class="comments-tools">
+            <div class="comments-search"><i data-icon="search"></i><input id="comments-find" type="search" placeholder="搜索批注或作者" aria-label="搜索批注或作者" /></div>
+            <button type="button" id="comments-add" data-doc title="添加批注" aria-label="添加批注"><i data-icon="plus"></i></button>
+          </div>
+          <div class="comments-filter">
+            <select id="comments-type" aria-label="筛选批注类型"><option value="">全部类型</option></select>
+            <select id="comments-order" aria-label="批注排序">
+              <option value="page">按页码</option><option value="author">按作者</option>
+            </select>
+          </div>
+          <div id="comments-list" aria-label="文档批注" role="list"></div>
+          <div class="comments-footer"><span role="status" id="comments-status"></span>
+            <button type="button" id="comments-copy" disabled>复制摘要</button></div>
+        </section>
         <div class="panel-rail">
           <button data-action="left-expand" title="展开书签">
             <i data-icon="bookmark"></i></button
           ><button data-action="toggle-thumbnails" title="页面缩略图 Ctrl+T" data-doc>
             <i data-icon="thumbs"></i></button
+          ><button data-action="comments" title="批注列表" aria-label="批注列表" data-doc>
+            <i data-icon="comments"></i></button
           ><button
             data-action="range-start"
             data-doc
@@ -565,6 +598,7 @@
           ><label
             >视图模式<select id="prop-mode">
               <option value="preserve">保留原始目标 / 动作</option>
+              <option value="none">无动作</option>
               <option>XYZ</option>
               <option>Fit</option>
               <option>FitH</option>
@@ -608,6 +642,7 @@
     </main>
     <footer class="statusbar">
       <span class="status-led"></span><span id="status">就绪</span>
+        <button id="archive-profile" hidden translate="no" aria-label="验证源文件声明的 PDF/A 标准"></button>
       <label class="read-progress" hidden>
         <input type="range" id="read-position" min="1" value="1" step="1" aria-label="阅读进度">
         <output for="read-position" translate="no"></output>

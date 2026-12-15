@@ -22,6 +22,8 @@ from pathlib import Path
 
 import fitz
 import pikepdf
+from associated_files import (archive_part, arrays as association_arrays,
+                              comparison_name, distinct_name, unlink as unlink_associations)
 
 MAX_ATTACHMENT_BYTES = 64 * 1024 * 1024
 MAX_EXPORT_BYTES = 256 * 1024 * 1024
@@ -67,8 +69,11 @@ PII_PATTERNS = {
 }
 
 
+MAX_LABEL_DIGITS = 65_536
+
+
 def _to_roman(n):
-    if n < 1 or n > 3999:
+    if n < 1 or n // 1000 > MAX_LABEL_DIGITS:
         return str(n)
     table = (
         (1000, "M"), (900, "CM"), (500, "D"), (400, "CD"),
@@ -77,9 +82,8 @@ def _to_roman(n):
     )
     out = []
     for value, sym in table:
-        while n >= value:
-            out.append(sym)
-            n -= value
+        count, n = divmod(n, value)
+        out.append(sym * count)
     return "".join(out)
 
 
@@ -89,7 +93,8 @@ def _to_alpha(n):
         return ""
     idx = (n - 1) % 26
     repeat = ((n - 1) // 26) + 1
-    return chr(65 + idx) * min(repeat, 12)
+    # Bound materialisation of untrusted /St values. Never alias an earlier label.
+    return chr(65 + idx) * repeat if repeat <= MAX_LABEL_DIGITS else str(n)
 
 
 def format_page_label(style, value, prefix=""):
@@ -111,9 +116,9 @@ def format_page_label(style, value, prefix=""):
     return prefix + num
 
 
-def _save_pikepdf(pdf, password="", **info):
+def _save_pikepdf(pdf, password="", *, min_version="", **info):
     buf = io.BytesIO()
-    pdf.save(buf, encryption=bool(pdf.is_encrypted))
+    pdf.save(buf, encryption=bool(pdf.is_encrypted), **({"min_version": min_version} if min_version else {}))
     data = buf.getvalue()
     if len(data) > MAX_OUTPUT_PDF_BYTES:
         raise ValueError("结果超过 160 MB")
@@ -132,7 +137,12 @@ def _save_pikepdf(pdf, password="", **info):
 def _safe_filename(name, fallback="attachment.bin"):
     raw = Path(str(name or "").replace("\\", "/")).name.strip()
     raw = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", raw).strip(" .")
-    return raw[:180] if raw else fallback
+    if not raw:
+        return fallback
+    if re.fullmatch(r"(?i)(con|prn|aux|nul|(?:com|lpt)[1-9¹²³])", raw.split(".")[0].rstrip()):
+        raw = "_" + raw
+    suffix = Path(raw).suffix[:32]
+    return (Path(raw).stem[:180-len(suffix)] + suffix).rstrip(" .") or fallback
 
 
 def _pdf_date_now():
@@ -143,19 +153,29 @@ def _parse_pdf_date(raw):
     if not raw:
         return ""
     s = str(raw).strip()
-    m = re.match(r"^D:(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}'?\d{2}'?)?", s)
+    # §7.9.4. Preserve malformed source text (especially signature times).
+    # Accept PDF 1.7's final apostrophe and common compact numeric offsets.
+    m = re.fullmatch(
+        r"D:([0-9]{4}(?:[0-9]{2}){0,5})(?:(Z|[+-])(?:([0-9]{2})'?(?:([0-9]{2})'?)?)?)?", s
+    )
     if not m:
         return s
-    y = m.group(1)
-    mo = m.group(2) or "01"
-    d = m.group(3) or "01"
-    hh = m.group(4) or "00"
-    mm = m.group(5) or "00"
-    ss = m.group(6) or "00"
-    tz = (m.group(7) or "").replace("'", "")
-    if len(tz) == 5 and tz[0] in "+-":
-        tz = tz[:3] + ":" + tz[3:]
-    return f"{y}-{mo}-{d} {hh}:{mm}:{ss}{(' ' + tz) if tz else ''}"
+    digits, sign, hours, minutes = m.groups()
+    components = [int(digits[:4]), 1, 1, 0, 0, 0]
+    for i in range(4, len(digits), 2):
+        components[i // 2 - 1] = int(digits[i:i + 2])
+    try:
+        value = datetime(*components).isoformat(sep=" ")
+    except ValueError:
+        return s
+    if not sign:
+        return value
+    h, m = int(hours or 0), int(minutes or 0)
+    if len(digits) != 14 or h > 23 or m > 59:
+        return s
+    if sign == "Z":
+        return s if h or m else value + " Z"
+    return f"{value} {sign}{h:02}:{m:02}" if hours is not None else s
 
 
 def _hex_color(raw):
@@ -200,11 +220,9 @@ def _walk_number_tree(node, out, seen, depth=0):
     nums = node.get("/Nums")
     if isinstance(nums, pikepdf.Array):
         for i in range(0, len(nums) - 1, 2):
-            try:
-                key = int(nums[i])
-                out[key] = nums[i + 1]
-            except Exception:
-                continue
+            key = nums[i]
+            if type(key) is int and isinstance(nums[i + 1], pikepdf.Dictionary):
+                out.setdefault(key, nums[i + 1])
     kids = node.get("/Kids")
     if isinstance(kids, pikepdf.Array):
         for kid in kids:
@@ -246,13 +264,12 @@ def _read_page_label_ranges(pdf):
         d = entries[idx]
         if not isinstance(d, pikepdf.Dictionary):
             continue
-        style = str(d.get("/S", "")).lstrip("/")
+        style = str(d.S)[1:] if isinstance(d.get("/S"), pikepdf.Name) else ""
         if style not in VALID_LABEL_STYLES:
             style = ""
-        prefix = str(d.get("/P", "")) if "/P" in d else ""
-        try:
-            start = max(1, int(d.get("/St", 1)))
-        except Exception:
+        prefix = str(d.P) if isinstance(d.get("/P"), pikepdf.String) else ""
+        start = d.get("/St")
+        if type(start) is not int or start < 1:
             start = 1
         ranges.append({
             "startPage": idx + 1,
@@ -462,26 +479,24 @@ def _extract_filespec_info(fspec, source, key_name="", page=None):
     ef = fspec.get("/EF")
     if not isinstance(ef, pikepdf.Dictionary):
         return None
-    stream = ef.get("/UF") or ef.get("/F")
+    stream = ef.get("/UF")
+    if not isinstance(stream, pikepdf.Stream):
+        stream = ef.get("/F")
     if not isinstance(stream, pikepdf.Stream):
         return None
     filename = str(fspec.get("/UF") or fspec.get("/F") or key_name or "attachment.bin")
     params = stream.get("/Params")
     params = params if isinstance(params, pikepdf.Dictionary) else {}
     size = None
-    if "/Size" in params:
-        try:
-            size = int(params["/Size"])
-        except Exception:
-            size = None
-    if size is None:
-        try:
-            size = len(stream.read_bytes())
-        except Exception:
-            size = 0
+    # Listing attachments must not decompress untrusted or large streams.
+    declared = params.get("/Size")
+    if not stream.get("/Filter") and type(stream.get("/Length")) is int:
+        size = max(0,stream["/Length"])
+    elif type(declared) is int and declared >= 0:
+        size = declared
     subtype = str(stream.get("/Subtype", "")).lstrip("/")
-    # PDF escapes '/' in MIME types as '#2F' in name objects.
-    mime = subtype.replace("#2F", "/").replace("#2f", "/")
+    # pikepdf decodes PDF name escapes. Tolerate double-escaped legacy names.
+    mime = subtype if "/" in subtype else subtype.replace("#2F", "/").replace("#2f", "/")
     checksum = ""
     if "/CheckSum" in params:
         try:
@@ -506,6 +521,8 @@ def _extract_filespec_info(fspec, source, key_name="", page=None):
         "modDate": mod_date,
         "checksum": checksum,
         "objId": obj_id,
+        "locations": [],
+        "_links": [],
         "_stream": stream,
     }
 
@@ -526,20 +543,21 @@ def _collect_attachments(pdf):
                     if info["objId"]:
                         seen_obj[info["objId"]] = info
 
-    af = pdf.Root.get("/AF")
-    if isinstance(af, pikepdf.Array):
+    for source, path, page, owner, prop, af in association_arrays(pdf):
         for idx, spec in enumerate(af):
-            info = _extract_filespec_info(spec, "af", key_name=f"af-{idx + 1}")
+            info = _extract_filespec_info(spec, source, key_name=f"{path}-{idx+1}",page=page)
             if not info:
                 continue
-            if info["objId"] and info["objId"] in seen_obj:
-                existing = seen_obj[info["objId"]]
-                if info["relationship"] and not existing["relationship"]:
-                    existing["relationship"] = info["relationship"]
-                continue
-            items.append(info)
-            if info["objId"]:
-                seen_obj[info["objId"]] = info
+            existing = seen_obj.get(info["objId"])
+            if existing is None:
+                existing = info
+                items.append(existing)
+                if info["objId"]:
+                    seen_obj[info["objId"]] = existing
+            existing["_links"].append((owner,prop,af,idx,spec.objgen))
+            location = {"source":source, "page":page}
+            if location not in existing["locations"]:
+                existing["locations"].append(location)
 
     for p_idx, page in enumerate(pdf.pages):
         annots = page.get("/Annots")
@@ -559,6 +577,23 @@ def _collect_attachments(pdf):
     return items
 
 
+def _pick_attachment(items, options):
+    key = options.get("id")
+    if key:
+        return next((item for item in items if item["id"] == key), None)
+    name = options.get("name")
+    return next((item for item in items if item["name"] == name), None)
+
+
+def _attachment_data(item, remaining):
+    if item["size"] is not None and item["size"] > remaining:
+        raise ValueError("提取附件总大小超过 256 MB")
+    data = item["_stream"].read_bytes()
+    if len(data) > remaining:
+        raise ValueError("提取附件总大小超过 256 MB")
+    return data
+
+
 def attachments(args):
     """ISO 32000-2 §7.11 & §14.13 Embedded & Associated Files manager."""
     o = args.get("options") or {}
@@ -568,7 +603,8 @@ def attachments(args):
         if op == "list":
             items = _collect_attachments(pdf)
             public = [{k: v for k, v in it.items() if not k.startswith("_")} for it in items]
-            return {"attachments": public, "total": len(public)}
+            return {"attachments": public, "total": len(public), "pages": len(pdf.pages),
+                    "associationRequired": archive_part(pdf)=="3"}
 
         if op == "extract":
             items = _collect_attachments(pdf)
@@ -576,14 +612,13 @@ def attachments(args):
                 if not items:
                     raise ValueError("文档中没有可提取的附件")
                 buf = io.BytesIO()
-                used = {}
+                used = set()
+                remaining = MAX_EXPORT_BYTES
                 with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
                     for it in items:
-                        data = it["_stream"].read_bytes()
-                        base = _safe_filename(it["filename"])
-                        count = used.get(base, 0)
-                        used[base] = count + 1
-                        arc = base if count == 0 else f"{Path(base).stem}-{count}{Path(base).suffix}"
+                        data = _attachment_data(it,remaining)
+                        remaining -= len(data)
+                        arc = distinct_name(_safe_filename(it["filename"]),used)
                         zf.writestr(arc, data)
                         if buf.tell() > MAX_EXPORT_BYTES:
                             raise ValueError("提取附件总大小超过 256 MB")
@@ -593,17 +628,10 @@ def attachments(args):
                     "count": len(items),
                     "size": buf.tell(),
                 }
-            target_id = o.get("id")
-            target_name = o.get("name")
-            chosen = next(
-                (it for it in items if (target_id and it["id"] == target_id) or (target_name and it["name"] == target_name)),
-                None,
-            )
+            chosen = _pick_attachment(items,o)
             if chosen is None:
                 raise ValueError("未找到指定附件")
-            data = chosen["_stream"].read_bytes()
-            if len(data) > MAX_EXPORT_BYTES:
-                raise ValueError("附件大小超过 256 MB 限制")
+            data = _attachment_data(chosen,MAX_EXPORT_BYTES)
             safe_name = _safe_filename(chosen["filename"])
             ext = Path(safe_name).suffix.lstrip(".").lower() or "bin"
             return {
@@ -619,17 +647,24 @@ def attachments(args):
             if not filename or filename == "attachment.bin" and not o.get("filename"):
                 raise ValueError("请提供有效的文件名")
             raw_b64 = o.get("data")
-            if not isinstance(raw_b64, str) or not raw_b64:
+            if not isinstance(raw_b64, str):
                 raise ValueError("请提供附件内容")
             data = base64.b64decode(raw_b64, validate=True)
             if len(data) > MAX_ATTACHMENT_BYTES:
                 raise ValueError("单个附件最大 64 MB")
             desc = str(o.get("description", "") or "")[:1000]
             mime = str(o.get("mimeType") or mimetypes.guess_type(filename)[0] or "application/octet-stream")
+            if not re.fullmatch(r"[A-Za-z0-9!#$&^_.+-]{1,127}/[A-Za-z0-9!#$&^_.+-]{1,127}",mime):
+                mime = "application/octet-stream"
             rel = str(o.get("relationship", "Unspecified") or "Unspecified")
             if rel not in VALID_AF_RELATIONSHIPS:
                 raise ValueError(f"无效的 AFRelationship：{rel}")
             key_name = str(o.get("name") or filename)
+            used = {comparison_name(str(key)) for key in pdf.attachments}
+            if key_name == filename:
+                filename = key_name = distinct_name(filename,used)
+            else:
+                key_name = distinct_name(key_name,used)
             spec = pikepdf.AttachedFileSpec(
                 pdf,
                 data,
@@ -648,60 +683,59 @@ def attachments(args):
                 params[pikepdf.Name.Size] = len(data)
                 params[pikepdf.Name.ModDate] = pikepdf.String(_pdf_date_now())
                 params[pikepdf.Name.CheckSum] = pikepdf.String(hashlib.md5(data).digest())
+            # PDF/A-3 uses the PDF 1.7 extension and requires AF for all
+            # embedded files. Ordinary PDF documents use the PDF 2.0 entries.
+            is_a3 = archive_part(pdf) == "3"
+            associated = is_a3 or o.get("associate", True)
+            if not associated:
+                del spec.obj["/AFRelationship"]
             pdf.attachments[key_name] = spec
-            if o.get("associate", True):
-                af = pdf.Root.get("/AF")
+            if associated:
+                number = o.get("page")
+                if number is not None and (type(number) is not int or not 1 <= number <= len(pdf.pages)):
+                    raise ValueError("关联页码超出文档范围")
+                owner = pdf.Root if number is None else pdf.pages[number-1].obj
+                af = owner.get("/AF")
                 if not isinstance(af, pikepdf.Array):
                     af = pikepdf.Array()
-                    pdf.Root[pikepdf.Name.AF] = af
+                    owner[pikepdf.Name.AF] = af
                 af.append(spec.obj)
-            return _save_pikepdf(pdf, password=pw, added=key_name, size=len(data))
+            return _save_pikepdf(pdf, password=pw, min_version="2.0" if associated and not is_a3 else "1.7",
+                                 added=key_name, attachmentSize=len(data))
 
         if op == "remove":
-            key_name = o.get("name")
-            target_id = o.get("id", "")
-            removed = False
-            removed_objgen = None
-            if key_name and key_name in pdf.attachments:
-                spec = pdf.attachments[key_name]
-                removed_objgen = spec.obj.objgen
-                del pdf.attachments[key_name]
-                removed = True
-            elif target_id.startswith("embedded:"):
-                k = target_id[len("embedded:"):]
-                if k in pdf.attachments:
-                    removed_objgen = pdf.attachments[k].obj.objgen
-                    del pdf.attachments[k]
-                    removed = True
-            af = pdf.Root.get("/AF")
-            if isinstance(af, pikepdf.Array):
-                kept = []
-                for idx, entry in enumerate(af):
-                    if entry is None:
-                        continue
-                    drop = (removed_objgen and hasattr(entry, "objgen") and entry.objgen == removed_objgen) or (
-                        target_id == f"af:af-{idx + 1}"
-                    )
-                    if drop:
-                        removed = True
-                    else:
-                        kept.append(entry)
-                if kept:
-                    pdf.Root[pikepdf.Name.AF] = pikepdf.Array(kept)
-                elif "/AF" in pdf.Root:
-                    del pdf.Root["/AF"]
-            if target_id.startswith("annotation:"):
-                m = re.fullmatch(r"annotation:p(\d+)-a(\d+)", target_id)
-                if m:
-                    p_idx, a_idx = int(m.group(1)) - 1, int(m.group(2)) - 1
-                    if 0 <= p_idx < len(pdf.pages):
-                        annots = pdf.pages[p_idx].get("/Annots")
-                        if isinstance(annots, pikepdf.Array) and 0 <= a_idx < len(annots):
-                            del annots[a_idx]
-                            removed = True
-            if not removed:
+            # Match the row identifier before its display name. An annotation
+            # named p1-a1 must not delete a name-tree entry named p1-a1.
+            items = _collect_attachments(pdf)
+            chosen = _pick_attachment(items,o)
+            if chosen is None:
                 raise ValueError("未找到要删除的附件")
-            return _save_pikepdf(pdf, password=pw, removed=key_name or target_id)
+            source = chosen["source"]
+            if source == "embedded":
+                # QPDF's embedded-file convenience API nulls the object in
+                # place. Only erase the name-tree key so other aliases, AF
+                # references and annotation /FS entries remain usable.
+                tree = pikepdf.NameTree(pdf.Root.Names.EmbeddedFiles)
+                del tree[chosen["name"]]
+                if chosen["objId"] and any(
+                    row is not chosen and row["source"] == "embedded" and row["objId"] == chosen["objId"]
+                    for row in items
+                ):
+                    return _save_pikepdf(pdf, password=pw, removed=chosen["name"])
+            elif source == "annotation":
+                match = re.fullmatch(r"annotation:p(\d+)-a(\d+)",chosen["id"])
+                p_idx,a_idx = (int(k)-1 for k in match.groups())
+                annots = pdf.pages[p_idx].Annots
+                target = annots[a_idx]
+                popup = target.get("/Popup")
+                drop = {a_idx}
+                if isinstance(popup,pikepdf.Dictionary) and popup.objgen!=(0,0):
+                    drop.update(i for i,ref in enumerate(annots) if isinstance(ref,pikepdf.Dictionary)
+                                and ref.objgen==popup.objgen and ref.get("/Subtype")==pikepdf.Name.Popup)
+                for i in sorted(drop,reverse=True):
+                    del annots[i]
+            unlink_associations(chosen["_links"])
+            return _save_pikepdf(pdf, password=pw, removed=chosen["name"])
     raise ValueError("未知附件操作")
 
 

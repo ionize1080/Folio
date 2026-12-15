@@ -13,7 +13,7 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
   document.querySelector(".toolbar .toolgroup").append(button);
   button.hidden = !window.desktop?.printDocument;
   let dialog = null;
-  button.onclick = () => {
+  const open = (range) => {
     if (!S.pdf || S.busy || dialog) return;
     const d = document.createElement("dialog");
     dialog = d;
@@ -796,6 +796,10 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
     }
     q("[data-print]").onclick = () => output("printer");
     q("[data-pdf]").onclick = () => output("pdf");
+    if (range) {
+      q("[data-range]").value = range;
+      setScope("custom");
+    }
     enable(false);
     adjustFields();
     status.textContent = "正在准备当前文档…";
@@ -834,6 +838,7 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
       }
     })();
   };
+  button.onclick = () => open();
   document.addEventListener("keydown", (e) => {
     if (
       (e.ctrlKey || e.metaKey) &&
@@ -846,4 +851,5 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
       if (!document.body.classList.contains("studio-active")) button.click();
     }
   });
+  return open;
 }

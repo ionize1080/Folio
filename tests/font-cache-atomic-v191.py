@@ -267,6 +267,29 @@ class AtomicFontCacheTests(unittest.TestCase):
         self.evidence['atomic'] = {'completeOldReadsBeforeReplace': len(before),
                                    'completeNewReadsAfterReplace': len(after)}
 
+    @unittest.skipUnless(os.name == 'nt', 'Windows sharing semantics')
+    def test_metadata_reader_keeps_snapshot_without_blocking_replacement(self):
+        from font_cache import read_cache_bytes
+        publish_font(self.cache, self.key, self.blob, self.info)
+        path = self.cache/(self.key+'.json')
+        updated = {**self.info, 'coverageVersion': 3, 'coverage': [32, 65]}
+        fdopen = os.fdopen
+        def while_open(fd, mode):
+            opened = fdopen(fd, mode)
+            if mode == 'rb':
+                try:
+                    with patch('os.fdopen', fdopen):
+                        publish_font(self.cache, self.key, self.blob, updated)
+                except BaseException:
+                    opened.close()
+                    raise
+            return opened
+        with patch('os.fdopen', while_open):
+            self.assertEqual(json.loads(read_cache_bytes(path)), self.info)
+        self.assertEqual(json.loads(read_cache_bytes(path)), updated)
+        publish_font(self.cache, self.key, self.blob, self.info)
+        self.assertEqual(json.loads(read_cache_bytes(path)), updated)
+
     def test_concurrent_writers_and_independent_reader(self):
         publish_font(self.cache, self.key, self.blob, self.info)
         start, stop, ready = (self.context.Event() for _ in range(3))

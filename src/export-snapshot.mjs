@@ -1,3 +1,6 @@
+import { annotationTitles } from "./annotation-style.mjs";
+import { t } from "./i18n.mjs";
+
 // One immutable input for save, append and output comparison. Applied native
 // content lives in PDF.js; the structural worker can still hold original bytes.
 const contentSnapshots=new WeakMap();
@@ -7,7 +10,8 @@ export async function buildExportSnapshot(S, settings, session) {
   const snapshot = structuredClone({
     nodes: S.nodes,
     rotations: S.rotation,
-    annotations: S.annotations,
+    annotations: S.annotations.map(a => ({...a,
+      subject: a.subject || t(a.replyTo ? "回复" : annotationTitles[a.type] || "批注")})),
     metadata: S.metadata,
     showBookmarks: settings.showBookmarks,
   });

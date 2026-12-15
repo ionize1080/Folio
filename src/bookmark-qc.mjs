@@ -27,7 +27,7 @@ export function auditBookmarks(nodes,pageCount,{ignoreCase=true}={}){
       else if(!t.page&&t.actionType==='GoTo')add(n,'dead','本地跳转目标失效');
       else if(!t.page&&!['Named','JavaScript','GoTo','URI','GoToR','Launch'].includes(t.actionType))add(n,'action','无法识别的动作');
       if(t.hasNext)add(n,'chain','包含后续动作，请复核动作链');
-    }else add(n,'dead','缺少目标');
+    }else if(t.kind!=='none')add(n,'dead','缺少目标');
   }
   return {issues,stats:{total:nodes.length,roots:nodes.filter(n=>n.parent===null).length,depth:[...levels.values()].reduce((a,b)=>Math.max(a,b),0),targetPages:pages.size,affected:new Set(issues.map(x=>x.id)).size}};
 }

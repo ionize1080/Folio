@@ -19,11 +19,8 @@ def wrappers(stream,position,description,edit):
     x0,y0,x1,y1=description['bounds'];a,b,c,d,e,f=delta
     points=[(a*x+c*y+e,b*x+d*y+f) for x,y in ((x0,y0),(x1,y0),(x1,y1),(x0,y1))]
     validate_ink([(min(x for x,y in points),min(y for x,y in points),max(x for x,y in points),max(y for x,y in points))],description.get('clipBounds',()))
-    ctm=[1,0,0,1,0,0];stack=[]
-    for args,op in stream.operations[:position]:
-        if op==b'q':stack.append(ctm[:])
-        elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-        elif op==b'cm':ctm=mul(ctm,list(map(float,args)))
+    from content import matrix_at
+    ctm=matrix_at(stream,position,{})
     local=mul(mul(inverse(ctm),delta),ctm)
     before=[([],b'q'),([FloatObject(v) for v in local],b'cm')]
     if 'fill' in style:

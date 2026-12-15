@@ -62,6 +62,15 @@ for (const f of [
   "ai-dock.cjs",
   "creative-studio.cjs",
   "src/creative-embedded.mjs",
+  "ocr-pdfjs.cjs",
+  "src/ocr-raster.html",
+  "src/ocr-raster.mjs",
+  "src/ai-review.mjs",
+  "src/named-destinations.mjs",
+  "src/bookmark-navigation.mjs",
+  "src/bookmark-panel.mjs",
+  "src/text-outlines-ui.mjs",
+  "src/review-model.mjs",
   "src/creative-ui.mjs",
   "src/creative-tools.mjs",
   "src/creative-background.mjs",
@@ -107,6 +116,9 @@ for (const f of [
   "src/decrypt-ui.mjs",
   "src/encrypted-open.mjs",
   "src/flow-ui.mjs",
+  "src/fit-ink.mjs",
+  "src/paragraph-ocr.mjs",
+  "src/bitmap-text.mjs",
   "src/flow-model.mjs",
   "src/large-workspace.mjs",
   "src/large-rules-worker.mjs",
@@ -265,6 +277,19 @@ for (const f of [
   "large_pdf.py",
   "qpdf_tools.py",
   "original_layout.py",
+  "form_compat.py",
+  "form_scopes.py",
+  "targeted_save.py",
+  "bitmap_font.py",
+  "associated_files.py",
+  "bookmark_output.py",
+  "text_outlines.py",
+  "type3_paths.py",
+  "fit_ink.py",
+  "symbolic_text.py",
+  "bookmark_sources.py",
+  "source_clusters.py",
+  "ocr_raster.py",
   "font_similarity.py",
   "table_export.py",
   "runtime/Lib/site-packages/pikepdf/_core.cp312-win_amd64.pyd",
@@ -336,6 +361,9 @@ assert.equal(
   "d3cd0ad1e6a1127bbbf3991bb5296c181f4cbdeb",
 );
 assert.equal(chatboxProvenance.build, "pinned-source");
+const tools = (await import("../integrations/chatbox/tool-schema.cjs")).default;
+for (const name of ["folio_review","folio_review_add","folio_paragraphs","folio_replace_text"])
+  assert.ok(tools.some(t=>t.name===name && t.outputSchema),`missing structured tool ${name}`);
 for (const patch of chatboxProvenance.patches)
   assert.equal(
     createHash("sha256")

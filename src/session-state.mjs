@@ -40,6 +40,8 @@ export function readSettings(defaults, text) {
     palette: ["cobalt","jade","amber","mulberry","slate","custom"],
     whitespaceUnit: ["pt", "mm", "cm", "in"],
     saveMode: ["auto", "compact"],
+    bookmarkZoom: ["inherit", "current", "actual", "Fit", "FitH", "FitV"],
+    bookmarkSize: [11,12,14,16],
   };
   const ranges = {
     cornerRadius: [0, 16],
@@ -60,7 +62,7 @@ export function readSettings(defaults, text) {
           ranges[key][1],
           Math.max(ranges[key][0], Math.round(v)),
         );
-    } else if (["customAccent", "targetMarkerColor", "selectionColor"].includes(key)) {
+    } else if (["customAccent", "targetMarkerColor", "selectionColor", "bookmarkColor"].includes(key)) {
       if (typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v)) out[key] = v;
     } else if (typeof defaults[key] === "boolean") {
       if (typeof v === "boolean") out[key] = v;

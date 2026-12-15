@@ -20,3 +20,16 @@ test('editable runs on either side of a raised footnote retain measured column w
   assert.equal(before.frame.x + before.frame.width, 248);
   assert.ok(models.some(m => m.text === '1' && m.sources.length === 1));
 });
+
+test('a short free line has correction room, without reaching a neighbour or crossing a clip', () => {
+  const line = {index:0, text:'Original paragraph', type:'text', size:16, flowEditable:true, editable:true,
+    signature:'a', fontKey:'test', fontName:'Regular', matrix:[1,0,0,1,32,549], bounds:[32,546,164,561]};
+  const edge = (...objects) => {
+    const {frame} = pageCandidates(objects,460,640)[0].model;
+    return frame.x + frame.width;
+  };
+  assert.equal(edge(line), 164 + 132 * 0.12);
+  assert.equal(edge({...line,clipBounds:[[0,0,164,640]]}),164);
+  assert.equal(edge(line,{index:1,type:'path',bounds:[171,530,172,565]}),169);
+  assert.equal(edge(line,{index:1,type:'image',bounds:[158,530,220,565]}),164);
+});

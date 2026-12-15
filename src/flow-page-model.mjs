@@ -3,6 +3,7 @@ import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./fl
 import { horizontalRows, textDirection, markVerticalColumns } from "./flow-regions.mjs";
 import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
+import { bitmapTextRows } from "./bitmap-text.mjs";
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 export const intersects = (a, b, t = 0) =>
@@ -14,6 +15,37 @@ export const topBounds = (o, h) => [
   h - o.bounds[1],
 ];
 export const frameBounds = (f) => [f.x, f.y, f.x + f.width, f.y + f.height];
+
+// Graph and spreadsheet exports often place each label in a separate clip.
+// A single replacement would have to fit their intersection, sometimes just
+// a hairline. Compare extents, since raw clips and visible object coordinates
+// can have different CropBox origins. Keep tagged and saved ranges intact.
+function clipGroups(items) {
+  if (items.length < 2 || !items.some(o => o.clipBounds?.length) ||
+      items.some(o => o.flowGroup != null || o.structureParagraph != null || o.structureRange != null))
+    return [items];
+  const groups = new Map();
+  let left = -Infinity, bottom = -Infinity, right = Infinity, top = Infinity;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const o of items) {
+    let a = -Infinity, b = -Infinity, c = Infinity, d = Infinity;
+    for (const clip of o.clipBounds || []) {
+      if (!clip) return [items];
+      a = Math.max(a,clip[0]); b = Math.max(b,clip[1]);
+      c = Math.min(c,clip[2]); d = Math.min(d,clip[3]);
+    }
+    const key = [a,b,c,d].map(x=>Math.round(x*100)).join(",");
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(o);
+    left = Math.max(left,a); bottom = Math.max(bottom,b);
+    right = Math.min(right,c); top = Math.min(top,d);
+    x0 = Math.min(x0,o.bounds[0]); y0 = Math.min(y0,o.bounds[1]);
+    x1 = Math.max(x1,o.bounds[2]); y1 = Math.max(y1,o.bounds[3]);
+  }
+  if (groups.size === 1 || (right > left && top > bottom &&
+      right-left >= x1-x0-1 && top-bottom >= y1-y0-1)) return [items];
+  return [...groups.values()];
+}
 
 function savedParagraph(src) {
   const first = src[0],
@@ -35,35 +67,56 @@ function savedParagraph(src) {
 }
 
 export function pageCandidates(objects, w, h, regions = [], tables = []) {
+  const bitmapRows = bitmapTextRows(objects, w, h);
   // PDF font size is in text space; Office PDFs often use 280pt with a 0.05 CTM.
   // Baseline / grouping thresholds must use its effective page-space size.
-  objects = objects.map((o) =>
-    o.type === "text"
-      ? {
-          ...o,
-          size: o.size * Math.hypot(o.matrix[2], o.matrix[3]),
-          matrix:
-            o.glyphs?.length && !o.matrix[1] && !o.matrix[2]
-              ? [
-                  ...o.matrix.slice(0, 4),
-                  o.glyphs[0].originX,
-                  h - o.glyphs[0].baseline,
-                ]
-              : o.matrix,
-        }
-      : o,
-  );
+  objects = objects.map((o) => {
+    if (o.type !== "text") return o;
+    // A negative Tf reverses both axes of the text rendering matrix.
+    // Keep the same glyph origins, and express its sign as a half-turn
+    // before grouping. The native source and its signature stay unchanged.
+    const negative = o.size < 0, matrix = o.matrix.slice();
+    if (negative) for (let k = 0; k < 4; k++) matrix[k] = -matrix[k];
+    if (o.glyphs?.length && !matrix[1] && !matrix[2]) {
+      matrix[4] = o.glyphs[0].originX;
+      matrix[5] = h - o.glyphs[0].baseline;
+    }
+    return {
+      ...o, matrix,
+      flowEditable: o.bitmapText ? false : o.flowEditable,
+      size: Math.abs(o.size) * Math.hypot(matrix[2], matrix[3]),
+      ...(negative && {charSpacing: -(o.charSpacing || 0), wordSpacing: -(o.wordSpacing || 0)}),
+    };
+  });
   markVerticalColumns(objects);
   const objectByIndex = new Map(objects.map((o) => [o.index, o]));
   const sortedObstacles = objects
     .map((o) => ({ o, b: topBounds(o, h) }))
     .sort((a, b) => a.b[1] - b.b[1]);
+  let lineObstacles;
   // Establish gutters from reconstructed lines, never from style fragments.
   // Repeated full lines crossing a proposed cut disprove a page-wide column.
   const lines = horizontalRows(objects, h);
   const rowByIndex = new Map(
     lines.flatMap((row) => row.parts.map((p) => [p.o.index, row])),
   );
+  // A gutter elsewhere on the page can begin halfway through a paragraph.
+  // If every physical row in one contiguous tagged segment overlaps the
+  // same x interval, keep one lane across that boundary. Real side-by-side
+  // columns do not share such an interval.
+  const taggedLanes = new Map();
+  for (const o of objects) {
+    if (o.structureParagraph == null || !o.flowEditable || !o.text?.trim()) continue;
+    // A dot leader can sit several spaces after the end of the label.
+    // Keep it in the paragraph, but do not infer a separate column from it.
+    if (/^[.·…‥。．\s]{3,}$/u.test(o.text)) continue;
+    const row = rowByIndex.get(o.index);
+    const left = row?.u ?? o.bounds[0], right = row?.end ?? o.bounds[2];
+    const lane = taggedLanes.get(o.structureParagraph) ?? {left, right};
+    lane.left = Math.max(lane.left, left);
+    lane.right = Math.min(lane.right, right);
+    taggedLanes.set(o.structureParagraph, lane);
+  }
   const lanes = [];
   for (const o of lines.filter(
     (o) => o.end - o.u > w * 0.14 && o.end - o.u < w * 0.48,
@@ -120,11 +173,37 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     t.cells.map((c) => ({ ...c, tableId: t.id })),
   );
   const cellIndex = new PageSpatialIndex(allCells,c=>c.bounds);
-  const textObjects = objects.filter(o=>o.type==='text'&&o.text?.trim());
+  // A reflowed title can extend into a detected table. Never split a
+  // verified saved paragraph between the title and the cell below it.
+  const crossCell = new Set();
+  if (allCells.length) {
+    const savedGroups = new Map();
+    for (const o of objects) {
+      if (o.flowGroup == null || !o.flowEditable || o.type !== "text") continue;
+      if (!savedGroups.has(o.flowGroup)) savedGroups.set(o.flowGroup, []);
+      savedGroups.get(o.flowGroup).push(o);
+    }
+    for (const [key, group] of savedGroups) {
+      if (group.length < 2) continue;
+      const cells = new Set(group.map(o => {
+        const [x0, y0, x1, y1] = topBounds(o, h);
+        const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+        return cellIndex.search([x, y, x, y])[0]?.id;
+      }));
+      if (cells.size > 1 && savedParagraph(group.sort((a,b) => a.index - b.index)))
+        crossCell.add(key);
+    }
+  }
+  // Keep those saved groups out of both ownership and grid evidence.
+  // A caption that wraps into a cell must not disqualify its real contents.
+  const textObjects = objects.filter(o=>o.type==='text'&&o.text?.trim()&&!crossCell.has(o.flowGroup));
   const textIndex = allCells.length ? new PageSpatialIndex(textObjects,o=>topBounds(o,h)) : null;
   // A detector rectangle is not proof of a cell. Multiple separated columns
   // on several baselines are an unsafe grid: expose the original row elements.
   const unsafe = new Set();
+  const splitCells = new Set();
+  const tagSegment = o => o.structureParagraph != null ? 'p' + o.structureParagraph :
+    o.structureRange != null ? 'r' + o.structureRange : '';
   // A single PDF text object may paint several cells. Ownership is the whole
   // object: assigning it by its centre would hide its left-hand glyphs and
   // remove neighbouring cells on save. Keep that object as an original row.
@@ -143,8 +222,14 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       return intersects(cell.bounds, [x, y, x, y]);
     });
     if (owners.length > 1) {
+      // A geometrical cell may contain several tagged paragraphs, links
+      // and independently attributed spans. Keep every logical range
+      // selectable rather than discovering the overlap at save time.
+      if (owners.some(o => tagSegment(o) !== tagSegment(owners[0]) ||
+          o.flowGroup !== owners[0].flowGroup || o.tagEditProtection) || clipGroups(owners).length > 1)
+        splitCells.add(cell.id);
       const first = textDirection(owners[0]);
-      if (owners.some(o => !sameReadingDirection(textDirection(o), first))) {
+      if (owners.some(o => o.formScope!==owners[0].formScope || !sameReadingDirection(textDirection(o), first))) {
         unsafe.add(cell.id);
         continue;
       }
@@ -164,7 +249,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
   }
   const cellList = allCells.filter(
     (c) =>
-      !unsafe.has(c.id) &&
+      !unsafe.has(c.id) && !splitCells.has(c.id) &&
       c.bounds[2] - c.bounds[0] >= 2 &&
       c.bounds[3] - c.bounds[1] >= 2,
   );
@@ -178,7 +263,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       x = (b[0] + b[2]) / 2,
       y = (b[1] + b[3]) / 2;
     const cell = cellIndex.search([x,y,x,y])[0];
-    if (cell && allowedCells.has(cell.id)) {
+    if (cell && allowedCells.has(cell.id) && !crossCell.has(o.flowGroup)) {
       if (!cellObjects.has(cell.id)) cellObjects.set(cell.id, []);
       cellObjects.get(cell.id).push(o);
       continue;
@@ -190,9 +275,14 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       continue;
     }
     if (cell && unsafe.has(cell.id)) {
-      const key = `uncertain:${cell.id}:${Math.round(o.matrix[5] / Math.max(1, o.size * 0.3))}`;
+      // A bad grid can still contain a verified, continuous paragraph.
+      // Do not split its marked content at arbitrary physical baselines.
+      const lane = taggedLanes.get(o.structureParagraph);
+      const connected = lane && lane.left <= lane.right + 2;
+      const row = connected ? "paragraph" : Math.round(o.matrix[5] / Math.max(1,o.size*.3));
+      const key = `uncertain:${cell.id}:${o.formScope??""}:${tagSegment(o)}:${row}`;
       if (!groups.has(key)) groups.set(key, []);
-      o.structureWarning = "表格网格不确定，按原始行编辑";
+      o.structureWarning = connected ? "表格边界不确定，按文档中的段落标签编辑" : "表格网格不确定，按原始行编辑";
       groups.get(key).push(o);
       continue;
     }
@@ -217,7 +307,15 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     const rowLeft = physicalRow?.u ?? b[0],
       rowRight = physicalRow?.end ?? b[2];
     const activeCuts = cuts.filter((c) => y >= c.top && y <= c.bottom);
-    const column = activeCuts.some(
+    const lane = taggedLanes.get(o.structureParagraph);
+    // A tagged paragraph may share a cell with a label or a second
+    // paragraph. An unrelated page gutter must not split its punctuation
+    // by the vertical centre of each glyph. Keep the cell in the group key.
+    const column = lane && cell && splitCells.has(cell.id) && lane.left <= lane.right + 2
+      ? "cell"
+      : lane && !cell && r?.kind !== "table" && lane.left <= lane.right + 2
+      ? (lane.column ??= activeCuts.filter((c) => x > c.x).length)
+      : activeCuts.some(
       (c) => rowLeft < c.x - 2 && rowRight > c.x + 2,
     )
       ? "span"
@@ -236,12 +334,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
         ? `${r.i}:${r.kind === "table" ? Math.round(o.matrix[5] / 3) : ""}`
         : "geometry") +
       ":" +
-      column;
+      column + ":" + (o.formScope??"") + ":" + tagSegment(o) +
+      (cell && splitCells.has(cell.id) ? ":cell:" + cell.id : "");
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(o);
   }
   const barriers = objects.filter((o) => o.type === "path");
-  let candidates = [...groups.values()].flatMap((g) => {
+  let candidates = [...groups.values()].flatMap(clipGroups).flatMap((g) => {
     const cs = paragraphCandidates(g, h, barriers);
     if (!cs.length || cs.some(c => !sameReadingDirection(c, cs[0]))) return cs;
     // A tag can survive editing even when its physical lines have rewrapped.
@@ -323,6 +422,29 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       10,
       firstBase - lastBase + m.size * m.lineHeight + 1,
     );
+    // PDF ink ends at the final outline, not at a text-box boundary. Leave a
+    // small amount of measured free space for single-line corrections so a
+    // wider letter doesn't wrap a whole word. Do this only when inferring the
+    // initial frame; keep table widths and any subsequent user sizing exact.
+    if (
+      bases.length === 1 && !m.rotation && !m.writingMode?.startsWith("vertical") &&
+      m.align === "left" && !m.text.includes("\n") && /\p{L}/u.test(m.text) &&
+      right <= Math.max(...src.map(o => o.bounds[2])) + 0.1 &&
+      !src.some(o => o.clipBounds?.length || o.cell || o.flowGroup != null ||
+        o.structureOwner != null || o.structureParagraph != null)
+    ) {
+      const edge = m.frame.x + m.frame.width;
+      let limit = Math.min(w - 2, edge + Math.min(m.size, m.frame.width * 0.12));
+      if (limit > edge) {
+        lineObstacles ||= new PageSpatialIndex(objects, o => topBounds(o, h));
+        const strip = [edge - 0.1, m.frame.y, limit + 2, m.frame.y + m.frame.height];
+        for (const o of lineObstacles.search(strip)) {
+          if (!selected.has(o.index) && !emptyTextInk(o)) limit = Math.min(limit, o.bounds[0] - 2);
+        }
+        for (const cell of cellIndex.search(strip)) limit = Math.min(limit, cell.bounds[0] - 2);
+        if (limit > edge) m.frame.width = limit - m.frame.x;
+      }
+    }
     m.firstIndent = Math.max(
       0,
       Math.min(
@@ -378,8 +500,8 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
           originX: a.originX, baseline });
       }
     }
-    if (src.some((o) => o.structureWarning))
-      m.structureWarning = "表格网格不确定，按原始行编辑";
+    const warning = src.find(o => o.structureWarning)?.structureWarning;
+    if (warning) m.structureWarning = warning;
     if (!m.writingMode?.startsWith("vertical"))
       m.originalBaseline = h - firstBase;
     m.baselineOffset =
@@ -392,7 +514,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     );
     if (
       src.length === 0 &&
-      objects.some(
+      textIndex.search(cell.bounds, 1).some(
         (o) => o.type === "text" && intersects(topBounds(o, h), cell.bounds, 1),
       )
     )
@@ -470,6 +592,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       reason: "",
     });
   }
+  candidates.push(...bitmapRows);
   return candidates.sort((a, b) =>
     a.model.writingMode?.startsWith("vertical") &&
     a.model.writingMode === b.model.writingMode

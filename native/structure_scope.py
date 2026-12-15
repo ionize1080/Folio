@@ -19,6 +19,12 @@ def number_tree(node, key, seen=None):
         if values[i] == key:
             return dereference(values[i + 1])
     for child in dereference(node.get('/Kids', [])):
+        item = dereference(child)
+        limits = dereference(item.get('/Limits')) if isinstance(item,dict) else None
+        if (isinstance(limits,(list,tuple)) and len(limits)==2 and isinstance(key,int)
+                and all(isinstance(n,int) for n in limits) and limits[0] <= limits[1]
+                and not limits[0] <= key <= limits[1]):
+            continue
         result = number_tree(child, key, seen)
         if result is not None:
             return result
@@ -38,13 +44,21 @@ STANDARD_ROLES = frozenset(
 
 
 def resolved_role(owner, role_map):
-    role = str(owner.get('/S', ''))
+    # A malformed name in an unrelated tag must not prevent opening a page.
+    # Do not assign an editable paragraph identity to an undecodable role.
+    try:
+        role = str(owner.get('/S', ''))
+    except UnicodeDecodeError:
+        return ''
     visited = set()
     while role_map and role.startswith('/') and role not in STANDARD_ROLES:
         if role in visited or len(visited) >= 32:
             return ''
         visited.add(role)
-        role = str(role_map.get(role, ''))
+        try:
+            role = str(role_map.get(role, ''))
+        except UnicodeDecodeError:
+            return ''
     return role
 
 
@@ -135,14 +149,27 @@ def annotate_paragraphs(page, mapped, descriptions):
                 description['tagEditProtection'] = '链接或替代文字具有独立标签语义，需保留原范围'
                 description['reason'] = description['tagEditProtection']
                 break
-        if len(tags) == 1 and description.get('flowEditable') and not entry.get('semanticScopes'):
+        # A nested, one-show /Span can supply the exact text of a single
+        # glyph in a larger tagged paragraph. check_editable has verified
+        # its text and exclusive ownership. Keep its parent's reading range,
+        # so it cannot get grouped with a glyph from an unrelated MCID.
+        if len(tags) == 1 and description.get('flowEditable') and (
+                not entry.get('semanticScopes') or 'flowGroup' not in entry) and all(
+                alt['count']==1 and tags[0]['at'] < alt['at'] < alt['end'] < tags[0]['end']
+                for alt in entry.get('semanticScopes', ())):
             group = by_mcid[tags[0]['mcid']]
             if group is not None:
                 description['structureParagraph'] = group
+            elif (tree or '/StructParents' in page) and tags[0].get('at') is not None:
+                # An attributed span (for example, a table run beside a
+                # hyperlink) cannot be absorbed into its parent paragraph.
+                # Bound the selection to that actual marked-content range.
+                # Its identifier may be reused on malformed input.
+                description['structureRange'] = tags[0]['at']
     contiguous()
 
 
-def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, descriptions=None):
+def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, descriptions=None, *, page_cache=None):
     from content import decoded_texts
     entries = [mapped[s['index']] for s in sources]
     scopes = {}
@@ -154,7 +181,8 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
         scopes[(scope['at'], scope['end'], scope['mcid'])] = scope
     scopes = sorted(scopes.values(), key=lambda s: s['at'])
     selected = {entry['at'] for entry in entries}
-    decoded = decoded_texts(page, stream)
+    decoded = page_cache.get('decoded') if page_cache is not None else None
+    if decoded is None:decoded = decoded_texts(page, stream)
     harmless = lambda entry: entry['type'] == 'text' and not decoded.get(entry['at'], '?').strip()
     # A producer may use one MCID for several visually separate paragraphs.
     # Replacing a contiguous subset is safe when the replacement stays inside
@@ -166,10 +194,22 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
         compact=lambda text: ''.join(text.split())
         original=(model.get('originalLayout') or {}).get('text','')
         captured=''.join(descriptions[s['index']].get('text','') for s in sources)
-        partial=bool(original and compact(original)==compact(captured)) and all(
-            entry.get('end') is not None and scope['at']<entry['end']<scope['end'] for entry in entries)
-        partial=partial and not any(entry['type']=='text' and entry['at'] not in selected and not harmless(entry)
-            for entry in raw_objects if first<=entry['at']<=max(e['end'] for e in entries))
+        matches = bool(compact(original) and compact(original) == compact(captured))
+        if matches and all(e.get('end') is not None for e in entries):
+            inside = all(scope['at'] < e['end'] < scope['end'] for e in entries)
+            def unselected(lo, hi):
+                return any(entry['type']=='text' and entry['at'] not in selected and not harmless(entry)
+                           for entry in raw_objects if lo <= entry['at'] <= hi)
+            consecutive = not unselected(first, last)
+            partial = inside and consecutive and not unselected(last + 1, max(e['end'] for e in entries))
+            if not partial and consecutive and any(
+                    entry['at'] not in selected and not harmless(entry) for entry in raw_objects
+                    if scope['at'] < entry['at'] < scope['end']):
+                from text_advance import tagged_line_site
+                site = tagged_line_site(stream, entries, scope)
+                if site:
+                    scopes[0] = {**scope, 'lineSite': site}
+                    partial = True
     for scope in scopes:
         members = [entry for entry in raw_objects if scope['at'] < entry['at'] < scope['end']]
         if len(members) != scope['count'] or (not partial and any(entry['at'] not in selected and not harmless(entry) for entry in members)):
@@ -200,7 +240,10 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
             raise ValueError('不同语言标记范围需分别编辑，草稿已保留')
         return scopes, scopes[0]
     tree = dereference(root.get('/StructTreeRoot', {}))
-    parents = number_tree(tree.get('/ParentTree'), page.get('/StructParents'))
+    parents = page_cache.get('parents') if page_cache is not None else None
+    if parents is None:
+        parents=number_tree(tree.get('/ParentTree'),page.get('/StructParents'))
+        if page_cache is not None:page_cache['parents']=parents
     if not isinstance(parents, list):
         raise ValueError('标签 ParentTree 无法验证，草稿已保留')
     owners = []

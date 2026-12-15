@@ -1,9 +1,10 @@
 # Documentation archive
 
-[Current documentation](README.md) · [2.11.0 release notes](RELEASE-2.11.0.md). Versioned records preserve their original evidence and scope. Older setup commands and downloads are historical.
+[Current documentation](README.md) · [2.12.0 release notes](RELEASE-2.12.0.md). Versioned records preserve their original evidence and scope. Older setup commands and downloads are historical.
 
 | Record | Original topic |
 | --- | --- |
+| [Folio 2.11.0](RELEASE-2.11.0.md) | Redaction, attachments, logical page labels, signature inspection, form filling and chapter splitting |
 | [Folio 2.10.1](RELEASE-2.10.1.md) | ISO 32000-2 bookmark destination accuracy, sidebar clarity and full-codebase audit hardening |
 | [Folio 2.10.0](RELEASE-2.10.0.md) | Measured text fitting, form controls, Bates numbering and faster artwork inspection |
 | [Folio 2.9.1](RELEASE-2.9.1.md) | Word and paragraph selection, mixed formatting and undo history |

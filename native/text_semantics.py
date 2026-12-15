@@ -10,7 +10,7 @@ def mark_text(page,text):
     actual=('FEFF'+text.encode('utf-16-be').hex().upper()).encode('ascii')
     doc.update_stream(ref,b'/Span << /ActualText <'+actual+b'> >> BDC\n'+raw+b'\nEMC\n')
 
-def mark_shows(blob,text):
+def mark_shows(blob,text,logical=None):
     """Give each generated show its own semantics, so reopening remains editable.
 
     The source and decoded non-whitespace scalars must match exactly. Keep the
@@ -36,8 +36,8 @@ def mark_shows(blob,text):
     if compact(''.join(decoded.values()))!=compact(text):
         # Shaped ligatures already have the repaired ToUnicode map. Do not
         # invent per-show ownership when the scalar alignment is ambiguous.
-        return blob
-    cursor=0;actual={}
+        return blob if logical is None else None
+    cursor=0;actual={};sequences={}
     for at,value in decoded.items():
         replacement=[]
         for ch in value:
@@ -45,14 +45,42 @@ def mark_shows(blob,text):
                 replacement.append(ch)
                 continue
             while cursor<len(text) and text[cursor].isspace():cursor+=1
-            if cursor>=len(text) or canonical(text[cursor])!=canonical(ch):return blob
-            replacement.append(text[cursor])
+            if cursor>=len(text) or canonical(text[cursor])!=canonical(ch):
+                return blob if logical is None else None
+            replacement.append(text[cursor] if logical is None else logical[cursor])
             cursor+=1
         corrected=''.join(replacement)
-        if corrected!=value:actual[at]=corrected
+        if corrected!=value or (logical is not None and at and stream.operations[at-1][1]==b'BDC'):
+            actual[at]=corrected
+            if logical is not None and corrected!=value:
+                sequences[at]=replacement
     if not actual:return blob
+    # A generated anchored fragment can already have a one-show ActualText.
+    # Update that record in place rather than nesting semantic replacements.
+    if logical is not None:
+        for at in list(actual):
+            if at<1 or at+1>=len(stream.operations):continue
+            operands,op=stream.operations[at-1]
+            if (op==b'BDC' and stream.operations[at+1][1]==b'EMC' and
+                    len(operands)==2 and isinstance(operands[1],dict) and '/ActualText' in operands[1]):
+                operands[1][NameObject('/ActualText')]=TextStringObject(actual.pop(at))
+                sequences.pop(at,None)
     operations=[]
+    font=None;stack=[];cmaps={}
     for at,(args,op) in enumerate(stream.operations):
+        if sequences:
+            if op==b'q':stack.append(font)
+            elif op==b'Q':font=stack.pop() if stack else None
+            elif op==b'Tf':font=args[0]
+            if at in sequences:
+                from source_clusters import project_show
+                from pypdf._cmap import get_encoding
+                if font not in cmaps:
+                    cmaps[font]=get_encoding(page['/Resources']['/Font'][font])
+                result=project_show(op,args,cmaps[font],decoded[at],sequences[at])
+                if result is None:return None
+                operations.extend(result)
+                continue
         if actual.get(at):operations.append(([NameObject('/Span'),DictionaryObject({NameObject('/ActualText'):TextStringObject(actual[at])})],b'BDC'))
         operations.append(([raw_strings(v) for v in args] if op in TEXT else args,op))
         if actual.get(at):operations.append(([],b'EMC'))

@@ -90,8 +90,14 @@ export function parsePageLabel(raw, { alphabetic = false } = {}) {
     system = "decimal",
     prefix = "";
   if (/^\d+$/u.test(s)) value = Number(s);
-  else if (alphabetic && /^[a-z]{1,4}$/i.test(s)) {
+  else if (alphabetic && /^([a-z])\1*$/i.test(s)) {
+    // ISO 32000-2 Table 161: AA, BB, … ZZ, AAA.
     system = "alphabetic";
+    value = (s.length - 1) * 26 + s.toUpperCase().charCodeAt(0) - 64;
+  } else if (alphabetic && /^[a-z]{1,4}$/i.test(s)) {
+    system = "alphabetic";
+    // Keep spreadsheet-style printed labels distinct from PDF repetitions.
+    prefix = s.toUpperCase();
     value = [...s.toUpperCase()].reduce(
       (n, c) => n * 26 + c.charCodeAt(0) - 64,
       0,
@@ -103,7 +109,7 @@ export function parsePageLabel(raw, { alphabetic = false } = {}) {
   )
     value = chineseNumber(s);
   else if (
-    /^(?=[MDCLXVI]+$)M{0,3}(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/i.test(
+    /^(?=[MDCLXVI]+$)M*(CM|CD|D?C{0,3})(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$/i.test(
       s,
     )
   ) {
@@ -122,6 +128,42 @@ export function parsePageLabel(raw, { alphabetic = false } = {}) {
   if (!Number.isSafeInteger(value) || value < 1 || value > 1000000) return null;
   return { raw, system, prefix, value, key: `${system}:${prefix}:${value}` };
 }
+const romanDigits = [
+  [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"],
+  [100, "C"], [90, "XC"], [50, "L"], [40, "XL"],
+  [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"],
+];
+export function formatPageLabel(style, value, prefix = "") {
+  if (!style) return prefix;
+  if (!Number.isSafeInteger(value) || value < 1) return "";
+  let digits = String(value);
+  if (style === "A" || style === "a") {
+    const count = Math.ceil(value / 26);
+    if (count <= 65536) digits = String.fromCharCode(65 + ((value - 1) % 26)).repeat(count);
+  } else if ((style === "r" || style === "R") && Math.floor(value / 1000) <= 65536) {
+    digits = "";
+    for (const [unit, sym] of romanDigits) {
+      digits += sym.repeat(Math.floor(value / unit));
+      value %= unit;
+    }
+  }
+  return prefix + (style === "r" || style === "a" ? digits.toLowerCase() : digits);
+}
+
+export function pageLabelPreview(ranges, pages, anchor = 1, count = 12) {
+  const sorted = [...ranges].sort((a, b) => a.startPage - b.startPage);
+  const first = Math.max(1, Math.min(anchor, pages - count + 1));
+  let index = -1;
+  const labels = [];
+  for (let page = first; page <= pages && page < first + count; page++) {
+    while (sorted[index + 1]?.startPage <= page) index++;
+    const r = sorted[index];
+    const label = r ? formatPageLabel(r.style, r.start + page - r.startPage, r.prefix) : String(page);
+    labels.push({ page, label });
+  }
+  return labels;
+}
+
 export const samePageLabel = (a, b) => {
   const x = parsePageLabel(a),
     y = parsePageLabel(b);

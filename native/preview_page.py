@@ -27,7 +27,7 @@ def preview_source(args):
             data = focused_page(original, number)
     if tagged:
         # Source structure ownership must be checked against the complete book.
-        data = reopen(path.read_bytes() if path else raw, [number])
+        data = reopen(path.read_bytes() if path else raw, [number],edit_view=True)
     cached = (data, number if tagged else 1, tagged)
     if key and len(data) <= 32*1024**2:
         _cache[key]=cached
@@ -38,17 +38,18 @@ def paragraph_preview_writer(reader, number, edits):
     """Clone one display page and retain the original for structure validation."""
     from pypdf import PdfWriter
     from pypdf.errors import PdfReadError
-    from pypdf.generic import NameObject
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject
     from pdf_writer import preserve_source_numbers
     if reader.is_encrypted or not edits or any(e.get('type') != 'flow' or e.get('page') != number for e in edits):
         return None, None
     # Forms, permissions, optional content, output intents and unknown catalog
-    # features keep the established full-document path.
+    # features keep the full-document path. Open actions are never invoked by
+    # an in-place paragraph preview and must not pull the entire page tree in.
     ordinary_catalog = {'/Type', '/Pages', '/StructTreeRoot', '/MarkInfo', '/Lang',
                         '/Metadata', '/Version', '/ViewerPreferences', '/PageLayout',
-                        '/PageMode', '/Outlines', '/Names', '/Dests', '/PageLabels'}
+                        '/PageMode', '/Outlines', '/Names', '/Dests', '/PageLabels', '/OpenAction'}
     source = reader.pages[number-1]
-    if set(reader.root_object) - ordinary_catalog or source.get('/Annots'):
+    if set(reader.root_object) - ordinary_catalog:
         return None, None
     parent = source.get('/StructParents')
     if parent is not None and not isinstance(parent, int):
@@ -56,7 +57,31 @@ def paragraph_preview_writer(reader, number, edits):
     try:
         writer = PdfWriter()
         writer.pdf_header = reader.pdf_header
-        selected = writer.add_page(source)
+        # Copy the visual properties of ordinary links, not destinations
+        # pointing back to thousands of other pages. This writer is for one
+        # display page only. The immutable reader still owns the actual tags,
+        # actions and links used by the full save.
+        links = ArrayObject()
+        if '/Annots' in source:
+            annots=source['/Annots']
+            if not isinstance(annots,ArrayObject):return None,None
+            for ref in annots:
+                a=ref.get_object()
+                if (not isinstance(a,DictionaryObject) or a.get('/Subtype')!='/Link'
+                        or '/OC' in a or '/Rect' not in a or not isinstance(a['/Rect'],ArrayObject)
+                        or len(a['/Rect'])!=4):
+                    return None,None
+                props=DictionaryObject({k:v for k,v in a.items() if k in (
+                    '/Type','/Subtype','/Rect','/Border','/BS','/C','/CA','/ca',
+                    '/F','/H','/AP','/AS','/BM','/QuadPoints','/Contents')})
+                links.append(writer._add_object(props.clone(writer)))
+        if links:
+            from copy import copy
+            display=copy(source)
+            display.pop('/Annots',None)
+        else:display=source
+        selected = writer.add_page(display,excluded_keys=('/Annots',))
+        if links:selected[NameObject('/Annots')]=links
         if parent is not None:
             selected[NameObject('/StructParents')] = parent
         if '/Version' in reader.root_object:

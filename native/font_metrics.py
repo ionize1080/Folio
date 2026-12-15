@@ -1,17 +1,24 @@
 """Preserve TrueType advances through PDF subsetting and subsequent editing."""
 import math
+import hashlib
 import struct
 import unicodedata
+from collections import OrderedDict
 
 from font_sfnt import tables, build, MAGIC
 
 
-def metrics(parts):
+def metric_table(parts):
     count = struct.unpack_from('>H', parts[b'maxp'], 4)[0]
     number = struct.unpack_from('>H', parts[b'hhea'], 34)[0]
     raw = parts[b'hmtx']
     if not 1 <= number <= count or len(raw) < number * 4 + (count - number) * 2:
         raise ValueError('字体字宽数量不一致')
+    return raw, number, count
+
+
+def metrics(parts):
+    raw, number, count = metric_table(parts)
     full = [struct.unpack_from('>Hh', raw, i * 4) for i in range(number)]
     full.extend((full[-1][0], struct.unpack_from('>h', raw, number * 4 + i * 2)[0])
                 for i in range(count - number))
@@ -37,9 +44,41 @@ def expanded_metrics(blob):
     parts = tables(blob)
     if b'glyf' not in parts:
         return blob
-    if struct.unpack_from('>H', parts[b'hhea'], 34)[0] == struct.unpack_from('>H', parts[b'maxp'], 4)[0]:
+    raw, number, count = metric_table(parts)
+    if number == count:
         return blob
-    return write_metrics(blob, parts, metrics(parts))
+    # Interleave the shared advance and the exact signed-bearing bytes.
+    # Avoid two Python object allocations per glyph in large CJK fonts.
+    offset = 4 * number
+    tail = bytearray(raw[offset-4:offset] * (count-number))
+    end = offset + 2 * (count-number)
+    tail[2::4] = raw[offset:end:2]
+    tail[3::4] = raw[offset+1:end:2]
+    parts[b'hmtx'] = raw[:offset] + tail
+    parts[b'hhea'] = parts[b'hhea'][:34] + struct.pack('>H', count) + parts[b'hhea'][36:]
+    return build(blob[:4], parts)
+
+
+_expanded = OrderedDict()
+_EXPANDED_LIMIT = 24*1024*1024
+
+
+def _cached_expansion(blob):
+    # Several edits in the same paragraph repeatedly subset the same full
+    # face. Cache the lossless metric expansion only. A glyph subset itself
+    # depends on the text of the edit and must always be regenerated.
+    if not (128*1024 <= len(blob) <= _EXPANDED_LIMIT):
+        return expanded_metrics(blob)
+    key = hashlib.sha256(blob).digest()
+    if key in _expanded:
+        _expanded.move_to_end(key)
+        return _expanded[key] or blob
+    fixed = expanded_metrics(blob)
+    if len(fixed) <= _EXPANDED_LIMIT:
+        _expanded[key] = fixed if fixed is not blob else b''
+        while len(_expanded)>16 or sum(map(len,_expanded.values()))>_EXPANDED_LIMIT:
+            _expanded.popitem(last=False)
+    return fixed
 
 
 def subset_fonts(doc):
@@ -54,7 +93,7 @@ def subset_fonts(doc):
             continue
         seen.add(ref)
         blob = doc.xref_stream(ref)
-        fixed = expanded_metrics(blob)
+        fixed = _cached_expansion(blob)
         if fixed != blob:
             # This full font is immediately subsetted. Deflating its megabytes
             # first adds avoidable latency; the final PDF writer compresses the
@@ -116,11 +155,13 @@ def restore_cid_advances(blob, cid, mapping, gid_map=None):
     parts = tables(blob)
     if b'glyf' not in parts:
         return blob
-    full = metrics(parts)
-    wanted = {gid for cp, gid in mapping.items() if 0 < gid < len(full)
-              and not full[gid][0] and unicodedata.category(chr(cp))[0] not in ('M', 'Z', 'C')}
+    raw, number, count = metric_table(parts)
+    wanted = {gid for cp, gid in mapping.items() if 0 < gid < count
+              and not struct.unpack_from('>H', raw, 4 * min(gid, number-1))[0]
+              and unicodedata.category(chr(cp))[0] not in ('M', 'Z', 'C')}
     if not wanted:
         return blob
+    full = metrics(parts)
     default, widths = cid_widths(cid)
     candidates = {gid: set() for gid in wanted}
     if gid_map is None:

@@ -15,6 +15,7 @@ export function rubyAnchors(objects, ids, height) {
     )
     .filter((g) => han.test(g.text || "") && g.w >= 2 && g.em >= 7);
   const anchors = [];
+  if (!bases.length) return anchors;
   for (const o of objects) {
     const text = o.text?.trim();
     if (
@@ -32,8 +33,10 @@ export function rubyAnchors(objects, ids, height) {
       h = y1 - y0,
       center = (x0 + x1) / 2;
     if (h < 2.5 || width <= 0) continue;
+    const labelEm = (o.size || 0) * Math.hypot(o.matrix?.[2] || 0, o.matrix?.[3] ?? 1);
     const matches = bases.filter(
       (g) =>
+        labelEm < g.em * 0.95 &&
         h <= g.em * 0.85 &&
         width <= g.em * 2.5 &&
         y1 <= g.y + 0.5 &&

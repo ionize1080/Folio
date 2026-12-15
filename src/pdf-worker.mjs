@@ -9,7 +9,7 @@ onmessage = (e) => {
   chain = chain.then(async () => {
     const { id, method, args } = e.data;
     try {
-      if (!["open", "save", "commitSave", "extractPages", "merge"].includes(method))
+      if (!["open", "save", "pendingCopy", "commitSave", "discardSave", "extractPages", "merge", "comments", "destinations"].includes(method))
         throw Error("Unknown method");
       const result = await engine[method](args, progress=>postMessage({id,progress}));
       postMessage(
@@ -17,7 +17,11 @@ onmessage = (e) => {
         result instanceof Uint8Array ? [result.buffer] : result?.bytes instanceof Uint8Array ? [result.bytes.buffer] : [],
       );
     } catch (err) {
-      postMessage({ id, error: err.message || String(err), code: (err instanceof EncryptedPDFError || err.message === encryptedErrorMessage) ? "PDF_ENCRYPTED" : null });
+      const code = err instanceof EncryptedPDFError || err.message === encryptedErrorMessage
+        ? "PDF_ENCRYPTED"
+        : method === "open" && /^Trying to parse invalid object:/.test(err.message)
+          ? "PDF_INVALID_OBJECT" : null;
+      postMessage({ id, error: err.message || String(err), code });
     }
   });
 };

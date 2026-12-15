@@ -17,7 +17,7 @@ async function configure(chat){
  // Let initial tool/provider setup finish before replacing test settings;
  // otherwise a late startup write can overwrite the configured provider.
  await chat.waitForFunction(()=>window.folioToolsStatus?.().count>=8,null,{timeout:30000});
- await chat.evaluate(async({key,endpoint,model})=>{
+ const configureProvider=async()=>chat.evaluate(async({key,endpoint,model})=>{
   const s=await window.electronAPI.invoke('getSettings');s.language='zh-Hans';s.messageLayout='left';
   delete s.maxTokens;delete s.maxContextSize;delete s.maxContextMessageCount;
   s.customProviders=[{id:'acceptance-qwen',name:'Qwen Test',type:'openai',isCustom:true}];
@@ -25,13 +25,21 @@ async function configure(chat){
   s.defaultChatModel={provider:'acceptance-qwen',model};
   await window.electronAPI.invoke('setStoreValue','settings',JSON.stringify(s));
  },config);
- await chat.reload();await chat.waitForSelector('textarea[placeholder]');await chat.waitForFunction(()=>window.folioToolsStatus().count>=8,{timeout:30000});
- await chat.evaluate(()=>window.folioSettingsReady());
- const configured=await chat.evaluate(async model=>{
+ const ready=async()=>chat.evaluate(async model=>{
   const settings=await window.electronAPI.invoke('getSettings');
   return settings.defaultChatModel?.provider==='acceptance-qwen' && settings.defaultChatModel?.model===model && Boolean(settings.providers?.['acceptance-qwen']?.apiKey);
  },config.model);
- if(!configured)throw Error('Live acceptance provider did not persist after startup');
+ // The test writes the IPC store directly. A first-run settings migration
+ // in the renderer may persist its previous snapshot just before reload.
+ // Verify again in a freshly hydrated conversation before any API call.
+ for(let attempt=0;attempt<2;attempt++){
+  await configureProvider();
+  await chat.reload();await chat.waitForSelector('textarea[placeholder]');
+  await chat.waitForFunction(()=>window.folioToolsStatus().count>=8,null,{timeout:30000});
+  await chat.evaluate(()=>window.folioSettingsReady());
+  if(await ready())break;
+  if(attempt)throw Error('Live acceptance provider did not persist after startup');
+ }
  // The initial home conversation may have been created before configuration.
  // Start a new test conversation and verify its actual model before sending.
  await chat.locator('textarea[placeholder]').first().focus();await chat.keyboard.press('Control+n');

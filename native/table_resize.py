@@ -18,6 +18,7 @@ def changes(edits):
 
 def transform(stream,mapped,descriptions,height,growths):
     if not growths:return
+    from clip_contract import concatenate
     ctm=[1,0,0,1,0,0];stack=[];pending=[];before={};after={};paint={m['at']:d for m,d in zip(mapped,descriptions)}
     def point(x,y,m):a,b,c,d,e,f=m;return a*x+c*y+e,b*x+d*y+f
     def inv(x,y,m):
@@ -29,6 +30,7 @@ def transform(stream,mapped,descriptions,height,growths):
         return sum(g['delta'] for g in growths if g['bounds'][0]-2<=x<=g['bounds'][2]+2 and g['y']-.5<=top<=g['bounds'][3]+2)
     def apply_path(items):
         for index,args,op,m in items:
+            if m is None:raise ValueError('此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。')
             args=list(map(float,args))
             def move(x,y):
                 X,Y=point(x,y,m);return inv(X,Y-dy(X,Y),m)
@@ -40,11 +42,10 @@ def transform(stream,mapped,descriptions,height,growths):
             else:args=[v for j in range(0,len(args),2) for v in move(args[j],args[j+1])]
             stream.operations[index]=([FloatObject(v) for v in args],op)
     for i,(args,op) in enumerate(stream.operations):
-        if op==b'q':stack.append(ctm[:])
+        if op==b'q':stack.append(ctm)
         elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-        elif op==b'cm':
-            a,b,c,d,e,f=map(float,args);A,B,C,D,E,F=ctm;ctm=[A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F]
-        elif op in (b'm',b'l',b'c',b'v',b'y',b're'):pending.append((i,args,op,ctm[:]))
+        elif op==b'cm':ctm=concatenate(ctm,args)
+        elif op in (b'm',b'l',b'c',b'v',b'y',b're'):pending.append((i,args,op,ctm))
         if i in paint:
             obj=paint[i];bounds=obj['bounds'];x=(bounds[0]+bounds[2])/2;top=height-bounds[3];bottom=height-bounds[1]
             contained=any(bounds[0]>=g['bounds'][0]-2 and bounds[2]<=g['bounds'][2]+2 and top>=g['bounds'][1]-2 and bottom<=g['bounds'][3]+2 for g in growths)
@@ -52,6 +53,7 @@ def transform(stream,mapped,descriptions,height,growths):
             elif contained and obj['type']=='text':
                 delta=dy(x,(bounds[1]+bounds[3])/2)
                 if delta:
+                    if ctm is None:raise ValueError('此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。')
                     # Conjugate a page-space translation through the active CTM.
                     a,b,c,d,e,f=ctm;det=a*d-b*c
                     if abs(det)<1e-10:raise ValueError('表格文字变换不可逆')

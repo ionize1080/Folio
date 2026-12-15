@@ -1,5 +1,6 @@
 """Preserve untouched content operators; isolate generated content in form XObjects."""
 import io,hashlib,base64,time
+from bisect import bisect_left, bisect_right
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (ContentStream,DecodedStreamObject,NameObject,ArrayObject,
     FloatObject,NumberObject,DictionaryObject,ByteStringObject,TextStringObject,IndirectObject,StreamObject)
@@ -16,10 +17,21 @@ def _page_resources(page):
     res=res.get_object() if hasattr(res,'get_object') else res
     return res if isinstance(res,dict) else {}
 
+def visible_bounds(page):
+    """PDF rectangles are opposite corners. Match PDFium's visible extent."""
+    def edges(box):
+        x,y,u,v=map(float,box)
+        return min(x,u),min(y,v),max(x,u),max(y,v)
+    l,b,r,t=edges(page.mediabox);x,y,u,v=edges(page.cropbox)
+    crop=max(l,x),max(b,y),min(r,u),min(t,v)
+    return crop if crop[0]<crop[2] and crop[1]<crop[3] else (l,b,r,t)
+
 def map_objects(page):
-    stream=ContentStream(page.get('/Contents'),page.pdf)
-    from clip_contract import clip_states
-    clipping=clip_states(stream.operations)
+    from clip_contract import clip_states,source_content
+    stream=source_content(page.get('/Contents'),page.pdf)
+    from form_scopes import is_scope
+    unresolved=set()
+    clipping=clip_states(stream.operations,unresolved)
     objects=[]; start=None; shown=[];path_started=False;marks=[];graphics={};graphics_stack=[]
     res=_page_resources(page)
     fonts=res.get('/XObject',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
@@ -45,8 +57,18 @@ def map_objects(page):
             from text_semantics import soft_break_offsets
             flow_soft=soft_break_offsets(flow_text,properties.get('/FolioSoftBreaks')) if isinstance(properties,dict) else None
             marks.append({'flowText':flow_text,'flowSoftBreaks':flow_soft,'text':value,'mcid':properties.get('/MCID') if isinstance(properties,dict) else None,'owned':bool(args and args[0]=='/FolioOwnedContent'),'insideOwned':any(m.get('owned') for m in marks),'objects':[],'at':i})
+            if args and is_scope(args[0]): marks[-1]['form']=True
+            if args and args[0]=='/OC' and len(args)==2 and isinstance(args[1],NameObject):
+                marks[-1]['layer']=args[1]
         elif op==b'EMC' and marks:
             mark=marks.pop()
+            if mark.get('form'):
+                for obj in mark['objects']:obj['formScope']=mark['at']
+            if mark.get('layer'):
+                # Inner scopes close first. Record their exact resource names,
+                # including visibility membership dictionaries (OCMD).
+                for obj in mark['objects']:
+                    obj.setdefault('layers',[]).append((mark['layer'],mark['at'],i))
             if isinstance(mark.get('flowText'),str):
                 from form_compat import balanced
                 scope={'at':mark['at'],'end':i,'count':len(mark['objects']),'clips':clipping.get(mark['at'],())}
@@ -85,19 +107,31 @@ def map_objects(page):
             for mark in marks:mark['objects'].extend(objects[previous_count:])
             for obj in objects[previous_count:]:
                 obj['opacity']=float(graphics.get('/ca',1));obj['blendMode']=str(graphics.get('/BM','/Normal')).lstrip('/')
-    for obj in objects:obj['clipBounds']=clipping.get(obj['at'],())
+    for obj in objects:
+        obj['clipBounds']=clipping.get(obj['at'],())
+        if obj['at'] in unresolved:obj['invalidTransform']=True
     return stream,objects
 
 def decoded_texts(page,stream):
     from pypdf._cmap import get_encoding
     fonts=_page_resources(page).get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
-    cache={};decoded={};font=None;stack=[]
+    cache={};decoded={};font=None;stack=[];shared={}
     for at,(args,op) in enumerate(stream.operations):
         if op==b'q':stack.append(font)
         elif op==b'Q':font=stack.pop() if stack else None
         elif op==b'Tf':font=args[0]
         elif op in TEXT:
-            if font not in cache:cache[font]=get_encoding(fonts[font].get_object())
+            if font not in cache:
+                source=fonts[font].get_object()
+                mapping=source.get('/ToUnicode')
+                encoding=source.get('/Encoding')
+                if (source.get('/Subtype')=='/Type0' and encoding in ('/Identity-H','/Identity-V')
+                        and isinstance(mapping,IndirectObject)):
+                    key=(mapping.idnum,mapping.generation,encoding)
+                    if key not in shared:shared[key]=get_encoding(source)
+                    cache[font]=shared[key]
+                else:
+                    cache[font]=get_encoding(source)
             encoding,cmap=cache[font];out=[]
             values=args[0] if op==b'TJ' else [args[-1]]
             for v in values:
@@ -108,12 +142,61 @@ def decoded_texts(page,stream):
             decoded[at]=''.join(out)
     return decoded
 
+def omitted_microtext(entry, description, decoded):
+    """Recognise a sub-point glyph suppressed by PDFium's text extractor.
+
+    Only a one-show scope with matching encoded text, ActualText and paragraph
+    data qualifies. No text or glyph coordinates are inferred from a neighbour.
+    """
+    if description.get('text') or entry.get('flowGroup') is None:
+        return False
+    actual=entry.get('actualText')
+    if (not isinstance(actual,str) or len(actual)!=1 or actual.isspace() or
+            decoded!=actual or actual not in entry.get('flowText','') or
+            any(scope['count']!=1 for scope in entry.get('semanticScopes',()))):
+        return False
+    box=description.get('bounds') or []
+    if len(box)!=4 or not (0 < max(box[2]-box[0],box[3]-box[1]) < .5):
+        return False
+    return True
+
+def omitted_owned_glyph(entry, description, decoded):
+    """PDFium also suppresses duplicate ink and discretionary hyphens.
+
+    Require a balanced generated Form, a single visible show, the same
+    character in the saved paragraph, and an independent decoded value.
+    Preserve the raw signature used to revalidate this exact source object.
+    """
+    if description.get('text') or description.get('renderMode') not in (0,2):
+        return False
+    scope=entry.get('flowScope')
+    actual=entry.get('actualText')
+    marks=entry.get('semanticScopes',())
+    box=description.get('bounds',())
+    return bool(scope and scope['at']==entry.get('flowGroup')
+            and len(marks)==1 and marks[0]['count']==1
+            and scope['at']<marks[0]['at']<entry['at']<marks[0]['end']<scope['end']
+            and isinstance(actual,str) and len(actual)==1 and actual.isprintable()
+            and not actual.isspace() and actual in entry.get('flowText','')
+            and (decoded==actual or (actual=='-' and decoded=='\xad'))
+            and len(box)==4 and box[2]>box[0] and box[3]>box[1])
+
+def actual_ligature(entry,description,decoded):
+    # A PDF producer may explicitly spell a single fi glyph as two letters
+    # in ActualText. Retain the shared origin only when the independent
+    # character map identifies this exact presentation ligature.
+    from ligatures import LIGATURES
+    actual=entry.get('actualText')
+    return bool(actual in LIGATURES and decoded==LIGATURES[actual]
+                and description.get('text')==actual
+                and all(s['count']==1 for s in entry.get('semanticScopes',())))
+
 def align_text_objects(page,stream,mapped,descriptions,decoded=None):
     """Recover text ownership only when non-path order AND decoded text agree.
     PDFium may coalesce path paints. Those paths remain read-only; no guessed
     operator is ever deleted to make object counts agree.
     """
-    from pypdf._cmap import get_encoding
+    import unicodedata
     left=[m for m in mapped if m['type']!='path']
     right=[d for d in descriptions if d['type']!='path']
     if len(left)!=len(right) or any(a['type']!=b['type'] for a,b in zip(left,right)):
@@ -125,21 +208,39 @@ def align_text_objects(page,stream,mapped,descriptions,decoded=None):
     compact=lambda text: ''.join(c for c in text if c not in ' \r\n')
     verified=[]
     for a,b in zip(left,right):
-        ok=a['type']=='text' and bool(compact(b.get('text',''))) and compact(decoded.get(a['at'],''))==compact(b.get('text',''))
+        if a['type']!='text':
+            verified.append({**a,'unmapped':True})
+            continue
+        visible=compact(b.get('text') or '')
+        source=compact(decoded.get(a['at'],''))
+        ok=((bool(visible) and source==visible) or omitted_microtext(a,b,decoded.get(a['at']))
+            or omitted_owned_glyph(a,b,decoded.get(a['at'])) or actual_ligature(a,b,decoded.get(a['at'])))
+        if not ok and len(visible)==1 and a.get('flowGroup') is not None:
+            # A subset may use one glyph for a hyphen and a soft hyphen,
+            # or for canonically equivalent punctuation. Only accept the
+            # alias when the single-show ActualText, saved paragraph and
+            # PDFium independently identify this visible character.
+            ok=(a.get('actualText')==visible and visible in a.get('flowText','')
+                and all(s['count']==1 for s in a.get('semanticScopes',()))
+                and ((source=='\xad' and visible=='-') or
+                     unicodedata.normalize('NFC',source)==unicodedata.normalize('NFC',visible)))
         verified.append(a if ok else {**a,'unmapped':True})
     if not any(not a.get('unmapped') for a in verified):raise ValueError('无法验证文字与内容流的对应关系')
     remaining=iter(verified)
     return [{'type':d['type'],'at':None,'unmapped':True} if d['type']=='path' else next(remaining) for d in descriptions]
 
-def check_editable(page,descriptions,parsed=None,*,artwork_only=False):
+def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache=None):
     try:
         stream,mapped=parsed if parsed is not None else map_objects(page)
         from text_advance import advances
         aligned=len(mapped)==len(descriptions) and all(a['type']==b['type'] for a,b in zip(mapped,descriptions))
         if not artwork_only:
             safe=advances(page,stream)
+            if page_cache is not None:page_cache['advances']=safe
         if not artwork_only or not aligned:
-            try:decoded=decoded_texts(page,stream)
+            try:
+                decoded=decoded_texts(page,stream)
+                if page_cache is not None:page_cache['decoded']=decoded
             except Exception:decoded={}
         if not aligned:
             mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
@@ -151,12 +252,18 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False):
                 b['editable']=False;b['flowEditable']=False;b['reason']='此图形对象属于替代文字语义范围，保留原对象';continue
             if a.get('unmapped'):
                 b['editable']=False;b['flowEditable']=False;b['reason']='此对象无法验证内容流对应关系，保留原对象；已验证的文字可独立编辑';continue
+            if a.get('invalidTransform'):
+                b.update(editable=False,flowEditable=False,styleEditable=False,
+                         reason='此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。')
+                continue
             # A mapped image Do can be removed or replaced independently even
             # inside a rotated clipping path. The surrounding clip is untouched.
             if a['type']=='image' and stream.operations[a['at']][1] in (b'Do',b'INLINE IMAGE'):
                 b['editable']=True;b.pop('reason',None)
                 b['opacity']=a.get('opacity',1);b['blendMode']=a.get('blendMode','Normal')
             b['clipBounds']=a.get('clipBounds',())
+            if 'formScope' in a or 'layers' in a:
+                b['formScope']=str((a.get('formScope'),tuple(k for k,_,_ in a.get('layers',()))))
             b['flowEditable']=bool((b['editable'] or b.get('simpleText')) and a['type']=='text' and None not in b['clipBounds'])
             if a['type']=='text':
                 if b.get('renderMode') in (4,5,6,7):
@@ -164,9 +271,20 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False):
                 if a.get('complexGraphics'):
                     b['editable']=False;b['flowEditable']=False;b['reason']='此文字含透明度、混合或传递函数，保留原绘制状态';continue
                 source_text=decoded.get(a['at'])
+                if omitted_microtext(a,b,source_text):
+                    b['text']=source_text
+                    b.pop('glyphs',None)
+                elif omitted_owned_glyph(a,b,source_text):
+                    b['text']=a['actualText']
+                    b.pop('glyphs',None)
                 # A painted discretionary hyphen can look like a regular dash
                 # to PDFium. Only restore U+00AD when the decoded PDF run
                 # agrees exactly everywhere else. Keep the raw save signature.
+                if (a.get('actualText') == '\xad' and source_text == '-'
+                        and 'flowGroup' in a and '\xad' in a.get('flowText','')
+                        and b.get('text') == '-' and len(b.get('glyphs',[])) == 1
+                        and b['glyphs'][0]['text'] == '-'):
+                    b['text']=b['glyphs'][0]['text']='\xad'
                 if (isinstance(source_text,str) and source_text.endswith('\xad')
                         and b.get('text') == source_text[:-1] + '-'
                         and a.get('actualText') in (None, source_text) and b.get('glyphs')
@@ -195,7 +313,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False):
                     # shared origin for every scalar. These are semantic boxes,
                     # not the original glyph anchors; use normal layout instead.
                     glyphs=b.get('glyphs',[])
-                    if len(actual)>1 and any(abs(a['originX']-c['originX'])<.001 and abs(a['baseline']-c['baseline'])<.001 and abs(a['x']-c['x'])>.01 for a,c in zip(glyphs,glyphs[1:])):
+                    if len(actual)>1 and not actual_ligature(a,b,source_text) and any(abs(a['originX']-c['originX'])<.001 and abs(a['baseline']-c['baseline'])<.001 and abs(a['x']-c['x'])>.01 for a,c in zip(glyphs,glyphs[1:])):
                         b.pop('glyphs',None)
                     # Paragraph extraction omits zero-ink whitespace objects.
                     # Carry their explicit characters on the preceding painted
@@ -245,16 +363,87 @@ def stream_identity(stream):
     import json
     return hashlib.sha256(json.dumps(values,sort_keys=True).encode()+b'\0'+stream.get_data()).hexdigest()
 
-def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None):
+def _intersects(a,b):
+    return (min(a[2],b[2])>max(a[0],b[0])+.1 and
+            min(a[3],b[3])>max(a[1],b[1])+.1)
+
+def _width_identity(widths):
+    """Hash exact numeric leaf arrays only. Never alias a source reference."""
+    if not isinstance(widths,ArrayObject):
+        return None
+    def scalar(value):
+        if type(value) is NumberObject:return int(value)
+        if type(value) is FloatObject:return float(value)
+        raise TypeError
+    try:
+        data=[[scalar(v) for v in item] if isinstance(item,ArrayObject) else scalar(item)
+              for item in widths]
+    except TypeError:
+        return None
+    return hashlib.sha256(repr(data).encode('ascii')).digest()
+
+def crossed_paints(mapped,desc,indices,deleted,position,cache):
+    """Only original ink moving across a paint can reverse its stacking.
+
+    A new overlap from typing is shown in the editor, where it can be
+    adjusted. Do not treat it as a loss of the source stacking order.
+    In particular, splitting a shared BT before the selected line leaves
+    all subsequent shows in their original order relative to the edit.
+    """
+    if 'paints' not in cache:
+        order=sorted((m['at'],i) for i,m in enumerate(mapped) if m.get('at') is not None)
+        cache['paints']=([at for at,_ in order],order)
+    offsets,order=cache['paints']
+    selected=[(mapped[i]['at'],desc[i]['bounds']) for i in indices]
+    low=min(position,min(a for a,_ in selected))
+    high=max(position,max(a for a,_ in selected))
+    for at,j in order[bisect_left(offsets,low):bisect_right(offsets,high)]:
+        if j in indices or j in deleted:continue
+        other=desc[j].get('bounds')
+        if other and any((old_at<at<=position or position<at<old_at)
+                         and _intersects(old,other) for old_at,old in selected):
+            yield other
+
+def matrix_at(stream,position,cache):
+    # All replacements refer to the immutable source operations. q, Q and cm
+    # alone change the CTM. Keep only its transition points for dense pages.
+    if 'ctm' not in cache:
+        from clip_contract import concatenate
+        ctm=(1,0,0,1,0,0);stack=[];at=[-1];values=[ctm]
+        for i,(ar,op) in enumerate(stream.operations):
+            if op==b'q':
+                stack.append(ctm)
+                continue
+            if op==b'Q':ctm=stack.pop() if stack else (1,0,0,1,0,0)
+            elif op==b'cm':ctm=concatenate(ctm,ar)
+            else:continue
+            at.append(i);values.append(ctm)
+        cache['ctm']=at,values
+    at,values=cache['ctm']
+    current=values[bisect_right(at,position)-1]
+    if current is None:raise ValueError('此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。')
+    return current
+
+def _inverse_at(stream,position,cache):
+    a,b,c,d,e,f=matrix_at(stream,position,cache);det=a*d-b*c
+    if abs(det)<1e-12:raise ValueError('页面变换不可逆')
+    return [d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
+
+def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False):
     from pdf_writer import clone_document
     reader=PdfReader(io.BytesIO(data))
     writer, source_page = None, None
-    if tagged_preview_page is not None:
+    update_page=None
+    if targeted and not preview and tagged_preview_page is None:
+        from targeted_save import candidate
+        update_page=candidate(reader,edits)
+    selected=tagged_preview_page or update_page
+    if selected is not None:
         from preview_page import paragraph_preview_writer
-        writer, source_page = paragraph_preview_writer(reader, tagged_preview_page, edits)
+        writer, source_page = paragraph_preview_writer(reader, selected, edits)
     if writer is None:
         writer = clone_document(reader)
-    bypage={};stream_cache={}
+    bypage={};stream_cache={};width_cache={}
     for e in edits:bypage.setdefault(e['page'],{'edits':[],'blocks':[]})['edits'].append(e)
     # blocks can be an iterator read from a JSON-lines file. At most one page's result is held per fragment.
     def form(page,blob,align_top=False,ocr_layer=False):
@@ -263,10 +452,16 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         source=PdfReader(io.BytesIO(blob));p=source.pages[0]
         # Reuse identical font/CMap streams without retaining one complete source reader per page.
         visited=set()
-        def intern(value):
+        def intern(value, *, width_array=False):
             if isinstance(value,IndirectObject):
                 if value.idnum in visited:return
                 visited.add(value.idnum);obj=value.get_object()
+                if width_array and (key:=_width_identity(obj)) is not None:
+                    if key in width_cache:
+                        writer._id_translated.setdefault(id(source),{'PreventGC':source})[value.idnum]=width_cache[key]
+                    else:
+                        width_cache[key]=value.clone(writer).idnum
+                    return
                 if isinstance(obj,StreamObject):
                     digest=stream_identity(obj)
                     if digest is not None and digest in stream_cache:
@@ -275,7 +470,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     return
                 value=obj
             if isinstance(value,DictionaryObject):
-                for v in value.values():intern(v)
+                cid=value.get('/Subtype') in ('/CIDFontType0','/CIDFontType2')
+                for key,v in value.items():intern(v,width_array=cid and key=='/W')
             elif isinstance(value,(ArrayObject,list)):
                 for v in value:intern(v)
         intern(p['/Resources'])
@@ -288,7 +484,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         if align_top:
             # Preserve intentional outside-page text in the form; the page itself remains the visible crop.
             x[NameObject('/BBox')]=ArrayObject([FloatObject(v) for v in [-14400,-14400,28800,28800]])
-            x[NameObject('/Matrix')]=ArrayObject([FloatObject(v) for v in [1,0,0,1,float(page.cropbox.left),float(page.cropbox.top)-float(p.mediabox.top)]])
+            left,_,_,top=visible_bounds(page)
+            x[NameObject('/Matrix')]=ArrayObject([FloatObject(v) for v in [1,0,0,1,left,top-float(p.mediabox.top)]])
         x[NameObject("/FolioLayerVersion")]=NumberObject(2)
         x[NameObject("/FolioLayerKind")]=NameObject("/OCR" if ocr_layer else "/Content")
         if ocr_layer:x[NameObject("/FolioOCRVersion")]=NumberObject(1)
@@ -307,7 +504,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
     def process(number,bs):
         page_number = 1 if source_page is not None else number
         if (not isinstance(number, int) or not 1 <= page_number <= len(writer.pages) or
-                (source_page is not None and number != tagged_preview_page)):
+                (source_page is not None and number != selected)):
             raise ValueError('页码无效')
         page = writer.pages[page_number-1]
         # The full original page supplies structure ownership and semantic resources.
@@ -315,13 +512,15 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         semantic_page = source_page if source_page is not None else page
         es=bypage.pop(number,{'edits':[]})['edits']
         if not es and not bs:return
-        width,height=float(page.mediabox.width),float(page.mediabox.height)
+        width,height=abs(float(page.mediabox.width)),abs(float(page.mediabox.height))
+        crop_left,crop_bottom,crop_right,crop_top=visible_bounds(page)
         flows=sorted([e for e in es if e.get('type')=='flow' and not e.get('delete')],key=lambda e:float((e.get('model') or {}).get('layerOrder',0)))
         replace=[e for e in es if e.get('index') is not None]
         deleted_indices={e['index'] for e in replace if e.get('delete')}
         appended=[e for e in es if e.get('index') is None and not e.get('delete') and e.get('type') not in ('flow','vector-graphic','inserted-image','studio-graphic')]
         flow_indices=set(); flow_blobs=[]; original_patches={}; inline_flows={}; relocated_marks=set()
-        parsed=None;description=None
+        tag_boundaries={}
+        parsed=None;description=None;page_cache={}
         def source_stream():
             nonlocal parsed
             if parsed is None:parsed=map_objects(page)
@@ -329,7 +528,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         def source_description():
             nonlocal description
             if description is None:
-                des=inspect(number);description=(des,check_editable(semantic_page,des,source_stream()))
+                des=inspect(number);description=(des,check_editable(semantic_page,des,source_stream(),page_cache=page_cache))
             return description
         if flows:
             # A new text box paints a separate Form. It has no original glyphs,
@@ -337,9 +536,11 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             # source, and table growth and object edits request their own map.
             desc,mapped=source_description() if any(f.get('sources') for f in flows) else ([],[])
             fonts_checked=False
+            candidates={};reserved=set();font_maps={};clipped=set()
             for flow in flows:
                 sources=flow.get('sources',[]);indices={e.get('index') for e in sources}
-                if len(indices)!=len(sources) or indices & flow_indices:raise ValueError('文本流包含重复原对象')
+                if len(indices)!=len(sources) or indices & reserved:raise ValueError('文本流包含重复原对象')
+                reserved.update(indices)
                 if any(e.get('index') in indices for e in replace):raise ValueError('文本流与已有对象修改重叠，请先撤销重叠修改')
                 for source in sources:
                     idx=source.get('index')
@@ -347,20 +548,46 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     d=desc[idx];m=mapped[idx]
                     if d.get('tagEditProtection'):raise ValueError(d['tagEditProtection'])
                     if not d.get('flowEditable') or d['signature']!=source.get('signature'):raise ValueError('段落包含不可安全替换或已变化的对象')
+                if len({desc[i].get('formScope') for i in indices})>1:
+                    raise ValueError('所选文字分属不同的复合对象，请分段编辑')
                 from ruby_anchors import validate as validate_ruby
                 # Hiding the old paragraph is a display-only editor operation.
                 # This trusted flag is never read from the public edit payload.
                 if not (preview and (flow.get('model') or {}).get('text')==''):
-                    validate_ruby(page,desc,indices,flow)
-                patch=None
+                    validate_ruby(page,desc,indices,flow,page_cache=page_cache)
                 if len(sources)==1:
                     from original_patch import correction
                     original_stream,_=source_stream()
-                    patch=correction(page,original_stream,mapped[sources[0]['index']],desc[sources[0]['index']],flow)
-                if patch is not None:
-                    from clip_contract import validate_patch
                     idx=sources[0]['index']
-                    if not validate_patch(page,original_stream,idx,len(desc),mapped[idx]['at'],patch,desc[idx].get('clipBounds',())):patch=None
+                    patch=correction(page,original_stream,mapped[idx],desc[idx],flow,font_maps)
+                    if patch is not None:
+                        candidates[idx]=patch
+                        if desc[idx].get('clipBounds'):clipped.add(idx)
+            # All original-font corrections preserve the advance of every
+            # slot. Validate their final combined ink, including all inherited
+            # clip rectangles, before replacing any original text operation.
+            bounds=None
+            if len(clipped)>1:
+                from clip_contract import patch_bounds
+                by_show={mapped[i]['at']:patch for i,patch in candidates.items()}
+                if len(by_show)==len(candidates):
+                    bounds=patch_bounds(page,original_stream,len(desc),by_show,clipped)
+            for flow in flows:
+                sources=flow.get('sources',[]);indices={e['index'] for e in sources}
+                idx=sources[0]['index'] if len(sources)==1 else None
+                patch=candidates.get(idx)
+                if idx in clipped:
+                    from clip_contract import validate_patch,validate_ink
+                    from clip_contract import inherited_ink_clips
+                    clips=inherited_ink_clips(desc[idx]['clipBounds'],[desc[idx]['bounds']])
+                    try:
+                        if bounds is not None:validate_ink([bounds[idx]],clips)
+                        elif not validate_patch(page,original_stream,idx,len(desc),mapped[idx]['at'],patch,clips):patch=None
+                    except ValueError as error:
+                        if '裁剪边界' not in str(error) or not flow.get('fragment'):raise
+                        # A wider source-font slot can clip even when the
+                        # already laid out fragment fits. Try its measured ink.
+                        patch=None
                 if patch is not None:
                     original_patches[mapped[sources[0]['index']]['at']]=patch
                     flow_indices.update(indices)
@@ -381,20 +608,26 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 layout=PdfReader(io.BytesIO(blob))
                 if len(layout.pages)!=1:raise ValueError('排版片段须为单页')
                 lp=layout.pages[0]
-                if abs(float(lp.mediabox.width)-float(page.cropbox.width))>2.5 or abs(float(lp.mediabox.height)-float(page.cropbox.height))>2.5:raise ValueError('排版页面尺寸与原件不一致')
+                if abs(float(lp.mediabox.width)-(crop_right-crop_left))>2.5 or abs(float(lp.mediabox.height)-(crop_top-crop_bottom))>2.5:raise ValueError('排版页面尺寸与原件不一致')
                 from text_semantics import mark_paragraph
                 blob=mark_paragraph(blob,(flow.get('model') or {}).get('text',''),(flow.get('model') or {}).get('softBreaks',[]))
                 structured=[scope for source in sources for scope in mapped[source['index']].get('structureScopes',[])]
-                preserve_site=bool(sources) and not (flow.get('model') or {}).get('behindPage') and (flow.get('model') or {}).get('layerOrder') is None
+                in_container=bool(sources) and 'formScope' in desc[sources[0]['index']]
+                preserve_site=in_container or (bool(sources) and not (flow.get('model') or {}).get('behindPage') and (flow.get('model') or {}).get('layerOrder') is None)
                 relocated_scope=None
                 structured_position=None
+                split_site=None
                 if structured:
                     from structure_scope import validate_scopes
                     original_stream,raw_objects=source_stream()
-                    scopes,scope=validate_scopes(semantic_page,original_stream,raw_objects,mapped,sources,model,desc)
+                    scopes,scope=validate_scopes(semantic_page,original_stream,raw_objects,mapped,sources,model,desc,page_cache=page_cache)
                     ends=[mapped[source['index']].get('end') for source in sources]
                     if any(end is None for end in ends):raise ValueError('标签文字范围不完整')
-                    if len(scopes)>1:
+                    if scope.get('lineSite'):
+                        boundaries, split_site = scope['lineSite']
+                        tag_boundaries.update(boundaries)
+                        structured_position = split_site[0]
+                    elif len(scopes)>1:
                         # All selected runs are complete and consecutive inside
                         # the same P/heading. Keep their tag-tree identities:
                         # relocate its paragraph-owned MCID around the replacement, and
@@ -415,7 +648,6 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     if any(end is None for end in ends):raise ValueError('原文绘制范围不完整，草稿已保留')
                     position=max(ends);original_stream,_=source_stream()
                     if structured_position is not None:position=structured_position
-                    first=min(mapped[source['index']]['at'] for source in sources)
                     # Story's own rectangular layout clip belongs to the old
                     # paragraph frame. Once the entire verified generated
                     # paragraph is replaced, place the new Form after its
@@ -426,43 +658,29 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     if owned_scope is None or owned_scope['count']!=len(sources) or any(s!=owned_scope for s in owned_scopes):owned_scope=None
                     if owned_scope and not structured:position=owned_scope['end']
                     else:owned_scope=None
-                    collision_end=position
-                    split_site=None
                     if not structured and not owned_scope:
                         from text_advance import shared_line_site
                         split_site=shared_line_site(original_stream,[mapped[s['index']] for s in sources])
                         if split_site:position=split_site[0]
-                    # A paragraph cannot jump across an overlapping foreign paint.
-                    # Disjoint paints have identical pixels at either ordering.
-                    # Use painted ink, not the padded editing frame. A frame
-                    # may legitimately overlap the next heading while no glyph
-                    # does (common in dense annual reports).
-                    # Compare bounds from the same engine as source objects.
-                    # MuPDF's text paint envelopes include extra padding that
-                    # falsely overlaps adjacent dotted leaders in tight tables.
-                    import pypdfium2 as pdfium
-                    with pdfium.PdfDocument(blob) as fragment_doc:
-                        fragment_page=fragment_doc[0]
-                        left=float(page.cropbox.left);bottom=float(page.cropbox.bottom)
-                        ink_boxes=[[left+x0,bottom+y0,left+x1,bottom+y1] for obj in fragment_page.get_objects(max_depth=1) for x0,y0,x1,y1 in [obj.get_bounds()] if x1>x0 and y1>y0]
-                        fragment_page.close()
                     clips=owned_scope['clips'] if owned_scope else [clip for source in sources for clip in desc[source['index']].get('clipBounds',[])]
-                    from clip_contract import validate_ink,inherited_ink_clips
-                    validate_ink(ink_boxes,inherited_ink_clips(clips,[desc[i]['bounds'] for i in indices]))
-                    for j,item in enumerate(mapped):
-                        if j in indices or j in deleted_indices or item.get('at') is None or not first<=item['at']<=collision_end:continue
-                        other=desc[j].get('bounds')
-                        if other and any(min(box[2],other[2])>max(box[0],other[0])+.1 and min(box[3],other[3])>max(box[1],other[1])+.1 for box in ink_boxes):
-                            raise ValueError('原文与其他绘制对象交错重叠，请分别编辑或明确调整图层，草稿已保留')
-                    ctm=[1,0,0,1,0,0];stack=[]
-                    for ar,op in original_stream.operations[:position+1]:
-                        if op==b'q':stack.append(ctm[:])
-                        elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-                        elif op==b'cm':
-                            a,b,c,d,e,f=map(float,ar);A,B,C,D,E,F=ctm;ctm=[A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F]
-                    a,b,c,d,e,f=ctm;det=a*d-b*c
-                    if abs(det)<1e-12:raise ValueError('标签范围变换不可逆')
-                    inv=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
+                    crossed=list(crossed_paints(mapped,desc,indices,deleted_indices,position,page_cache))
+                    if clips or crossed:
+                        # Use PDFium ink, not a padded layout frame. Only
+                        # measure a second time if the result affects a decision.
+                        import pypdfium2 as pdfium
+                        with pdfium.PdfDocument(blob) as fragment_doc:
+                            fragment_page=fragment_doc[0]
+                            try:
+                                ink_boxes=[[crop_left+x0,crop_bottom+y0,crop_left+x1,crop_bottom+y1]
+                                    for obj in fragment_page.get_objects(max_depth=1)
+                                    for x0,y0,x1,y1 in [obj.get_bounds()] if x1>x0 and y1>y0]
+                            finally:fragment_page.close()
+                        from clip_contract import validate_ink,inherited_ink_clips
+                        validate_ink(ink_boxes,inherited_ink_clips(clips,[desc[i]['bounds'] for i in indices]))
+                        if (model.get('acceptPaintOrder') is not True and
+                                any(_intersects(box,other) for other in crossed for box in ink_boxes)):
+                            raise ValueError('原文与其他绘制对象交错重叠，请确认图层顺序，草稿已保留')
+                    inv=_inverse_at(original_stream,position,page_cache)
                     calls=[([],b'q'),([FloatObject(v) for v in inv],b'cm')]+form(page,blob,True)+[([],b'Q')]
                     if split_site:
                         _, replay, form_state = split_site
@@ -471,6 +689,10 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                         if form_state:calls[1:1]=[([],b'BT')]+form_state+[([],b'ET')]
                         calls=[([],b'ET')]+calls+[([],b'BT')]+replay
                     if relocated_scope:calls=[relocated_scope]+calls+[([],b'EMC')]
+                    if sources:
+                        for layer,start,end in mapped[sources[-1]['index']].get('layers',()):
+                            if not start<=position<end:
+                                calls=[([NameObject('/OC'),layer],b'BDC')]+calls+[([],b'EMC')]
                     inline_flows.setdefault(position,[]).extend(calls)
                 else:flow_blobs.append((blob,True,bool((flow.get('model') or {}).get('behindPage')),False))
         from table_resize import changes,transform
@@ -488,9 +710,11 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             stream,_=source_stream();omit=set(relocated_marks);after=dict(inline_flows);used=set()
             table_before,table_after=transform(stream,mapped,desc,height,growths) or ({},{})
             from text_advance import advances
-            safe=advances(page,stream)
+            safe=page_cache.get('advances')
+            if safe is None:safe=advances(page,stream)
             style_before={};style_after={}
-            replacements=dict(original_patches)
+            replacements={**original_patches, **tag_boundaries}
+            omit.update(tag_boundaries)
             omit.update(original_patches)
             for e in replace:
                 idx=e['index']
@@ -511,13 +735,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                         from image_adjustments import read_image
                         picture=read_image(page,stream.operations[m['at']]);buf=io.BytesIO();picture.save(buf,format='PNG')
                         e={**e,'imageData':base64.b64encode(buf.getvalue()).decode(),'imageFit':'stretch'}
-                    ctm=[1,0,0,1,0,0];stack=[]
-                    for ar,op in stream.operations[:m['at']+1]:
-                        if op==b'q':stack.append(ctm[:])
-                        elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-                        elif op==b'cm':
-                            a,b,c,d0,e0,f=map(float,ar);A,B,C,D,E,F=ctm
-                            ctm=[A*a+C*b,B*a+D*b,A*c+C*d0,B*c+D*d0,A*e0+C*f+E,B*e0+D*f+F]
+                    ctm=list(matrix_at(stream,m['at'],page_cache))
                     from image_edit import operations as image_operations
                     after[m['at']]=image_operations(writer,page,stream.operations[m['at']],e.get('matrix',d['matrix']),ctm,e.get('crop'),e.get('imageData'),e.get('imageFit','contain'),e.get('adjustments'),e.get('_previewImage'),e.get('_previewLimit'),e.get('perspective'),e.get('opacity',d.get('opacity',1)),e.get('blendMode',d.get('blendMode','Normal')),context=(stream.operations,m['at']))
                     omit.add(m['at']);continue
@@ -535,16 +753,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 if not e.get('delete'):
                     # Undo the active outer transform before placing native-coordinate content.
                     # The fragment matrix already uses native page coordinates.
-                    ctm=[1,0,0,1,0,0];stack=[]
-                    for ar,op in stream.operations[:position+1]:
-                        if op==b'q':stack.append(ctm[:])
-                        elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-                        elif op==b'cm':
-                            a,b,c,d0,e0,f=map(float,ar);A,B,C,D,E,F=ctm
-                            ctm=[A*a+C*b,B*a+D*b,A*c+C*d0,B*c+D*d0,A*e0+C*f+E,B*e0+D*f+F]
-                    a,b,c,d0,e0,f=ctm;det=a*d0-b*c
-                    if abs(det)<1e-12:raise ValueError('页面变换不可逆')
-                    inv=[d0/det,-b/det,-c/det,a/det,(c*f-d0*e0)/det,(b*e0-a*f)/det]
+                    inv=_inverse_at(stream,position,page_cache)
                     patch={**d,**e,'index':None}
                     blob=fragment(width,height,[patch],[])
                     if m['type']=='text':
@@ -572,7 +781,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             resources=page.get('/Resources',{});xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs
             owned={name for name,ref in xs.items() if ref.get_object().get('/FolioOCRVersion')==1}
             if owned:
-                stream=ContentStream(page.get('/Contents'),writer)
+                from clip_contract import source_content
+                stream=source_content(page.get('/Contents'),writer)
                 stream.operations=[(a,o) for a,o in stream.operations if not(o==b'Do' and a and a[0] in owned)]
                 page[NameObject('/Contents')]=writer._add_object(stream)
                 resources=DictionaryObject(dict(resources));xs=DictionaryObject(dict(xs));resources[NameObject('/XObject')]=xs;page[NameObject('/Resources')]=resources
@@ -608,6 +818,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         if studio:
             from creative_graphics import place as place_studio
             place_studio(writer,page,studio)
+        from form_scopes import restore
+        restore(page)
         if progress:progress(number)
     current=None;group=[]
     for b in blocks:
@@ -621,6 +833,11 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
     from pdf_writer import remove_orphans
     remove_orphans(writer)
     output=io.BytesIO();writer.write(output)
+    if update_page is not None and source_page is not None:
+        from targeted_save import join
+        combined=join(data,output.getvalue(),source_page,update_page,len(reader.pages))
+        if combined is not None:return combined
+        return compose(data,edits,[],inspect,fragment,progress)
     if tagged_preview_page is not None:
         from preview_page import render_page
         return render_page(output.getvalue(), 1 if source_page is not None else tagged_preview_page)

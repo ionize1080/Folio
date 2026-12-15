@@ -6,6 +6,14 @@ const objects=[{type:'text',index:3,glyphs:[base]},
   {type:'text',index:4,text:'gE',bounds:[224,655.7,234,664.2]}];
 const model={pageHeight:737,sources:[{index:3}],text:'割'};
 
+test('a body-sized column letter above a Chinese label is not ruby',()=>{
+  const o=[{type:'text',index:24,size:7,glyphs:[
+    {text:'的',originX:395.104,baseline:352.298,x:395.734,y:346.32,w:5.845,h:6.398}]},
+    {type:'text',index:25,text:' C ',size:7,bounds:[394.46,448.618,400.494,454.008]}];
+  assert.deepEqual(rubyAnchors(o,new Set([24]),792),[]);
+  assert.equal(rubyAnchors([o[0],{...o[1],size:5.5}],new Set([24]),792).length,1);
+});
+
 test('nearby small pinyin attaches to its Han character, not its paragraph frame',()=>{
   assert.equal(rubyAnchors(objects,new Set([3]),737).length,1);
   assert.deepEqual(rubyConflicts(model,objects,[base]),[]);

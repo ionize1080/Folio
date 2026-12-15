@@ -19,7 +19,8 @@ function validateModel(m) {
   const columns = n(m.columns || 1, 1, 3, "栏数");
   if (!Number.isInteger(columns)) throw Error("栏数须为整数");
   n(m.gap ?? 18, 0, 200, "栏间距");
-  n(m.size, 4, 150, "字号");
+  // Match the renderer and native story/fast paths, including CTM rounding.
+  n(m.size, 0.0099999, 1296.001, "字号");
   n(m.lineHeight, 1, 3, "行高");
   if ((f.width - (columns - 1) * (m.gap ?? 18)) / columns <= 0)
     throw Error("栏间距占满了文本框，请减少栏数或栏间距");

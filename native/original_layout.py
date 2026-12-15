@@ -7,6 +7,15 @@ import ctypes as C
 _NO_LINE_START=set('，。、；：？！）》」』】〕〉〗〙〛’”﹐﹑﹒﹔﹕﹖﹗）］｝')
 _NO_LINE_END=set('（《「『【〔〈〖〘〚‘“［｛')
 
+def soft_word_gap(before,after):
+    """Word separators lost to physical PDF line breaks, including after punctuation."""
+    def word(c):
+        return bool(c) and (c.isascii() and c.isalnum() or
+                            '\u00c0'<=c<='\u024f' and c.isalpha())
+    return bool(before and after and
+                (word(before) or before in '.,:;!?)]}”’»…') and
+                (word(after) or after in '([{“‘«'))
+
 def normalize_hyphens(r,page,tp,objects):
     """Restore PDFium's proved line-end hyphen marker, keeping raw signatures.
 
@@ -29,6 +38,7 @@ def normalize_hyphens(r,page,tp,objects):
 def inspect(r,page,tp,objects,height):
     normalize_hyphens(r,page,tp,objects)
     byptr={C.cast(r.FPDFPage_GetObject(page,o['index']),C.c_void_p).value:o for o in objects if o['type']=='text'}
+    pending=None
     for i in range(r.FPDFText_CountChars(tp)):
         obj=r.FPDFText_GetTextObject(tp,i)
         o=byptr.get(C.cast(obj,C.c_void_p).value) if obj else None
@@ -41,7 +51,21 @@ def inspect(r,page,tp,objects,height):
         if not r.FPDFText_GetCharOrigin(tp,i,C.byref(x),C.byref(y)):continue
         if not r.FPDFText_GetCharBox(tp,i,*map(C.byref,bounds)):continue
         l,rr,b,t=[v.value for v in bounds]
-        o.setdefault('glyphs',[]).append({'text':chr(cp),'originX':x.value,'baseline':height-y.value,'x':l,'y':height-t,'w':max(0,rr-l),'h':max(0,t-b)})
+        # PDFium can return two UTF-16 code units for one supplementary
+        # character. Keep one scalar, origin and ink box for the editor.
+        # Never join across object boundaries or emit a lone surrogate.
+        if 0xdc00<=cp<=0xdfff and pending and pending[0]==i-1 and pending[1] is o:
+            _,_,high,g=pending
+            g['text']=chr(0x10000+((high-0xd800)<<10)+cp-0xdc00)
+            right=max(g['x']+g['w'],rr);bottom=max(g['y']+g['h'],height-b)
+            g['x']=min(g['x'],l);g['y']=min(g['y'],height-t)
+            g['w']=right-g['x'];g['h']=bottom-g['y']
+            pending=None
+            continue
+        text='\ufffd' if 0xd800<=cp<=0xdfff else chr(cp)
+        glyph={'text':text,'originX':x.value,'baseline':height-y.value,'x':l,'y':height-t,'w':max(0,rr-l),'h':max(0,t-b)}
+        o.setdefault('glyphs',[]).append(glyph)
+        pending=(i,o,cp,glyph) if 0xd800<=cp<=0xdbff else None
 
 def _edit_mapping(old, text):
     """Map unchanged Unicode scalars and return the affected source interval.
@@ -87,8 +111,37 @@ def _flat_offsets(value):
     return forward, reverse
 
 
+def _fit_expanded_spaces(tokens, begin, end, width):
+    """Reuse only measured extra justification space on an edited line.
+
+    Imported justified text often encodes a wider word gap in the original
+    TJ advances. A small correction can consume this space without touching
+    other lines. Keep nominal space widths and all glyph advances intact.
+    """
+    if end-begin<5 or not tokens[end-1]['text'].strip():
+        return
+    needed=sum(tokens[i]['advance'] for i in range(begin,end-1))+tokens[end-1]['width']-width
+    if needed<=.01:
+        return
+    gaps=[]
+    for i in range(begin,end-1):
+        t=tokens[i]
+        if t['text'] not in (' ', '\xa0'):
+            continue
+        if (i==begin or t['synthetic'] or t['old'] is None or t['width']<=0
+                or not tokens[i-1]['text'].strip() or not tokens[i+1]['text'].strip()
+                or t['advance']>t['size']*.8 or t['advance']<=t['width']):
+            return
+        gaps.append(t)
+    if len(gaps)<3 or max(t['advance'] for t in gaps)-min(t['advance'] for t in gaps)>.25:
+        return
+    adjustment=needed/len(gaps)
+    if all(t['advance']-t['width']>=adjustment for t in gaps):
+        for t in gaps:
+            t['advance']-=adjustment
+
+
 def _render_lines(m):
-    import re
     original = m['originalLayout']
     gs, old, text = original['glyphs'], original['text'], m['text']
     old_map, _ = _flat_offsets(old)
@@ -101,16 +154,27 @@ def _render_lines(m):
         # Older drafts did not store a copy of the original hard/soft breaks.
         soft_source = bool(newlines) and old.count('\n') == len(newlines)
     soft = (soft_source and set(newlines) == set(m.get('softBreaks', []))
-            and not re.search(r'[A-Za-z0-9]\n[A-Za-z0-9]', text))
+            and not any(soft_word_gap(text[i-1],text[i+1]) for i,c in enumerate(text)
+                        if c=='\n' and 0<i<len(text)-1))
+    baselines = []
     if not soft:
         # Typed paragraphs and English word separators cannot be rewrapped
         # as one continuous string. Preserve each existing line independently.
         rows, original_rows = text.split('\n'), old.split('\n')
-        if len(rows) != len(original_rows) or any(
-            len(a) != len(b) or len(a.encode('utf-16-le')) != len(b.encode('utf-16-le'))
-            for a,b in zip(rows, original_rows)
-        ):
+        if len(rows) != len(original_rows) or len(gs) != len(old):
             return None
+        cursor = 0
+        for row, source in zip(rows,original_rows):
+            line = gs[cursor:cursor+len(source)]
+            cursor += len(source)+1
+            if len(source) == len(row):
+                baselines.extend(g['baseline'] for g in line)
+            else:
+                # A local insertion/deletion can stay on its source line.
+                # Never flatten a word boundary or empty paragraph to fit.
+                if not source or not row or any(abs(g['baseline']-line[0]['baseline'])>.01 for g in line):
+                    return None
+                baselines.extend([line[0]['baseline']]*len(row))
 
     # Copy only records whose offsets change. The style dictionaries and
     # potentially large source metadata are immutable during layout.
@@ -124,8 +188,8 @@ def _render_lines(m):
     if not result:
         return None
     visible = result['glyphs']
-    if not soft and (len(visible) != len(glyphs) or any(
-        abs(g['baseline'] - source['baseline']) > .01 for g,source in zip(visible, glyphs)
+    if not soft and (len(visible) != len(baselines) or any(
+        abs(g['baseline'] - target) > .01 for g,target in zip(visible, baselines)
     )):
         return None
     for records in (visible, result.get('fallbackDetails', [])):
@@ -145,7 +209,8 @@ def _render_lines(m):
             x = anchor['x'] + (anchor['w'] if cursor else 0)
             separators.append({**anchor, 'x':x, 'originX':x, 'w':0, 'start':pos, 'end':pos+1})
     else:
-        separators = [{**g, 'w':0} for g in gs if g['text'] == '\n']
+        separators = [{**g, 'w':0, 'start':pos, 'end':pos+1}
+                      for pos,g in zip(newlines,(g for g in gs if g['text']=='\n'))]
     visible.extend(separators)
     visible.sort(key=lambda g:g['start'])
     return result
@@ -206,6 +271,7 @@ def render(m):
             ligature_members.update(range(i,i+count))
     runs=sorted(m.get('runs',[]),key=lambda r:r['start']);run_index=0
     tracking={}
+    inherited_spacing=True
     for i,ch in enumerate(text):
         while run_index<len(runs) and runs[run_index]['end']<=offsets[i]:run_index+=1
         run=runs[run_index] if run_index<len(runs) and runs[run_index]['start']<=offsets[i]<runs[run_index]['end'] else m
@@ -242,6 +308,8 @@ def render(m):
         word=source['style'].get('wordSpacing',0) if ch==' ' else 0
         requested=run.get('charSpacing',m.get('charSpacing',0))
         requested_word=run.get('wordSpacing',m.get('wordSpacing',0)) if ch==' ' else 0
+        if ch in (' ', '\xa0') and run.get('wordSpacing',m.get('wordSpacing',0))!=source['style'].get('wordSpacing',0):
+            inherited_spacing=False
         if spacing!=requested or word!=requested_word:
             # A selected range can override tracking without touching the
             # paragraph settings. Preserve the PDF's own kerning and add only
@@ -312,6 +380,9 @@ def render(m):
             if lines[first][0] in boundaries:raise ValueError('原文含固定列间距；本次修改无法保留各列位置，请缩短修改或明确选择段落重排')
             first-=1
         delta=len(text)-len(old);begin=lines[first][0];fit=False
+        if first==last and not boundaries and inherited_spacing and not tracking:
+            _fit_expanded_spaces(tokens,begin,lines[last][-1]+1+delta,
+                                 m['frame']['x']+m['frame']['width']-gs[begin]['originX'])
         # Keep untouched suffix lines verbatim if the changed line can absorb the edit.
         while last<len(lines):
             end=lines[last][-1]+1+delta;cursor=begin;trial={}

@@ -5695,5 +5695,1391 @@
   ],
   "展开属性": [
     "src/index.html"
+  ],
+  "下划线": [
+    "src/annotation-style.mjs"
+  ],
+  "波浪下划线": [
+    "src/annotation-style.mjs"
+  ],
+  "删除线": [
+    "src/annotation-style.mjs"
+  ],
+  "手绘笔": [
+    "src/annotation-style.mjs"
+  ],
+  "手绘荧光笔": [
+    "src/annotation-style.mjs"
+  ],
+  "椭圆": [
+    "src/annotation-style.mjs"
+  ],
+  "直线": [
+    "src/annotation-style.mjs"
+  ],
+  "箭头": [
+    "src/annotation-style.mjs"
+  ],
+  "批注颜色、不透明度或线宽无效": [
+    "src/annotation-style.mjs"
+  ],
+  "线条需要两个不同的端点": [
+    "src/annotation-style.mjs"
+  ],
+  "手绘路径无效": [
+    "src/annotation-style.mjs"
+  ],
+  "批注区域无效": [
+    "src/annotation-style.mjs"
+  ],
+  "批注线型无效": [
+    "src/annotation-style.mjs"
+  ],
+  "批注类型无效": [
+    "src/annotation-style.mjs"
+  ],
+  "编辑批注": [
+    "src/annotation-ui.mjs"
+  ],
+  "常用颜色": [
+    "src/annotation-ui.mjs"
+  ],
+  "修改只应用于当前批注。": [
+    "src/annotation-ui.mjs"
+  ],
+  "从起点拖到终点。按住 Shift 可吸附到水平、垂直或 45° 方向。": [
+    "src/annotation-ui.mjs"
+  ],
+  "按住鼠标绘制，松开完成。按 Esc 取消。": [
+    "src/annotation-ui.mjs"
+  ],
+  "在页面上单击放置便笺，也可拖动调整大小。": [
+    "src/annotation-ui.mjs"
+  ],
+  "在页面上拖出批注范围。按 Esc 取消。": [
+    "src/annotation-ui.mjs"
+  ],
+  "批注下方的原文仍可读取。隐藏敏感内容请使用安全涂黑。": [
+    "src/annotation-ui.mjs"
+  ],
+  "不透明度应为 5% 到 100%": [
+    "src/annotation-ui.mjs"
+  ],
+  "线宽应为 0.25 到 72 磅": [
+    "src/annotation-ui.mjs"
+  ],
+  "添加说明（可选）": [
+    "src/annotation-ui.mjs"
+  ],
+  "线宽 (pt)": [
+    "src/annotation-ui.mjs"
+  ],
+  "线型": [
+    "src/annotation-ui.mjs"
+  ],
+  "实线": [
+    "src/annotation-ui.mjs"
+  ],
+  "虚线": [
+    "src/annotation-ui.mjs"
+  ],
+  "点线": [
+    "src/annotation-ui.mjs"
+  ],
+  "批注列表": [
+    "src/index.html"
+  ],
+  "搜索批注或作者": [
+    "src/index.html"
+  ],
+  "筛选批注类型": [
+    "src/index.html"
+  ],
+  "全部类型": [
+    "src/index.html"
+  ],
+  "批注排序": [
+    "src/index.html"
+  ],
+  "按页码": [
+    "src/index.html"
+  ],
+  "按作者": [
+    "src/index.html"
+  ],
+  "文档批注": [
+    "src/index.html"
+  ],
+  "复制摘要": [
+    "src/index.html"
+  ],
+  "验证源文件声明的 PDF/A 标准": [
+    "src/index.html"
+  ],
+  "匿名": [
+    "src/comment-sidebar.mjs"
+  ],
+  "无文字说明": [
+    "src/comment-sidebar.mjs"
+  ],
+  "回复": [
+    "src/comment-sidebar.mjs"
+  ],
+  "复制文字": [
+    "src/comment-sidebar.mjs"
+  ],
+  "正在读取批注…": [
+    "src/comment-sidebar.mjs"
+  ],
+  "打开文档后查看批注": [
+    "src/comment-sidebar.mjs"
+  ],
+  "未找到匹配的批注": [
+    "src/comment-sidebar.mjs"
+  ],
+  "文档中暂无批注": [
+    "src/comment-sidebar.mjs"
+  ],
+  "显示更多": [
+    "src/comment-sidebar.mjs"
+  ],
+  "重新读取批注": [
+    "src/comment-sidebar.mjs"
+  ],
+  "读取更多批注": [
+    "src/comment-sidebar.mjs"
+  ],
+  "有 {0} 条批注无法读取": [
+    "src/comment-sidebar.mjs"
+  ],
+  "{0} / {1} 条": [
+    "src/comment-sidebar.mjs"
+  ],
+  "折线": [
+    "src/comment-sidebar.mjs"
+  ],
+  "插入符号": [
+    "src/comment-sidebar.mjs"
+  ],
+  "密文标记": [
+    "src/comment-sidebar.mjs"
+  ],
+  "声音": [
+    "src/comment-sidebar.mjs"
+  ],
+  "原批注已变化，无法定位回复对象。请重新打开文档后再回复。": [
+    "src/annotation-review.mjs"
+  ],
+  "回复批注": [
+    "src/app.mjs"
+  ],
+  "回复内容": [
+    "src/app.mjs"
+  ],
+  "添加回复": [
+    "src/app.mjs"
+  ],
+  "请输入回复内容": [
+    "src/app.mjs"
+  ],
+  "双击编辑批注": [
+    "src/app.mjs"
+  ],
+  "复制批注文字": [
+    "src/app.mjs"
+  ],
+  "删除批注": [
+    "src/app.mjs"
+  ],
+  "批注已添加，双击可编辑": [
+    "src/app.mjs"
+  ],
+  "尝试修复 PDF？": [
+    "src/app.mjs"
+  ],
+  "文件中有无法解析的对象。可以在本机生成一份临时副本，原文件会保留。部分标签、链接或表单可能无法恢复，请在另存前核对内容。": [
+    "src/app.mjs"
+  ],
+  "修复并打开副本": [
+    "src/app.mjs"
+  ],
+  "正在修复并检查页面…": [
+    "src/app.mjs"
+  ],
+  "已打开修复副本。请检查内容并另存为新文件。": [
+    "src/app.mjs"
+  ],
+  "原文件中的 JPEG 2000 图像有解码异常，请对照原页核对识别结果": [
+    "src/ocr-ui.mjs"
+  ],
+  "高亮": [
+    "src/comment-sidebar.mjs"
+  ],
+  "图章": [
+    "src/comment-sidebar.mjs"
+  ],
+  "文本框": [
+    "src/comment-sidebar.mjs"
+  ],
+  "多边形": [
+    "src/comment-sidebar.mjs"
+  ],
+  "附件": [
+    "src/comment-sidebar.mjs"
+  ],
+  "调整跳转参数": [
+    "src/app.mjs"
+  ],
+  "设置跳转目标": [
+    "src/app.mjs"
+  ],
+  "清除参数": [
+    "src/app.mjs"
+  ],
+  "调整值": [
+    "src/app.mjs"
+  ],
+  "先核对预览，再应用到书签。页码超出文档范围时，请先调整规则。应用后可撤销。": [
+    "src/app.mjs"
+  ],
+  "保留每个书签的跳转模式。XYZ 依次为水平位置、垂直位置和缩放，FitH 为垂直位置，FitR 依次为左、下、右、上边界。空参数不能相对偏移。": [
+    "src/app.mjs"
+  ],
+  "页码标签预览": [
+    "src/standards-controls.mjs"
+  ],
+  "物理页码与标签预览": [
+    "src/standards-controls.mjs"
+  ],
+  "起始页超出文档页数": [
+    "src/standards-controls.mjs"
+  ],
+  "第一段须从第 1 页开始": [
+    "src/standards-controls.mjs"
+  ],
+  "分段起始页不能重复": [
+    "src/standards-controls.mjs"
+  ],
+  "起始序号应为 1 至 1,000,000 的整数": [
+    "src/standards-controls.mjs"
+  ],
+  "起始序号": [
+    "src/standards-controls.mjs"
+  ],
+  "编号样式": [
+    "src/standards-controls.mjs"
+  ],
+  "从标记生成": [
+    "src/bookmark-panel.mjs"
+  ],
+  "根据高亮、评语、链接或结构标题生成书签。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "转换跳转目标": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留原页面、坐标和缩放。转换时跳过外部链接和后续动作。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "分级编号": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按大纲层级重新编号，或清除标题中的原有编号。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "创建目录页": [
+    "src/bookmark-panel.mjs"
+  ],
+  "生成带跳转链接的目录页，原书签和批注随正文移动。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "标题转链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按书签排页": [
+    "src/bookmark-panel.mjs"
+  ],
+  "每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "打印章节": [
+    "src/bookmark-panel.mjs"
+  ],
+  "在打印预览中检查页码和纸张，或另存为 PDF。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签偏好": [
+    "src/bookmark-panel.mjs"
+  ],
+  "设置书签栏的显示和新增书签的默认外观。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "高亮和文字标记": [
+    "src/bookmark-panel.mjs"
+  ],
+  "页内跳转链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "结构标签中的标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "现有命名目标": [
+    "src/bookmark-panel.mjs"
+  ],
+  "检索词列表": [
+    "src/bookmark-panel.mjs"
+  ],
+  "只处理此层级（0 为全部）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签来源": [
+    "src/bookmark-panel.mjs"
+  ],
+  "追加到末尾": [
+    "src/bookmark-panel.mjs"
+  ],
+  "所选书签之下": [
+    "src/bookmark-panel.mjs"
+  ],
+  "替换全部书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "标记类型": [
+    "src/bookmark-panel.mjs"
+  ],
+  "波浪线": [
+    "src/bookmark-panel.mjs"
+  ],
+  "全部文字标记": [
+    "src/bookmark-panel.mjs"
+  ],
+  "分组方式": [
+    "src/bookmark-panel.mjs"
+  ],
+  "不分组": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按标记颜色": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按页面": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按标记类型": [
+    "src/bookmark-panel.mjs"
+  ],
+  "沿用标记颜色": [
+    "src/bookmark-panel.mjs"
+  ],
+  "包含批注回复": [
+    "src/bookmark-panel.mjs"
+  ],
+  "每行一个检索词": [
+    "src/bookmark-panel.mjs"
+  ],
+  "每页生成首个匹配": [
+    "src/bookmark-panel.mjs"
+  ],
+  "转为命名目标": [
+    "src/bookmark-panel.mjs"
+  ],
+  "转为直接跳转": [
+    "src/bookmark-panel.mjs"
+  ],
+  "移除跳转动作": [
+    "src/bookmark-panel.mjs"
+  ],
+  "名称前缀（可选）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "编号方式": [
+    "src/bookmark-panel.mjs"
+  ],
+  "清除开头编号": [
+    "src/bookmark-panel.mjs"
+  ],
+  "编号后缀": [
+    "src/bookmark-panel.mjs"
+  ],
+  "空格": [
+    "src/bookmark-panel.mjs"
+  ],
+  "句点和空格": [
+    "src/bookmark-panel.mjs"
+  ],
+  "顿号": [
+    "src/bookmark-panel.mjs"
+  ],
+  "短横线": [
+    "src/bookmark-panel.mjs"
+  ],
+  "先移除已有编号": [
+    "src/bookmark-panel.mjs"
+  ],
+  "最多显示层级（0 为全部）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目录标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "插入到此页之前": [
+    "src/bookmark-panel.mjs"
+  ],
+  "正文字号（pt）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留并显示逻辑页码": [
+    "src/bookmark-panel.mjs"
+  ],
+  "显示引导点线": [
+    "src/bookmark-panel.mjs"
+  ],
+  "添加目录书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅匹配整行": [
+    "src/bookmark-panel.mjs"
+  ],
+  "包括目标页上的标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "显示链接下划线": [
+    "src/bookmark-panel.mjs"
+  ],
+  "用于排序的书签层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签及整节": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅书签所在页": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签文字大小": [
+    "src/bookmark-panel.mjs"
+  ],
+  "小 · 11 px": [
+    "src/bookmark-panel.mjs"
+  ],
+  "标准 · 12 px": [
+    "src/bookmark-panel.mjs"
+  ],
+  "中 · 14 px": [
+    "src/bookmark-panel.mjs"
+  ],
+  "大 · 16 px": [
+    "src/bookmark-panel.mjs"
+  ],
+  "新书签默认缩放": [
+    "src/bookmark-panel.mjs"
+  ],
+  "记住当前比例": [
+    "src/bookmark-panel.mjs"
+  ],
+  "长书签标题换行": [
+    "src/bookmark-panel.mjs"
+  ],
+  "高亮当前书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "跳转后隐藏书签栏": [
+    "src/bookmark-panel.mjs"
+  ],
+  "显示逻辑页码": [
+    "src/bookmark-panel.mjs"
+  ],
+  "设定新增书签外观": [
+    "src/bookmark-panel.mjs"
+  ],
+  "默认文字颜色": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签工具": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签已更改，请重新打开工具": [
+    "src/bookmark-panel.mjs"
+  ],
+  "预览前 120 项，应用时处理全部结果": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有符合条件的书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已跳过 {0} 项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "当前范围没有可写入的结果": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已另存副本": [
+    "src/bookmark-panel.mjs"
+  ],
+  "正在分析 {0} / {1}": [
+    "src/bookmark-panel.mjs"
+  ],
+  "未署名": [
+    "src/bookmark-panel.mjs"
+  ],
+  "未设置颜色": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将替换全部书签，应用后可撤销。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已生成 {0} 条书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目录预览": [
+    "src/bookmark-panel.mjs"
+  ],
+  "请预览后应用": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将移除所选范围的所有动作，包括网址和后续动作。可撤销。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已更新 {0} 条书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "打印页码": [
+    "src/bookmark-panel.mjs"
+  ],
+  "同页的 {0} 个额外书签随该页移动。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "页序已匹配或没有可移动的章节": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将移动 {0} 页": [
+    "src/bookmark-panel.mjs"
+  ],
+  "当前范围没有可用的本地跳转书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "有 {0} 种字符缺少字形，请检查目录预览。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目录共 {0} 页，包含 {1} 项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "有 {0} 个标题指向多处，已跳过。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "未找到可添加链接的文字": [
+    "src/bookmark-panel.mjs"
+  ],
+  "新建书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签偏好已更新": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目录": [
+    "src/bookmark-panel.mjs"
+  ],
+  "打开打印预览": [
+    "src/bookmark-panel.mjs"
+  ],
+  "另存副本…": [
+    "src/bookmark-panel.mjs"
+  ],
+  "文本转曲": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "自定义范围": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "转换字体": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "所有可转曲字体": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "包括嵌套图形中的文字": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "将可见文字转换为矢量路径。已转曲文字将无法搜索或作为文字编辑。不可见的 OCR 文字、批注和表单域会保留。": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "转曲前": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "转曲后": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "转曲前后对比": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "可转曲字形 {0} 个": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "显著变化的像素占 {0}%": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "已转换 {0} 页，共 {1} 个字形": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "已保留 {0} 处不可见文字": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "已保留 {0} 处无法可靠转曲的文字": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "跳过 {0} 个嵌套图形": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "此文件含结构标签。转曲后请复核无障碍阅读顺序和替代文字。": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "另有 {0} 页保留原内容": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "暂无预览": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "本页没有可转曲的文字": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "已选择 {0} 页": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "正在转曲并逐页校验…": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "没有可写入副本的转曲结果": [
+    "src/text-outlines-ui.mjs"
+  ],
+  "将本段等比缩至 {0}%，使文字完整显示在原裁剪区域内。原页面和其他对象保持不变，可撤销。": [
+    "src/fit-ink.mjs"
+  ],
+  "将本段移动 {0} pt，使文字完整显示在原裁剪区域内。其他对象保持不变，可撤销。": [
+    "src/fit-ink.mjs"
+  ],
+  "让文字适应原边界": [
+    "src/fit-ink.mjs"
+  ],
+  "适应边界并应用": [
+    "src/fit-ink.mjs"
+  ],
+  "已保留草稿，可调整文字位置后再保存": [
+    "src/fit-ink.mjs"
+  ],
+  "请输入识别文字": [
+    "src/bitmap-text.mjs"
+  ],
+  "核对段落文字": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原页选区": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "替换段落": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "未识别出文字，可对照原图输入。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "有 {0} 处建议核对。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "请核对识别结果。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "替换后可继续编辑或撤销。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "识别本段": [
+    "src/flow-ui.mjs"
+  ],
+  "从原页图像重新识别本段文字，可修正乱码": [
+    "src/flow-ui.mjs"
+  ],
+  "正在识别…": [
+    "src/flow-ui.mjs"
+  ],
+  "段落已更改，请重新识别": [
+    "src/flow-ui.mjs"
+  ],
+  "位图文字，点击识别并核对": [
+    "src/flow-ui.mjs"
+  ],
+  "原字体不可复用，请选择替代字体：": [
+    "src/flow-ui.mjs"
+  ],
+  "应用精排并完成": [
+    "src/flow-ui.mjs"
+  ],
+  "精排预览 · 完成编辑或保存将采用当前精排": [
+    "src/flow-ui.mjs"
+  ],
+  "精排预览 · 点击应用精排以更改原文排版": [
+    "src/flow-ui.mjs"
+  ],
+  "应用范围：已选择的 {0} 个字符": [
+    "src/flow-ui.mjs"
+  ],
+  "新文字超出原 PDF 裁剪边界": [
+    "src/flow-ui.mjs"
+  ],
+  "原文与其他绘制对象交错重叠": [
+    "src/flow-ui.mjs"
+  ],
+  "确认文字层次": [
+    "src/flow-ui.mjs"
+  ],
+  "原来的文字和图形交错绘制。按当前排版应用后，部分文字可能盖住图形。可以撤销这次调整。": [
+    "src/flow-ui.mjs"
+  ],
+  "保留当前排版": [
+    "src/flow-ui.mjs"
+  ],
+  "在 PDF": [
+    "src/index.html"
+  ],
+  "阅读器中默认展开": [
+    "src/index.html"
+  ],
+  "坐标使用 PDF 原生单位 pt，原点通常在左下角。留空表示": [
+    "src/index.html"
+  ],
+  "null，继承阅读器当前值。": [
+    "src/index.html"
+  ],
+  "无动作": [
+    "src/index.html"
+  ],
+  "例如：CONFIDENTIAL-\\d+": [
+    "src/standards-controls.mjs"
+  ],
+  "例如：已脱敏 / REDACTED": [
+    "src/standards-controls.mjs"
+  ],
+  "在副本中移除命中区域的文字、图像像素和矢量内容。保存后会复查匹配项，请在分享前检查副本。": [
+    "src/standards-controls.mjs"
+  ],
+  "所选表单和批注将变成固定页面内容，无法再交互编辑。原文件不受影响。": [
+    "src/standards-controls.mjs"
+  ],
+  "文档共 {0} 页。可为前言、正文和附录分别设置页码标签。": [
+    "src/standards-controls.mjs"
+  ],
+  "设置打开 PDF 时的布局、侧栏、阅读方向和起始页。": [
+    "src/standards-controls.mjs"
+  ],
+  "管理嵌入附件和 PDF 2.0 关联文件（/AF）。可提取文件，或在副本中添加、移除文件。": [
+    "src/standards-controls.mjs"
+  ],
+  "检查签名字段、证书主体及 ByteRange 范围。此处不验证证书信任或签名真伪。": [
+    "src/standards-controls.mjs"
+  ],
+  "已保存": [
+    "src/standards-controls.mjs"
+  ],
+  "已取消": [
+    "src/standards-controls.mjs"
+  ],
+  "已擦除 {0} 处内容，涉及 {1} 页": [
+    "src/standards-controls.mjs"
+  ],
+  "已清理隐藏元数据": [
+    "src/standards-controls.mjs"
+  ],
+  "未发现匹配残留": [
+    "src/standards-controls.mjs"
+  ],
+  "发现 {0} 处可能残留": [
+    "src/standards-controls.mjs"
+  ],
+  "预览命中 {0} 处，涉及 {1} 页": [
+    "src/standards-controls.mjs"
+  ],
+  "已拼合 {0} 个表单控件、{1} 条批注（共 {2} 页）。": [
+    "src/standards-controls.mjs"
+  ],
+  "起始物理页": [
+    "src/standards-controls.mjs"
+  ],
+  "阿拉伯数字 (1, 2, 3)": [
+    "src/standards-controls.mjs"
+  ],
+  "小写罗马 (i, ii, iii)": [
+    "src/standards-controls.mjs"
+  ],
+  "大写罗马 (I, II, III)": [
+    "src/standards-controls.mjs"
+  ],
+  "大写字母 (A, B, C)": [
+    "src/standards-controls.mjs"
+  ],
+  "小写字母 (a, b, c)": [
+    "src/standards-controls.mjs"
+  ],
+  "仅前缀（无数字）": [
+    "src/standards-controls.mjs"
+  ],
+  "前缀（如 A-）": [
+    "src/standards-controls.mjs"
+  ],
+  "标签前缀": [
+    "src/standards-controls.mjs"
+  ],
+  "跟随阅读器默认": [
+    "src/standards-controls.mjs"
+  ],
+  "连续单页": [
+    "src/standards-controls.mjs"
+  ],
+  "双页连续（封面居左）": [
+    "src/standards-controls.mjs"
+  ],
+  "双页连续（封面居右）": [
+    "src/standards-controls.mjs"
+  ],
+  "双页对开（封面居左）": [
+    "src/standards-controls.mjs"
+  ],
+  "双页对开（封面居右）": [
+    "src/standards-controls.mjs"
+  ],
+  "打开时侧栏": [
+    "src/standards-controls.mjs"
+  ],
+  "仅显示页面": [
+    "src/standards-controls.mjs"
+  ],
+  "显示书签大纲": [
+    "src/standards-controls.mjs"
+  ],
+  "显示页面缩略图": [
+    "src/standards-controls.mjs"
+  ],
+  "显示图层面板": [
+    "src/standards-controls.mjs"
+  ],
+  "显示附件面板": [
+    "src/standards-controls.mjs"
+  ],
+  "全屏演示": [
+    "src/standards-controls.mjs"
+  ],
+  "从左到右 (L2R)": [
+    "src/standards-controls.mjs"
+  ],
+  "从右到左 / 古籍竖排 (R2L)": [
+    "src/standards-controls.mjs"
+  ],
+  "打印缩放": [
+    "src/standards-controls.mjs"
+  ],
+  "默认": [
+    "src/standards-controls.mjs"
+  ],
+  "应用默认": [
+    "src/standards-controls.mjs"
+  ],
+  "原始比例（不缩放）": [
+    "src/standards-controls.mjs"
+  ],
+  "默认打开页码（留空不指定）": [
+    "src/standards-controls.mjs"
+  ],
+  "窗口标题显示文档标题（DisplayDocTitle）": [
+    "src/standards-controls.mjs"
+  ],
+  "窗口适配首页大小（FitWindow）": [
+    "src/standards-controls.mjs"
+  ],
+  "窗口居中显示（CenterWindow）": [
+    "src/standards-controls.mjs"
+  ],
+  "打开时隐藏工具栏（HideToolbar）": [
+    "src/standards-controls.mjs"
+  ],
+  "打开时隐藏菜单栏（HideMenubar）": [
+    "src/standards-controls.mjs"
+  ],
+  "共 {0} 个嵌入 / 关联附件": [
+    "src/standards-controls.mjs"
+  ],
+  "当前文档没有嵌入附件。": [
+    "src/standards-controls.mjs"
+  ],
+  "整个文档": [
+    "src/standards-controls.mjs"
+  ],
+  "图形对象": [
+    "src/standards-controls.mjs"
+  ],
+  "标记内容": [
+    "src/standards-controls.mjs"
+  ],
+  "结构元素": [
+    "src/standards-controls.mjs"
+  ],
+  "文档部件": [
+    "src/standards-controls.mjs"
+  ],
+  "大小未知": [
+    "src/standards-controls.mjs"
+  ],
+  "附件用途": [
+    "src/standards-controls.mjs"
+  ],
+  "Supplement · 补充材料": [
+    "src/standards-controls.mjs"
+  ],
+  "Source · 源文件": [
+    "src/standards-controls.mjs"
+  ],
+  "Data · 数据表": [
+    "src/standards-controls.mjs"
+  ],
+  "Alternative · 替代格式": [
+    "src/standards-controls.mjs"
+  ],
+  "FormData · 表单数据": [
+    "src/standards-controls.mjs"
+  ],
+  "Schema · 数据架构": [
+    "src/standards-controls.mjs"
+  ],
+  "Unspecified · 未指定": [
+    "src/standards-controls.mjs"
+  ],
+  "关联位置": [
+    "src/standards-controls.mjs"
+  ],
+  "指定页面": [
+    "src/standards-controls.mjs"
+  ],
+  "仅作为普通附件": [
+    "src/standards-controls.mjs"
+  ],
+  "关联页码": [
+    "src/standards-controls.mjs"
+  ],
+  "例如：原始 Excel 数据源": [
+    "src/standards-controls.mjs"
+  ],
+  "请先选择要嵌入的文件": [
+    "src/standards-controls.mjs"
+  ],
+  "单个附件最大 64 MB": [
+    "src/standards-controls.mjs"
+  ],
+  "共 {0} 条批注": [
+    "src/standards-controls.mjs"
+  ],
+  "没有匹配的批注。": [
+    "src/standards-controls.mjs"
+  ],
+  "状态 {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "当前文档不包含数字签名字段。": [
+    "src/standards-controls.mjs"
+  ],
+  "已签名": [
+    "src/standards-controls.mjs"
+  ],
+  "未签署占位字段": [
+    "src/standards-controls.mjs"
+  ],
+  "格式 {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "签署时间 {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "原因 {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "地点 {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "证书 CN {0}": [
+    "src/standards-controls.mjs"
+  ],
+  "ByteRange 覆盖全文且结构有效": [
+    "src/standards-controls.mjs"
+  ],
+  "ByteRange 覆盖全文（结构需复核）": [
+    "src/standards-controls.mjs"
+  ],
+  "签名后存在 {0} 增量追加内容": [
+    "src/standards-controls.mjs"
+  ],
+  "缺少 ByteRange": [
+    "src/standards-controls.mjs"
+  ],
+  "验证了签名字典结构、证书主体与 ByteRange 文件覆盖范围；完整信任链与吊销状态验证需由受信任 CA 证书库完成。": [
+    "src/standards-controls.mjs"
+  ],
+  "正文已变化，请重新读取段落": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "段落内找不到指定原文，请按原文核对空格和标点": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "原文在这段中出现多次，请指定 occurrence 或提供更长的原文": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "原文出现序号无效": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "请提供不同的原文和替换文字，每项最多 1600 个字符": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "同一批修改的原文范围有重叠": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "删除整段请使用页面编辑": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "请先打开普通 PDF 文档": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "段落参数无效": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "文档正在处理": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "请先完成当前页面编辑": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "一次可替换 1 至 12 处正文": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "替换文字参数无效": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "一次替换的文字过多，请分批处理": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "段落筛选条件无效": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "段落分页范围无效": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "用户取消操作": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "找不到对应段落，请重新读取段落": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "排版未能覆盖完整文字，请检查字体和输入内容": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "段落与其他内容修改重叠，请重新读取段落": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "新文字超出段落或页面，请缩短文字或在页面编辑中调整文本框": [
+    "src/ai-paragraphs.mjs"
+  ],
+  "文档已更新，请重新读取批注后再应用": [
+    "src/ai-review.mjs"
+  ],
+  "批注需要 1 至 1600 个字符": [
+    "src/ai-review.mjs"
+  ],
+  "批注参数无效": [
+    "src/ai-review.mjs"
+  ],
+  "找不到这条批注，请刷新列表": [
+    "src/ai-review.mjs"
+  ],
+  "每次请添加 1 至 20 条批注": [
+    "src/ai-review.mjs"
+  ],
+  "回复跟随原批注，不需要另设页码或位置": [
+    "src/ai-review.mjs"
+  ],
+  "添加批注和回复": [
+    "src/ai-review.mjs"
+  ],
+  "每次可读取 1 至 100 条批注": [
+    "src/ai-review.mjs"
+  ],
+  "批注筛选条件无效": [
+    "src/ai-review.mjs"
+  ],
+  "读取批注": [
+    "src/ai-review.mjs"
+  ],
+  "批注列表位置无效": [
+    "src/ai-review.mjs"
+  ],
+  "多级规则": [
+    "src/app.mjs"
+  ],
+  "书签统计与质量": [
+    "src/app.mjs"
+  ],
+  "按标题校准": [
+    "src/app.mjs"
+  ],
+  "每 N 页生成": [
+    "src/app.mjs"
+  ],
+  "查找重复": [
+    "src/app.mjs"
+  ],
+  "离线 OCR": [
+    "src/app.mjs"
+  ],
+  "页面编辑 · 文字识别": [
+    "src/app.mjs"
+  ],
+  "源文件声明了归档标准。修改可能影响合规性，点击验证当前文档。": [
+    "src/app.mjs"
+  ],
+  "请为副本选择不同的文件名或位置": [
+    "src/app.mjs"
+  ],
+  "文件已被其他程序更改，请另存副本": [
+    "src/app.mjs"
+  ],
+  "磁盘空间不足，请将副本保存到其他磁盘": [
+    "src/app.mjs"
+  ],
+  "无法写入原位置，请另存副本": [
+    "src/app.mjs"
+  ],
+  "未写入文件，当前修改仍保留在文档中": [
+    "src/app.mjs"
+  ],
+  "正在保存副本…": [
+    "src/app.mjs"
+  ],
+  "命名目标": [
+    "src/app.mjs"
+  ],
+  "仅作为分组标题": [
+    "src/app.mjs"
+  ],
+  "书签工具…": [
+    "src/app.mjs"
+  ],
+  "打印所在页…": [
+    "src/app.mjs"
+  ],
+  "打印整节…": [
+    "src/app.mjs"
+  ],
+  "沿用所选书签外观": [
+    "src/app.mjs"
+  ],
+  "已添加高亮批注（可撤销）": [
+    "src/app.mjs"
+  ],
+  "已添加下划线批注（可撤销）": [
+    "src/app.mjs"
+  ],
+  "已添加删除线批注（可撤销）": [
+    "src/app.mjs"
+  ],
+  "落点预览 · 第 {0} 页": [
+    "src/app.mjs"
+  ],
+  "已停用": [
+    "src/app.mjs"
+  ],
+  "完整匹配": [
+    "src/app.mjs"
+  ],
+  "第 1 组": [
+    "src/app.mjs"
+  ],
+  "第 2 组": [
+    "src/app.mjs"
+  ],
+  "副本": [
+    "src/app.mjs"
+  ],
+  "1.1 编号": [
+    "src/app.mjs"
+  ],
+  "1. 数字": [
+    "src/app.mjs"
+  ],
+  "附录": [
+    "src/app.mjs"
+  ],
+  "{0} 个冲突": [
+    "src/app.mjs"
+  ],
+  "{0} 个缺少上一级": [
+    "src/app.mjs"
+  ],
+  "{0} 行未匹配，展开下方“未生成的行与原因”查看": [
+    "src/app.mjs"
+  ],
+  "正在读取第 {0} 页文字 · 已得 {1} 行": [
+    "src/app.mjs"
+  ],
+  "跳过 {0} 项外部或未解析目标": [
+    "src/app.mjs"
+  ],
+  "请先打开文档": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "扫描转换请分批选择，每批最多 10 页。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "已本地识别 {0} 页扫描件；{1} 个文本块需复核，OCR 置信度不等于准确率。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "AI 复核超过本批次时间预算，请减少页码范围后重试。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "AI 未返回结构报告": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "修改标题、作者、生成程序等属性；已有字段会保留。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "优化 PDF 的加载顺序，让支持的阅读器更快显示首页。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "选择无损优化或按用途调整图片分辨率与质量。文字与矢量保持可编辑。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "使用 AES-256 加密。所有者密码控制文档权限；打开密码可选。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "导出可搜索文字；扫描页请先执行 OCR。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "导出 Word…": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "导出 Excel…": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "预览完成：共命中 {0} 处": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "关键词": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "创建日期": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "修改日期": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "未发现可填写字段。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "本地转换 · 无需 Office": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "AI 辅助复核结构": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "直接生成 DOCX / XLSX，无需安装 Word、Excel 或 LibreOffice。可选 AI 复核会发送所选页文字和坐标到您配置的服务。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "筛选工具…": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "筛选文档工具": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "单次最多 100 页": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "体积减少 {0}% · 已优化 {1} 张图片": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "所列预检项通过 · 非完整合规验证": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "预检发现问题": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "验证通过": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "未通过": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "原文字符覆盖：{0}%": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "是": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "否": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "常用": [
+    "src/ribbon.mjs"
+  ],
+  "图像": [
+    "src/ribbon.mjs"
+  ],
+  "矢量": [
+    "src/ribbon.mjs"
+  ],
+  "智能目录": [
+    "src/ribbon.mjs"
+  ],
+  "每 N 页": [
+    "src/ribbon.mjs"
+  ],
+  "排序": [
+    "src/ribbon.mjs"
+  ],
+  "检查": [
+    "src/ribbon.mjs"
+  ],
+  "校准页码": [
+    "src/ribbon.mjs"
+  ],
+  "导入导出": [
+    "src/ribbon.mjs"
+  ],
+  "比较页面": [
+    "src/ribbon.mjs"
+  ],
+  "先预览要遮盖的区域，再生成脱敏副本。原文档保持不变。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "查看各次签名覆盖的文档范围，识别签名后追加的内容。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "将表单或批注的可见外观写入页面。拼合后，这些项目在副本中将失去交互功能。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "没有符合条件的工具，请换个关键词。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。": [
+    "src/../native/content.py"
+  ],
+  "表格边界不确定，按文档中的段落标签编辑": [
+    "src/flow-page-model.mjs"
+  ],
+  "根据本机字体的字形推测了拉丁文字，请在应用前核对字符。": [
+    "src/../native/symbolic_text.py"
+  ],
+  "无法完整核对损坏文档的页面，已保留原文件": [
+    "src/../native/qpdf_tools.py"
+  ],
+  "修复前后的文档信息或页面内容不一致，已保留原文件": [
+    "src/../native/qpdf_tools.py"
+  ],
+  "修复副本必须另存到其他位置": [
+    "src/../native/qpdf_tools.py"
+  ],
+  "字符待核对 · 查看": [
+    "src/flow-ui.mjs"
   ]
 }

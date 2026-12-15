@@ -1,5 +1,7 @@
 // ISO 32000-2:2020 commercial tools UI for Document Tools dialog.
 // All document-derived values are written via textContent/DOM APIs, never HTML interpolation.
+import { pageLabelPreview } from "./page-labels.mjs";
+import { t } from "./i18n.mjs";
 import { fromBase64 } from "./portable-state.mjs";
 import { pageRange } from "./generation.mjs";
 
@@ -49,7 +51,7 @@ export function standardsFields(action, container, { pageCount = 1 } = {}) {
       '<label class="dt-check"><input type="checkbox" data-key="redact-sanitize"><span>同时清理元数据、XMP、脚本与嵌入缩略图</span></label>' +
       '</div>' +
       '<div class="dt-inline-actions"><button type="button" data-redact-preview>预览命中项</button></div>' +
-      '<p class="hint">按 ISO 32000-2 §12.5.6.23 彻底擦除遮盖区域内的底层文字、图像像素与矢量路径，并在保存后校验残留。原文件不受影响。</p>';
+      '<p class="hint">在副本中移除命中区域的文字、图像像素和矢量内容。保存后会复查匹配项，请在分享前检查副本。</p>';
   }
   if (action === "flatten") {
     container.innerHTML =
@@ -57,7 +59,7 @@ export function standardsFields(action, container, { pageCount = 1 } = {}) {
       '<label class="dt-check"><input type="checkbox" data-key="flatten-forms" checked><span>拼合交互表单字段（固化填写内容与外观）</span></label>' +
       '<label class="dt-check"><input type="checkbox" data-key="flatten-annotations" checked><span>拼合批注与标记（转为静态页面内容）</span></label>' +
       '</div>' +
-      '<p class="hint">拼合后表单与批注将不可再编辑，但可在所有阅读器与打印设备上保持完全一致的视觉呈现。</p>';
+      '<p class="hint">所选表单和批注将变成固定页面内容，无法再交互编辑。原文件不受影响。</p>';
   }
   if (action === "annotations-report") {
     container.innerHTML =
@@ -69,25 +71,25 @@ export function standardsFields(action, container, { pageCount = 1 } = {}) {
   if (action === "page-labels") {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = `文档共 ${pageCount} 页。点击「读取信息」加载或编辑逻辑页码分段（如前言 i, ii, iii，正文 1, 2, 3，附录 A-1）。`;
+    hint.textContent = t("文档共 {0} 页。可为前言、正文和附录分别设置页码标签。", [pageCount]);
     container.append(hint);
   }
   if (action === "viewer-preferences") {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "点击「读取信息」查看并设置 PDF 打开时的默认布局、侧栏模式、阅读方向与起始页。";
+    hint.textContent = t("设置打开 PDF 时的布局、侧栏、阅读方向和起始页。");
     container.append(hint);
   }
   if (action === "attachments") {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "点击「读取信息」查看文档内嵌附件与 PDF 2.0 关联文件（/AF），支持提取、添加与移除。";
+    hint.textContent = t("管理嵌入附件和 PDF 2.0 关联文件（/AF）。可提取文件，或在副本中添加、移除文件。");
     container.append(hint);
   }
   if (action === "signatures") {
     const hint = document.createElement("p");
     hint.className = "hint";
-    hint.textContent = "点击「读取信息」检查数字签名字典、证书主体与 ByteRange 全文覆盖范围。";
+    hint.textContent = t("检查签名字段、证书主体及 ByteRange 范围。此处不验证证书信任或签名真伪。");
     container.append(hint);
   }
 }
@@ -138,7 +140,7 @@ export async function standardsOptions(action, container, { pageCount = 1 } = {}
   return null;
 }
 
-export function standardsResult(action, result, container, { run, writeFile, goPage, closeDialog, docName = "document.pdf" }) {
+export function standardsResult(action, result, container, { run, writeFile, goPage, closeDialog, docName = "document.pdf", feedback, currentPage = 1 }) {
   const text = (tag, value, cls = "") => {
     const el = document.createElement(tag);
     el.textContent = value;
@@ -149,19 +151,24 @@ export function standardsResult(action, result, container, { run, writeFile, goP
     const b = document.createElement("button");
     b.type = "button";
     if (primary) b.className = "primary";
-    b.textContent = label;
+    b.textContent = t(label);
     b.onclick = async () => {
       b.disabled = true;
-      const orig = label;
+      b.setAttribute("aria-busy", "true");
+      feedback?.(t("正在处理…"));
+      const orig = t(label);
       try {
         const r = await work();
-        if (r && "saved" in r) b.textContent = r.saved ? "已保存" : "已取消";
-        else if (r && typeof r === "string") b.textContent = r;
-        else b.textContent = orig;
+        const msg = typeof r === "string" ? r
+          : r && "saved" in r ? t(r.saved ? "已保存" : "已取消") : orig;
+        if (feedback) feedback(msg);
+        else b.textContent = msg;
       } catch (e) {
-        b.textContent = e.message;
+        if (feedback) feedback(e.message);
+        else b.textContent = e.message;
       } finally {
-        b.disabled = false;
+        b.removeAttribute("aria-busy");
+        b.disabled = b.dataset.invalid === "true";
       }
     };
     return b;
@@ -169,15 +176,18 @@ export function standardsResult(action, result, container, { run, writeFile, goP
 
   if (action === "redact" && ("redactedCount" in result || "totalMatches" in result)) {
     const summary = "redactedCount" in result
-      ? `已永久擦除 ${result.redactedCount} 处内容（涉及 ${result.pagesAffected} 页）${result.sanitized ? "，并已清理隐藏元数据" : ""} · 残留校验：${result.verified ? "通过（0 残留）" : `发现 ${result.residualMatches} 处可能残留`}`
-      : `预览命中 ${result.totalMatches} 处（涉及 ${result.pagesAffected} 页）`;
+      ? [t("已擦除 {0} 处内容，涉及 {1} 页", [result.redactedCount,result.pagesAffected]),
+         result.sanitized && t("已清理隐藏元数据"),
+         result.verified ? t("未发现匹配残留") : t("发现 {0} 处可能残留", [result.residualMatches])]
+         .filter(Boolean).join(" · ")
+      : t("预览命中 {0} 处，涉及 {1} 页", [result.totalMatches,result.pagesAffected]);
     container.append(text("p", summary, "conversion-report"));
     if (Array.isArray(result.samples) && result.samples.length) {
       const ul = document.createElement("ul");
       ul.className = "dt-list";
       for (const s of result.samples.slice(0, 60)) {
         const li = document.createElement("li");
-        li.textContent = `第 ${s.page} 页 · [${s.source}] ${s.text}`;
+        li.textContent = t("第 {0} 页", [s.page]) + ` · [${s.source}] ${s.text}`;
         ul.append(li);
       }
       container.append(ul);
@@ -188,7 +198,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
     container.append(
       text(
         "p",
-        `已拼合 ${result.flattenedForms} 个表单控件、${result.flattenedAnnotations} 条批注（共 ${result.pages} 页）。`,
+        t("已拼合 {0} 个表单控件、{1} 条批注（共 {2} 页）。", [result.flattenedForms, result.flattenedAnnotations, result.pages]),
         "conversion-report",
       ),
     );
@@ -200,26 +210,62 @@ export function standardsResult(action, result, container, { run, writeFile, goP
       : [{ startPage: 1, style: "D", prefix: "", start: 1 }];
     const list = document.createElement("div");
     list.className = "dt-ranges";
-    const preview = text("p", "", "hint");
-    const syncPreview = () => {
-      preview.textContent = "当前前 12 页标签预览：" + (result.preview || []).slice(0, 12).join("，");
+    const preview = text("div", "", "dt-label-preview");
+    preview.setAttribute("role", "status");
+    preview.setAttribute("aria-label", t("页码标签预览"));
+    const hint = text("p", "", "hint dt-label-error");
+    const pages = result.pages || 1;
+    const addBtn = text("button", t("添加分段"));
+    addBtn.type = "button";
+    const saveBtn = opBtn("保存页码标签副本…", () => run({
+      action: "page-labels", options: { operation: "set", ranges },
+    }), true);
+    const syncPreview = (active = ranges[0]) => {
+      const starts = new Set(ranges.map((r) => r.startPage));
+      const badPage = ranges.some((r) => !Number.isSafeInteger(r.startPage) || r.startPage < 1 || r.startPage > pages);
+      const badIndex = ranges.some((r) => r.style && (!Number.isSafeInteger(r.start) || r.start < 1 || r.start > 1000000));
+      const error = badPage ? "起始页超出文档页数"
+        : !starts.has(1) ? "第一段须从第 1 页开始"
+        : starts.size < ranges.length ? "分段起始页不能重复"
+        : badIndex ? "起始序号应为 1 至 1,000,000 的整数" : "";
+      addBtn.disabled = starts.size >= pages || ranges.length >= 500;
+      saveBtn.dataset.invalid = String(!!error);
+      saveBtn.disabled = !!error || saveBtn.hasAttribute("aria-busy");
+      hint.textContent = t(error);
+      hint.hidden = !error;
+      preview.replaceChildren();
+      if (error) return;
+      const anchor = Math.max(1, active.startPage - 1);
+      for (const { page, label } of pageLabelPreview(ranges, pages, anchor)) {
+        const cell = text("div", "");
+        if (page === active.startPage) cell.className = "is-start";
+        const value = text("bdi", label.slice(0, 160) || "—");
+        value.translate = false;
+        value.title = label;
+        cell.append(text("small", String(page)), value);
+        preview.append(cell);
+      }
     };
-    syncPreview();
-    const renderRanges = () => {
+    const renderRanges = (active = ranges[0]) => {
       list.replaceChildren();
       ranges.forEach((r, idx) => {
         const row = document.createElement("div");
         row.className = "structure-row dt-range-row";
+        const field = (name, control) => {
+          const label = document.createElement("label");
+          label.append(text("span", t(name)), control);
+          row.append(label);
+        };
         const sp = document.createElement("input");
         sp.type = "number";
         sp.min = 1;
         sp.max = result.pages || 100000;
         sp.value = String(r.startPage);
-        sp.setAttribute("aria-label", "起始物理页");
-        sp.oninput = () => (r.startPage = Math.max(1, Number(sp.value) || 1));
+        sp.setAttribute("aria-label", t("起始物理页"));
+        sp.oninput = () => { r.startPage = sp.valueAsNumber; syncPreview(r); };
 
         const st = document.createElement("select");
-        st.setAttribute("aria-label", "编号样式");
+        st.setAttribute("aria-label", t("编号样式"));
         for (const [val, lbl] of [
           ["D", "阿拉伯数字 (1, 2, 3)"],
           ["r", "小写罗马 (i, ii, iii)"],
@@ -228,54 +274,71 @@ export function standardsResult(action, result, container, { run, writeFile, goP
           ["a", "小写字母 (a, b, c)"],
           ["", "仅前缀（无数字）"],
         ]) {
-          st.add(new Option(lbl, val));
+          st.add(new Option(t(lbl), val));
         }
         st.value = r.style ?? "D";
-        st.onchange = () => (r.style = st.value);
+        st.onchange = () => {
+          r.style = st.value;
+          start.disabled = !r.style;
+          if (!r.style && !(Number.isInteger(r.start) && r.start > 0 && r.start <= 1000000)) start.value = String(r.start = 1);
+          syncPreview(r);
+        };
 
         const pref = document.createElement("input");
         pref.type = "text";
         pref.value = r.prefix || "";
-        pref.placeholder = "前缀（如 A-）";
-        pref.setAttribute("aria-label", "标签前缀");
-        pref.oninput = () => (r.prefix = pref.value);
+        pref.placeholder = t("前缀（如 A-）");
+        pref.setAttribute("aria-label", t("标签前缀"));
+        pref.maxLength = 64;
+        pref.oninput = () => { r.prefix = pref.value; syncPreview(r); };
 
         const start = document.createElement("input");
         start.type = "number";
         start.min = 1;
         start.value = String(r.start || 1);
-        start.setAttribute("aria-label", "起始序号");
-        start.oninput = () => (r.start = Math.max(1, Number(start.value) || 1));
+        start.setAttribute("aria-label", t("起始序号"));
+        start.max = 1000000;
+        start.disabled = !r.style;
+        start.required = true;
+        start.oninput = () => { r.start = start.valueAsNumber; syncPreview(r); };
 
         const del = document.createElement("button");
         del.type = "button";
-        del.textContent = "删除";
-        del.disabled = ranges.length <= 1;
+        del.textContent = t("删除");
+        del.disabled = idx === 0;
+        row.addEventListener("focusin", () => syncPreview(r));
         del.onclick = () => {
           ranges.splice(idx, 1);
           renderRanges();
         };
-        row.append(sp, st, pref, start, del);
+        field("起始页", sp);
+        field("编号样式", st);
+        field("前缀", pref);
+        field("起始序号", start);
+        row.append(del);
         list.append(row);
       });
+      syncPreview(active);
     };
-    renderRanges();
     const bar = document.createElement("div");
     bar.className = "dt-inline-actions";
-    const addBtn = document.createElement("button");
-    addBtn.type = "button";
-    addBtn.textContent = "添加分段";
     addBtn.onclick = () => {
-      const next = Math.min(result.pages || 1, (ranges.at(-1)?.startPage || 1) + 1);
-      ranges.push({ startPage: next, style: "D", prefix: "", start: 1 });
-      renderRanges();
+      const used = new Set(ranges.map((r) => r.startPage));
+      let next = Math.max(...used) + 1;
+      if (next > pages || !Number.isSafeInteger(next)) next = 1;
+      while (used.has(next) && next <= pages) next++;
+      if (next > pages) return;
+      const added = { startPage: next, style: "D", prefix: "", start: 1 };
+      ranges.push(added);
+      renderRanges(added);
+      list.lastElementChild.querySelector("input").select();
     };
     bar.append(
-      addBtn,
-      opBtn("保存页码标签副本…", () => run({ action: "page-labels", options: { operation: "set", ranges } }), true),
+      addBtn, saveBtn,
       opBtn("清除自定义页码标签…", () => run({ action: "page-labels", options: { operation: "set", ranges: [] } })),
     );
-    container.append(preview, list, bar);
+    renderRanges();
+    container.append(text("p", t("物理页码与标签预览"), "hint"), preview, hint, list, bar);
   }
 
   if (action === "viewer-preferences" && "direction" in result) {
@@ -283,10 +346,10 @@ export function standardsResult(action, result, container, { run, writeFile, goP
     grid.className = "form-grid";
     const addSelect = (label, key, options, value) => {
       const l = document.createElement("label");
-      l.textContent = label;
+      l.textContent = t(label);
       const sel = document.createElement("select");
       sel.dataset.vpKey = key;
-      for (const [v, t] of options) sel.add(new Option(t, v));
+      for (const [v, title] of options) sel.add(new Option(t(title), v));
       sel.value = value || "";
       l.append(sel);
       grid.append(l);
@@ -321,7 +384,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
     ], result.printScaling);
 
     const openLabel = document.createElement("label");
-    openLabel.textContent = "默认打开页码（留空不指定）";
+    openLabel.textContent = t("默认打开页码（留空不指定）");
     const openInput = document.createElement("input");
     openInput.type = "number";
     openInput.min = 1;
@@ -347,7 +410,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
       inp.dataset.vpKey = key;
       inp.checked = !!result[key];
       const sp = document.createElement("span");
-      sp.textContent = label;
+      sp.textContent = t(label);
       l.append(inp, sp);
       checks.append(l);
     }
@@ -370,21 +433,29 @@ export function standardsResult(action, result, container, { run, writeFile, goP
 
   if (action === "attachments" && Array.isArray(result.attachments)) {
     const items = result.attachments;
-    container.append(text("p", items.length ? `共 ${items.length} 个嵌入 / 关联附件` : "当前文档没有嵌入附件。", "hint"));
+    container.append(text("p", items.length ? t("共 {0} 个嵌入 / 关联附件", [items.length]) : t("当前文档没有嵌入附件。"), "hint"));
     if (items.length) {
       const ul = document.createElement("ul");
       ul.className = "dt-list";
       for (const it of items) {
         const li = document.createElement("li");
         li.className = "dt-att-row";
+        const labels = {
+          af:t("整个文档"), page:t("页面"), "annotation-af":t("批注"),
+          xobject:t("图形对象"), content:t("标记内容"), structure:t("结构元素"), dpart:t("文档部件"),
+        };
+        const links = (it.locations || []).map(link =>
+          [labels[link.source], link.page].filter(Boolean).join(" "));
+        if (it.source === "annotation") links.push(t("批注") + " · " + it.page);
         const meta = [
-          formatBytes(it.size),
+          it.size == null ? t("大小未知") : formatBytes(it.size),
           it.mimeType,
-          it.relationship ? `AF:${it.relationship}` : "",
-          it.page ? `第 ${it.page} 页批注` : "",
+          it.relationship || "",
+          links.join(", "),
           it.description || "",
         ].filter(Boolean).join(" · ");
         const info = document.createElement("div");
+        info.translate = false;
         info.append(text("strong", it.filename), text("small", meta));
         const acts = document.createElement("div");
         acts.className = "dt-inline-actions";
@@ -393,7 +464,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
             const res = await run({ action: "attachments", options: { operation: "extract", id: it.id }, filename: it.filename });
             return res;
           }),
-          opBtn("移除并另存…", () => run({ action: "attachments", options: { operation: "remove", id: it.id, name: it.name } })),
+          opBtn("移除并另存…", () => run({ action: "attachments", options: { operation: "remove", id: it.id } })),
         );
         li.append(info, acts);
         ul.append(li);
@@ -406,13 +477,13 @@ export function standardsResult(action, result, container, { run, writeFile, goP
     const addBox = document.createElement("div");
     addBox.className = "form-grid dt-add-attachment";
     const fileLabel = document.createElement("label");
-    fileLabel.textContent = "添加新附件（≤ 64 MB）";
+    fileLabel.textContent = t("添加新附件（≤ 64 MB）");
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileLabel.append(fileInput);
 
     const relLabel = document.createElement("label");
-    relLabel.textContent = "PDF 2.0 关联关系 (/AFRelationship)";
+    relLabel.textContent = t("附件用途");
     const relSel = document.createElement("select");
     for (const [v, lbl] of [
       ["Supplement", "Supplement · 补充材料"],
@@ -420,23 +491,47 @@ export function standardsResult(action, result, container, { run, writeFile, goP
       ["Data", "Data · 数据表"],
       ["Alternative", "Alternative · 替代格式"],
       ["FormData", "FormData · 表单数据"],
+      ["Schema", "Schema · 数据架构"],
       ["Unspecified", "Unspecified · 未指定"],
-    ]) relSel.add(new Option(lbl, v));
+    ]) relSel.add(new Option(t(lbl), v));
     relLabel.append(relSel);
 
+    const location = text("label", t("关联位置"));
+    const target = document.createElement("select");
+    target.dataset.afTarget = "";
+    target.add(new Option(t("整个文档"),"document"));
+    target.add(new Option(t("指定页面"),"page"));
+    if (!result.associationRequired) target.add(new Option(t("仅作为普通附件"),"none"));
+    location.append(target);
+    const pageLabel = text("label", t("关联页码"));
+    const page = document.createElement("input");
+    page.type = "number";
+    page.min = 1;
+    page.max = result.pages;
+    page.value = String(Math.min(result.pages, Math.max(1, currentPage)));
+    page.required = true;
+    page.disabled = true;
+    target.onchange = () => {
+      page.disabled = target.value !== "page";
+      relSel.disabled = target.value === "none";
+      if (!page.disabled) page.select();
+    };
+    pageLabel.append(page);
+
     const descLabel = document.createElement("label");
-    descLabel.textContent = "附件说明（可选）";
+    descLabel.textContent = t("附件说明（可选）");
     const descInput = document.createElement("input");
     descInput.type = "text";
-    descInput.placeholder = "例如：原始 Excel 数据源";
+    descInput.placeholder = t("例如：原始 Excel 数据源");
     descLabel.append(descInput);
-    addBox.append(fileLabel, relLabel, descLabel);
-    container.append(
-      addBox,
-      opBtn("嵌入附件并另存副本…", async () => {
+    addBox.append(fileLabel, relLabel, location, pageLabel, descLabel);
+    const embed = opBtn("嵌入附件并另存副本…", async () => {
         const f = fileInput.files?.[0];
-        if (!f) throw Error("请先选择要嵌入的文件");
-        if (f.size > 64 * 1024 * 1024) throw Error("单个附件最大 64 MB");
+        if (!f) throw Error(t("请先选择要嵌入的文件"));
+        if (!page.reportValidity()) return;
+        if (f.size > 64 * 1024 * 1024) throw Error(t("单个附件最大 64 MB"));
+        const selection = { associate:target.value !== "none", page:page.disabled ? undefined : page.valueAsNumber,
+          relationship:relSel.value, description:descInput.value.trim() };
         const bytes = new Uint8Array(await f.arrayBuffer());
         return run({
           action: "attachments",
@@ -444,26 +539,30 @@ export function standardsResult(action, result, container, { run, writeFile, goP
             operation: "add",
             filename: f.name,
             mimeType: f.type || undefined,
-            description: descInput.value.trim(),
-            relationship: relSel.value,
+            ...selection,
             data: encodeBase64(bytes),
           },
         });
-      }, true),
-    );
+      }, true);
+    fileInput.onchange = () => {
+      embed.dataset.invalid = String(!fileInput.files?.length);
+      embed.disabled = !fileInput.files?.length || embed.hasAttribute("aria-busy");
+    };
+    fileInput.onchange();
+    container.append(addBox, embed);
   }
 
   if (action === "annotations-report" && Array.isArray(result.annotations)) {
     const items = result.annotations;
-    const summaryParts = [`共 ${result.total} 条批注`];
+    const summaryParts = [t("共 {0} 条批注", [result.total])];
     for (const [k, v] of Object.entries(result.byType || {})) summaryParts.push(`${k}: ${v}`);
     container.append(text("p", summaryParts.join(" · "), "conversion-report"));
     const bar = document.createElement("div");
     bar.className = "dt-inline-actions";
     const filterInput = document.createElement("input");
     filterInput.type = "search";
-    filterInput.placeholder = "按作者、类型或内容筛选…";
-    filterInput.setAttribute("aria-label", "筛选批注");
+    filterInput.placeholder = t("按作者、类型或内容筛选…");
+    filterInput.setAttribute("aria-label", t("筛选批注"));
     const stem = docName.replace(/\.pdf$/i, "");
     bar.append(
       filterInput,
@@ -483,7 +582,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
       ul.replaceChildren();
       const filtered = items.filter((it) => !q || `${it.subtype} ${it.author} ${it.contents} ${it.subject} p${it.page}`.toLowerCase().includes(q));
       if (!filtered.length) {
-        ul.append(text("li", "没有匹配的批注。"));
+        ul.append(text("li", t("没有匹配的批注。")));
         return;
       }
       for (const it of filtered.slice(0, 200)) {
@@ -491,11 +590,11 @@ export function standardsResult(action, result, container, { run, writeFile, goP
         li.className = "dt-annot-item";
         const head = document.createElement("div");
         head.className = "dt-annot-head";
-        head.append(text("strong", `第 ${it.page} 页 · ${it.subtype}${it.author ? " · " + it.author : ""}`));
+        head.append(text("strong", t("第 {0} 页", [it.page]) + ` · ${it.subtype}${it.author ? " · " + it.author : ""}`));
         if (goPage) {
           const jumpBtn = document.createElement("button");
           jumpBtn.type = "button";
-          jumpBtn.textContent = "跳转";
+          jumpBtn.textContent = t("跳转");
           jumpBtn.onclick = () => {
             closeDialog?.();
             goPage(it.page);
@@ -507,7 +606,7 @@ export function standardsResult(action, result, container, { run, writeFile, goP
           li.append(text("p", it.contents || it.subject));
         }
         if (it.modDate || it.state) {
-          li.append(text("small", [it.modDate, it.state ? `状态：${it.state}` : ""].filter(Boolean).join(" · ")));
+          li.append(text("small", [it.modDate, it.state ? t("状态 {0}", [it.state]) : ""].filter(Boolean).join(" · ")));
         }
         ul.append(li);
       }
@@ -519,26 +618,26 @@ export function standardsResult(action, result, container, { run, writeFile, goP
 
   if (action === "signatures" && Array.isArray(result.signatures)) {
     if (!result.signatures.length) {
-      container.append(text("p", "当前文档不包含数字签名字段。", "hint"));
+      container.append(text("p", t("当前文档不包含数字签名字段。"), "hint"));
     } else {
       const ul = document.createElement("ul");
       ul.className = "dt-list";
       for (const s of result.signatures) {
         const li = document.createElement("li");
-        const title = `${s.fieldName}${s.page ? ` · 第 ${s.page} 页` : ""} · ${s.signed ? (s.signer || "已签名") : "未签署占位字段"}`;
+        const title = [s.fieldName, s.page && t("第 {0} 页", [s.page]), s.signed ? (s.signer || t("已签名")) : t("未签署占位字段")].filter(Boolean).join(" · ");
         li.append(text("strong", title));
         if (s.signed) {
           const details = [
-            s.subFilter ? `格式：${s.subFilter}` : "",
-            s.signingTime ? `签署时间：${s.signingTime}` : "",
-            s.reason ? `原因：${s.reason}` : "",
-            s.location ? `地点：${s.location}` : "",
-            s.certificateCNs?.length ? `证书 CN：${s.certificateCNs.join(", ")}` : "",
+            s.subFilter ? t("格式 {0}", [s.subFilter]) : "",
+            s.signingTime ? t("签署时间 {0}", [s.signingTime]) : "",
+            s.reason ? t("原因 {0}", [s.reason]) : "",
+            s.location ? t("地点 {0}", [s.location]) : "",
+            s.certificateCNs?.length ? t("证书 CN {0}", [s.certificateCNs.join(", ")]) : "",
             s.byteRange
               ? (s.coversWholeFile
-                ? (s.byteRangeValid ? "ByteRange 覆盖全文且结构有效" : "ByteRange 覆盖全文（结构需复核）")
-                : `签名后存在 ${formatBytes(s.postSignedBytes)} 增量追加内容`)
-              : "缺少 ByteRange",
+                ? (s.byteRangeValid ? t("ByteRange 覆盖全文且结构有效") : t("ByteRange 覆盖全文（结构需复核）"))
+                : t("签名后存在 {0} 增量追加内容", [formatBytes(s.postSignedBytes)]))
+              : t("缺少 ByteRange"),
           ].filter(Boolean);
           li.append(text("p", details.join(" · ")));
         }
@@ -546,6 +645,6 @@ export function standardsResult(action, result, container, { run, writeFile, goP
       }
       container.append(ul);
     }
-    if (result.note) container.append(text("p", result.note, "hint"));
+    if (result.note) container.append(text("p", t(result.note), "hint"));
   }
 }

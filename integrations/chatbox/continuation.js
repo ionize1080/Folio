@@ -52,6 +52,8 @@ window.folioContinueStream = async function* ({
               const toolName=name.replace(/^mcp__.*?__/, ""),action=args?.action,operation=args?.operation;
               const readOnly=toolName==='folio_render'||(toolName==='folio_fonts'&&action!=='apply')||
                 (toolName==='folio_document'&&!['merge','split','ocr'].includes(action))||
+                toolName==='folio_review'||toolName==='folio_paragraphs'||
+                (toolName==='folio_replace_text'&&args?.apply!==true)||
                 (toolName==='folio_bookmarks'&&action==='read')||
                 (toolName==='folio_image'&&['inspect','preview','help'].includes(action))||
                 (toolName==='folio_vector'&&['list','read'].includes(action))||

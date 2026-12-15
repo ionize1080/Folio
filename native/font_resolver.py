@@ -8,6 +8,7 @@ import unicodedata
 from functools import lru_cache
 
 
+@lru_cache(maxsize=4096)
 def normalized(name):
     name = re.sub(r'^[A-Z]{6}\+', '', str(name)).replace('#20', ' ')
     return re.sub(r'[^\w]', '', unicodedata.normalize('NFKC', name).casefold())

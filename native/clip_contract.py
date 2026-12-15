@@ -4,9 +4,68 @@ A clip that contains the original glyphs can still truncate replacement ink.
 Rectangles are certified; curves/compound paths retain an unknown marker.
 """
 
+import math
+import re
+
 # PDFium bounds and generated font bearings differ by a few hundredths of a
 # point. Use one sub-pixel tolerance for save validation and editable reopen.
 CLIP_TOLERANCE = 0.05
+
+_identity=(1,0,0,1,0,0)
+_exponent=re.compile(rb'([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+))([eE][+-]?[0-9]+)\Z')
+_suffix=re.compile(rb'[eE][+-]?[0-9]+\Z')
+_maybe_exponent=re.compile(rb'[Ee][+-]?[0-9]')
+
+
+def source_content(source,reader):
+    """Keep malformed scientific notation intact when editing unrelated runs.
+
+    ISO 32000-2 7.3.3 does not allow exponents. pypdf splits one such token
+    into an operand and an operator, inserting whitespace on save. Use qpdf's
+    tokenizer to prove they were touching, excluding text and inline images.
+    Do not turn an ambiguous matrix into a different visible transform.
+    """
+    from pypdf.generic import ContentStream
+    stream=ContentStream(source,reader)
+    raw=stream.get_data()
+    if not _maybe_exponent.search(raw):return stream
+    operations=stream.operations
+    positions=[i for i,(args,op) in enumerate(operations)
+               if op[:1] in (b'E',b'e') and _suffix.fullmatch(op)]
+    if not positions:return stream
+    import pikepdf
+    tokens=[]
+    class Numbers(pikepdf.TokenFilter):
+        def handle_token(self,t):
+            if t.type_==pikepdf.TokenType.word:
+                match=_exponent.fullmatch(t.raw_value)
+                if match or _suffix.fullmatch(t.raw_value):tokens.append(match)
+            return t
+    with pikepdf.Pdf.new() as check:
+        page=check.add_blank_page()
+        page.Contents=check.make_stream(raw)
+        page.get_filtered_contents(Numbers())
+    if len(tokens)!=len(positions):
+        raise NotImplementedError('无法核对异常数值的原始内容')
+    for i,match in zip(positions,tokens):
+        if not match:continue
+        args,op=operations[i]
+        if (op!=match[2] or not args or not isinstance(args[-1],(int,float))
+                or float(args[-1])!=float(match[1])):
+            raise NotImplementedError('无法核对异常数值的原始内容')
+        operations[i]=(args[:-1],match[0])
+    return stream
+
+
+def concatenate(matrix,args):
+    """An unknown CTM stays unknown until a matching graphics-state restore."""
+    if matrix is None or len(args)!=6:return None
+    try:
+        a,b,c,d,e,f=map(float,args);A,B,C,D,E,F=matrix
+        value=(A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F)
+        return value if all(map(math.isfinite,value)) else None
+    except (ValueError,TypeError,OverflowError):
+        return None
 
 def inherited_ink_clips(clips, boxes):
     """Retain a source glyph's small side bearing across an inherited clip.
@@ -28,7 +87,7 @@ def inherited_ink_clips(clips, boxes):
                 if 0<box[i]-clip[i]<=1:edge[i]=max(edge[i],box[i])
         result.append(tuple(edge))
     return result
-def clip_states(operations):
+def clip_states(operations,unresolved=None):
     matrix=(1,0,0,1,0,0);clips=();stack=[];path=[];pending=False;result={}
     render_mode=0;text_clip=False
     def point(x,y):
@@ -39,16 +98,20 @@ def clip_states(operations):
         elif op==b'Q':matrix,clips,render_mode=stack.pop() if stack else ((1,0,0,1,0,0),(),0)
         # ISO 32000-1 9.3.6. Glyph outlines accumulate until ET. Tr is
         # graphics state, so a new BT does not restore the default mode.
-        elif op==b'Tr' and args:render_mode=int(args[0])
+        elif op==b'Tr':
+            try:render_mode=int(args[0])
+            except (ValueError,TypeError,IndexError,OverflowError):render_mode=7
         elif op==b'BT':text_clip=False
         elif op in (b'Tj',b'TJ',b"'",b'"') and 4<=render_mode<=7:text_clip=True
         elif op==b'ET' and text_clip:
             clips=clips+(None,);text_clip=False
-        elif op==b'cm':
-            a,b,c,d,e,f=map(float,args);A,B,C,D,E,F=matrix
-            matrix=(A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F)
+        elif op==b'cm':matrix=concatenate(matrix,args)
         elif op==b're':
-            x,y,w,h=map(float,args);path.append([point(x,y),point(x+w,y),point(x+w,y+h),point(x,y+h)])
+            try:
+                x,y,w,h=map(float,args)
+                path.append([point(x,y),point(x+w,y),point(x+w,y+h),point(x,y+h)] if matrix else None)
+            except (ValueError,TypeError,OverflowError):
+                path.append(None)
         elif op in (b'm',b'l',b'c',b'v',b'y',b'h'):path.append(None)
         elif op in (b'W',b'W*'):pending=True
         if op in (b'n',b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*'):
@@ -59,7 +122,10 @@ def clip_states(operations):
                     if len(xs)==2 and len(ys)==2:rect=(xs[0],ys[0],xs[1],ys[1])
                 clips=clips+(rect,)
             pending=False;path=[]
-        result[i]=clips
+        if matrix is None:
+            if unresolved is not None:unresolved.add(i)
+            result[i]=clips+(None,)
+        else:result[i]=clips
     return result
 
 
@@ -86,6 +152,18 @@ def validate_patch(page, stream, index, count, at, patch, clips):
     required; otherwise the caller uses its normal validated fragment path.
     """
     if not clips:return True
+    bounds=patch_bounds(page,stream,count,{at:patch},{index})
+    if bounds is None:return False
+    validate_ink([bounds[index]],clips)
+    return True
+
+
+def patch_bounds(page, stream, count, patches, indices):
+    """Measure a set of width-preserving shows on one unclipped page.
+
+    No clipping operation is removed from the document being written. If
+    object order is ambiguous the caller can retry individual candidates.
+    """
     import io
     import pypdfium2 as pdfium
     from pypdf import PdfWriter
@@ -94,7 +172,8 @@ def validate_patch(page, stream, index, count, at, patch, clips):
     content=ContentStream(None,writer);operations=[]
     for i,(args,op) in enumerate(stream.operations):
         if op in (b'W',b'W*'):continue
-        operations.extend(patch if i==at else [(args,op)])
+        if i in patches:operations.extend(patches[i])
+        else:operations.append((args,op))
     content.operations=operations
     candidate[NameObject('/Contents')]=writer._add_object(content)
     output=io.BytesIO();writer.write(output)
@@ -102,7 +181,6 @@ def validate_patch(page, stream, index, count, at, patch, clips):
         rendered=document[0]
         try:
             objects=list(rendered.get_objects(max_depth=1))
-            if len(objects)!=count or objects[index].type!=1:return False
-            validate_ink([objects[index].get_bounds()],clips)
+            if len(objects)!=count or any(objects[i].type!=1 for i in indices):return None
+            return {i:objects[i].get_bounds() for i in indices}
         finally:rendered.close()
-    return True

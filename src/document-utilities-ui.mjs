@@ -1,3 +1,4 @@
+import { archiveProfiles } from "./archive-profile.mjs";
 import { nativeRequest, releaseSource } from "./native-source.mjs";
 import { icon } from "./icons.mjs";
 import { pageRange } from "./generation.mjs";
@@ -82,7 +83,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       });
       session.assert(capture);
       if(ocrWarnings.length)r.warnings=[...(r.warnings||[]),...ocrWarnings];
-      if (!r.bytes) return r;
+      if (r.bytes == null) return r;
       let data = fromBase64(r.bytes);
       if(a.action==='organize-pages'){
         const {appendSnapshot}=await import('./incremental-pdf.mjs');
@@ -90,9 +91,9 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       }
       if(a.apply&&a.action==='organize-pages'){const { bytes: _, ...info } = r;return { ...info, data, saved: false, applied: true };}
       const saved = await writeFile(
-        a.filename || S.name.replace(/\.pdf$/i, "") + "-" + a.action + "." + r.extension,
+        (a.action === "attachments" && r.filename) || a.filename || S.name.replace(/\.pdf$/i, "") + "-" + a.action + "." + r.extension,
         data,
-        r.extension,
+        a.action === "attachments" && r.filename ? "attachment" : r.extension,
       );
       const { bytes: _, ...info } = r;
       return { ...info, saved: !!saved };
@@ -157,8 +158,12 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
     };
     const selectAction = async (a) => {
       if (busy) return;
+      if (action === a && q("footer [data-save-action]")) return;
       const myToken = ++preloadToken;
       action = a;
+      q("footer [data-save-action]")?.remove();
+      q("footer span").textContent = "所有结果另存为副本";
+      q("[data-run]").hidden = false;
       q("[data-run]").disabled = false;
       const actionLabel = actions.find((x) => x[1] === a)[2];
       q("[data-title]").textContent = actionLabel;
@@ -178,14 +183,14 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
         "annotations-report": "汇总全文档批注与评语，支持筛选、定位跳转及导出 Markdown / CSV。",
         linearize: "优化 PDF 的加载顺序，让支持的阅读器更快显示首页。",
         compress: "选择无损优化或按用途调整图片分辨率与质量。文字与矢量保持可编辑。",
-        redact: "按 ISO 32000-2 §12.5.6.23 永久擦除底层敏感文字、图像像素与隐藏元数据，不可撤销。",
+        redact: "先预览要遮盖的区域，再生成脱敏副本。原文档保持不变。",
         encrypt: "使用 AES-256 加密。所有者密码控制文档权限；打开密码可选。",
-        signatures: "按 ISO 32000-2 §12.8 检查数字签名字典、证书主体与 ByteRange 全文覆盖范围。",
+        signatures: "查看各次签名覆盖的文档范围，识别签名后追加的内容。",
         forms: "列出可填写字段（文本、复选框、下拉框、单选框）及其当前值。",
         fill: "仅写入修改过的表单字段。只读字段与其他控件保持原样。",
         "create-form":
           "坐标从旋转后的可见页面左上角开始，单位为 pt。字段名不能重复或包含英文句点。",
-        flatten: "将表单控件与批注永久拼合进静态页面内容，确保跨阅读器一致且不可篡改。",
+        flatten: "将表单或批注的可见外观写入页面。拼合后，这些项目在副本中将失去交互功能。",
         "export-images": "按页导出 PNG，或提取嵌入图片并打包为 ZIP。每次最多 100 页。",
         "export-text": "导出可搜索文字；扫描页请先执行 OCR。",
         "export-word": "保留页面布局，或重建可编辑的流动文本。AI 复核标题和表格结构；原文覆盖率随结果显示。扫描件请先 OCR。",
@@ -225,6 +230,41 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       q('.document-tool-detail').scrollTop=0;
       q('nav [aria-pressed=true]')?.scrollIntoView({block:'nearest'});
       structureFields(a,q('[data-fields]'));
+      if (["page-labels", "viewer-preferences", "attachments"].includes(a)) {
+        const button = q("[data-run]");
+        const status = q("[data-status]");
+        const footer = q("footer span");
+        status.textContent = "正在处理…";
+        button.hidden = button.disabled = true;
+        // Changing tools or closing the dialog should not wait for a document read.
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (closed || myToken !== preloadToken) return;
+        try {
+          const options = await standardsOptions(a, q("[data-fields]"), { pageCount: S.info?.pageCount || 1 });
+          const result = await run({ action: a, options });
+          if (closed || myToken !== preloadToken) return;
+          status.textContent = "";
+          const panel = q("[data-result]");
+          standardsResult(a, result, panel, {
+            run, writeFile, goPage, closeDialog: close, docName: S.name, currentPage:S.page,
+            feedback: (msg) => {
+              if (!closed && myToken === preloadToken) footer.textContent = msg;
+            },
+          });
+          const primary = panel.querySelector("button.primary");
+          if (primary) {
+            primary.dataset.saveAction = a;
+            footer.setAttribute("role", "status");
+            q("footer").append(primary);
+          }
+          return;
+        } catch (err) {
+          if (closed || myToken !== preloadToken) return;
+          status.textContent = err.message;
+          button.hidden = button.disabled = false;
+          return;
+        }
+      }
       standardsFields(a, q('[data-fields]'), { pageCount: S.info?.pageCount || 1 });
       const previewRedact = q('[data-redact-preview]');
       if (previewRedact) {
@@ -387,6 +427,14 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       }
       if(['pdfa','validate-pdfa'].includes(a)){
         q('[data-fields]').innerHTML='<label>归档标准<select data-key="standard"><option value="2b">PDF/A-2b · 推荐</option><option value="1b">PDF/A-1b · 传统归档</option><option value="3b">PDF/A-3b</option></select></label>';
+        if (a === "validate-pdfa") {
+          const select = q('[data-key="standard"]');
+          const profile = S.info?.archiveProfile;
+          select.replaceChildren(...archiveProfiles.map(p => new Option(
+            "PDF/A-" + p + (p === profile ? " · 源文件声明" : ""), p,
+          )));
+          select.value = archiveProfiles.includes(profile) ? profile : "2b";
+        }
       }
       if(['export-word','export-excel'].includes(a)){
         q('[data-fields]').innerHTML='<label>转换方式<select data-key="ai"><option value="false">本地转换 · 无需 Office</option><option value="true">AI 辅助复核结构</option></select></label><p class="hint">直接生成 DOCX / XLSX，无需安装 Word、Excel 或 LibreOffice。可选 AI 复核会发送所选页文字和坐标到您配置的服务。</p><label>扫描文字处理<select data-key="ocr-policy"><option value="review">识别并检查疑点</option><option value="skip-review">识别并跳过疑点确认（仅本次导出）</option><option value="skip">跳过 OCR，仅导出已有文字</option></select></label><p class="hint">跳过确认会保留识别文字，可能包含错字；跳过 OCR 时扫描页可能没有可编辑文字。</p><label>页码范围<input data-key="pages" placeholder="全部，或 1-3,5"></label>'+(a==='export-word'?'<label>版式<select data-key="layout"><option value="faithful">保留页面布局</option><option value="flow">流动文本 · 易于编辑</option></select></label>':'<label>数据类型<select data-key="numeric"><option value="true">识别简单数值与百分比</option><option value="false">全部保留为文本</option></select></label>');
@@ -416,16 +464,43 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       nav.append(button);
       navGroups.at(-1).items.push(button);
     }
-    searchWrap.querySelector("input").oninput = (e) => {
-      const term = e.target.value.trim().toLowerCase();
+    const search = searchWrap.querySelector("input");
+    const empty = document.createElement("p");
+    empty.className = "dt-empty";
+    empty.setAttribute("role","status");
+    empty.hidden = true;
+    empty.textContent = "没有符合条件的工具，请换个关键词。";
+    nav.append(empty);
+    search.oninput = () => {
+      const terms = search.value.normalize("NFKC").trim().toLowerCase().split(/\s+/).filter(Boolean);
+      let total = 0;
       for (const g of navGroups) {
         let shown = 0;
         for (const btn of g.items) {
-          const hit = !term || btn.dataset.searchText.includes(term);
+          const labels = [g.header.textContent, btn.textContent, btn.dataset.searchText].join(" ").normalize("NFKC").toLowerCase();
+          const hit = terms.every(term => labels.includes(term));
           btn.hidden = !hit;
           if (hit) shown++;
         }
+        total += shown;
         g.header.hidden = shown === 0;
+      }
+      empty.hidden = total > 0;
+      if(terms.length) nav.scrollTop = 0;
+      else nav.querySelector('button[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
+    };
+    search.onkeydown = e => {
+      if(e.isComposing || e.keyCode===229)return;
+      if(e.key==="Escape" && search.value){
+        e.preventDefault();
+        e.stopPropagation();
+        search.value="";
+        search.oninput();
+      }else if(e.key==="Enter" || e.key==="ArrowDown"){
+        e.preventDefault();
+        const first=nav.querySelector("button:not([hidden])");
+        if(e.key==="Enter")first?.click();
+        else first?.focus();
       }
     };
     selectAction(initialAction);

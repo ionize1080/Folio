@@ -7,11 +7,27 @@ normal fragment path. TJ compensation preserves the advance of every slot.
 from pypdf.generic import ArrayObject, ByteStringObject, FloatObject, TextStringObject, DictionaryObject, NameObject, NumberObject
 from text_advance import font_metrics
 
-def correction(page, stream, mapped, description, flow):
+def _code_maps(font):
+    step,widths,default=font_metrics(font)
+    if font.get('/ToUnicode'):
+        try:from pypdf._cmap import _parse_to_unicode as parse_unicode
+        except ImportError:from pypdf._cmap import parse_to_unicode as parse_unicode
+        cmap,_=parse_unicode(font)
+        mapping={ord(k):v for k,v in cmap.items() if isinstance(k,str) and len(k)==1 and isinstance(v,str) and len(v)==1}
+    elif step==1 and str(font.get('/Encoding','/StandardEncoding')) in ('/StandardEncoding','/WinAnsiEncoding'):
+        mapping={c:chr(c) for c in range(32,127)}
+    else:return None
+    reverse={}
+    for code,char in mapping.items():reverse.setdefault(char,[]).append(code)
+    return step,widths,default,mapping,reverse
+
+
+def correction(page, stream, mapped, description, flow, cache=None):
     try:
         # Existing ActualText is removed by the semantic-aware replacement path.
         if mapped.get('semanticScopes'):return None
         model=flow.get('model') or {}; original=model.get('originalLayout') or {}
+        if model.get('fittedInk'):return None
         old=original.get('text'); new=model.get('text')
         if not old or not new or old==new or len(old)!=len(new): return None
         if old!=description.get('text') or len(flow.get('sources',[]))!=1:return None
@@ -26,6 +42,16 @@ def correction(page, stream, mapped, description, flow):
         # A selection can override those properties without changing the base
         # paragraph settings. In that case keep the rendered fragment instead.
         source=glyphs[0]['style']
+        # ToUnicode and Widths can describe the complete alphabet even when
+        # a subset contains only one outline (common in math superscripts).
+        # Only reuse newly introduced codes that the embedded font can paint.
+        # Otherwise retain the validated fragment with its fallback glyphs.
+        introduced=set(new).difference(old)
+        if introduced and source.get('fontResolution') in ('embedded','unresolved'):
+            from font_match import load_font
+            embedded=load_font(source.get('fontKey'))
+            if not embedded or any(ord(c) not in embedded['coverage'] for c in introduced):
+                return None
         for r in model.get('runs') or [model]:
             if any(r.get(k,model.get(k))!=source.get(k) for k in ('fontKey','size','color')):return None
             if any(bool(r.get(k,model.get(k)))!=bool(source.get(k)) for k in ('bold','italic','syntheticBold','syntheticItalic')):return None
@@ -45,17 +71,13 @@ def correction(page, stream, mapped, description, flow):
         # fonts. Their vector-restoration path handles edits without changing
         # the native width dictionary to an incompatible unit system.
         if font.get('/Subtype')=='/Type3':return None
-        step,widths,default=font_metrics(font)
-        if font.get('/ToUnicode'):
-            try:from pypdf._cmap import _parse_to_unicode as parse_unicode
-            except ImportError:from pypdf._cmap import parse_to_unicode as parse_unicode
-            cmap,_=parse_unicode(font)
-            mapping={ord(k):v for k,v in cmap.items() if isinstance(k,str) and len(k)==1 and isinstance(v,str) and len(v)==1}
-        elif step==1 and str(font.get('/Encoding','/StandardEncoding')) in ('/StandardEncoding','/WinAnsiEncoding'):
-            mapping={c:chr(c) for c in range(32,127)}
-        else:return None
-        reverse={}
-        for code,char in mapping.items():reverse.setdefault(char,[]).append(code)
+        # This cache lives only for this page and writer invocation. The
+        # original dictionary stays unmodified even when we alias widths.
+        if cache is None:cache={}
+        key=id(font)
+        if key not in cache:cache[key]=_code_maps(font)
+        if cache[key] is None:return None
+        step,widths,default,mapping,reverse=cache[key]
         if any(len(reverse.get(c,[]))!=1 for c in new):return None
         args,op=stream.operations[at];values=args[0] if op==b'TJ' else [args[-1]]
         original_codes=[]

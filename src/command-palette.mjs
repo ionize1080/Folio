@@ -89,6 +89,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("annotate", "添加页面批注", "编辑", () => actions.annotate?.(), { doc: true, symbol: "pen", keywords: "annotate highlight note ink" });
     add("table-structure", "表格结构与导出 CSV / XLSX", "编辑", () => actions["table-structure"]?.(), { doc: true, symbol: "table", keywords: "table excel csv" });
     add("font-tools", "字体工作台", "编辑", clickEl("#font-tools"), { symbol: "text-lines", keywords: "font glyph unicode" });
+    add("text-outlines", "文本转曲", "编辑", () => actions["text-outlines"]?.(), {doc:true, symbol:"text-outline",keywords:"outlines convert text paths curves 文字转曲 字体 轮廓 路径"});
     add("ocr", "离线 OCR 识别与校对", "OCR", () => actions.ocr?.(), { doc: true, symbol: "scan", keywords: "ocr scan searchable" });
     add("ocr-preview", "切换 OCR 文字层预览", "OCR", () => actions["ocr-preview"]?.(), { doc: true, symbol: "text-lines", keywords: "ocr preview" });
 
@@ -97,6 +98,16 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("bookmark-qc", "书签统计与质量检查", "书签", clickEl("#bookmark-qc"), { doc: true, symbol: "bookmark-qc", keywords: "qc audit repair links" });
     add("bookmark-sort", "排序书签", "书签", clickEl("#bookmark-sort"), { doc: true, symbol: "bookmark-sort", keywords: "sort bookmarks" });
     add("bookmark-every", "每 N 页生成书签", "书签", clickEl("#bookmark-every"), { doc: true, symbol: "bookmark-interval", keywords: "every interval bookmark" });
+    for (const [key,name,keywords] of [
+      ["tools","从标记生成","bookmark from highlights comments links 书签工具 高亮 批注 标题 检索词"],
+      ["toc","创建目录页","contents bookmark table of contents"],
+      ["targets","转换跳转目标","named destinations 命名目标"],
+      ["number","分级编号","bookmark number"],
+      ["links","标题转链接","bookmark links"],
+      ["order-pages","按书签排页","sort pages"],
+      ["print","打印章节","print section chapter bookmark"],
+      ["reading","书签偏好","bookmark style size zoom"],
+    ])add("bookmark-"+key,name,"书签",()=>actions["bookmark-"+key]?.(),{doc:true,symbol:"bookmark",keywords});
     add("calibrate", "按标题校准书签目标", "书签", () => actions.calibrate?.(), { doc: true, symbol: "crosshair", keywords: "calibrate target" });
     add("calibrate-pages", "逐条校准目录页码", "书签", () => actions["calibrate-pages"]?.(), { doc: true, symbol: "page-target", keywords: "calibrate pages" });
     add("whitespace", "批量调整跳转留白", "书签", () => actions.whitespace?.(), { doc: true, symbol: "spacing", keywords: "whitespace margin offset" });

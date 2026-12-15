@@ -15,7 +15,9 @@ import {
 } from "./vendor/pdf-lib.js";
 import { MODES, validate, uid, childrenMap } from "./model.mjs";
 import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable} from './incremental-pdf.mjs';
-import {annotationStyle,annotationTypes,appearanceCommands} from './annotation-style.mjs';
+import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearanceCommands,isHighlighter} from './annotation-style.mjs';
+import {commentIndex, replyParent} from "./annotation-review.mjs";
+import {destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
 const N = (s) => PDFName.of(s),
   str = (o) =>
     o instanceof PDFString || o instanceof PDFHexString
@@ -108,29 +110,13 @@ export class PdfEngine {
     };
   }
   readNames() {
-    const map = new Map(),
-      old = this.lookup(this.doc.catalog.get(N("Dests")));
-    if (old instanceof PDFDict)
-      for (const [k, v] of old.entries()) map.set(str(k), v);
-    const names = this.lookup(this.doc.catalog.get(N("Names"))),
-      root = names instanceof PDFDict ? names.get(N("Dests")) : null;
-    const stack = root ? [root] : [],
-      seen = new Set();
-    while (stack.length) {
-      const r = stack.pop(),
-        key = r.toString();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const d = this.lookup(r);
-      if (!(d instanceof PDFDict)) continue;
-      const a = this.lookup(d.get(N("Names")));
-      if (a instanceof PDFArray)
-        for (let i = 0; i + 1 < a.size(); i += 2)
-          map.set(str(this.lookup(a.get(i))), a.get(i + 1));
-      const kids = this.lookup(d.get(N("Kids")));
-      if (kids instanceof PDFArray) stack.push(...kids.asArray());
-    }
-    return map;
+    const {legacy, modern} = destinationNames(this);
+    this.legacyDests = legacy;
+    this.treeDests = modern;
+    return new Map([...legacy, ...modern]);
+  }
+  destinations() {
+    return Array.from(this.named, ([name,d]) => ({name, ...this.parseDest(d)}));
   }
   resolveStructurePage(ref, seen = new Set()) {
     const key = ref instanceof PDFRef ? ref.toString() : null;
@@ -170,7 +156,8 @@ export class PdfEngine {
       const name = str(a);
       if (seen.has(name)) return null;
       seen.add(name);
-      const resolved = this.parseDest(this.named.get(name), seen);
+      const preferred = a instanceof PDFName ? this.legacyDests : this.treeDests;
+      const resolved = this.parseDest(preferred?.get(name) ?? this.named.get(name), seen);
       return resolved ? { ...resolved, named: name } : null;
     }
     if (!(a instanceof PDFArray) || a.size() < 2) return null;
@@ -247,7 +234,7 @@ export class PdfEngine {
         color,
         sourceRef,
         target: {
-          kind: "preserve",
+          kind: d.has(N("Dest")) || d.has(N("A")) ? "preserve" : "none",
           actionType: action instanceof PDFDict ? str(action.get(N("S"))) : null,
           uri:action instanceof PDFDict ? str(this.lookup(action.get(N("URI")))) : null,
           hasNext:action instanceof PDFDict && !!action.get(N("Next")),
@@ -355,8 +342,9 @@ export class PdfEngine {
         .map(([k, v]) => [k.toString(), outlineValue(k, v)]),
     );
   }
-  writeOutlines(nodes) {
+  writeOutlines(nodes, previousNames) {
     validate(nodes, this.pages.length);
+    const destinationRefs = writeNamedDestinations(this,nodes,previousNames);
     const ctx = this.doc.context;
     if (!nodes.length) {
       this.doc.catalog.delete(N("Outlines"));
@@ -397,18 +385,11 @@ export class PdfEngine {
           [1, 3, 5].map((i) => parseInt(n.color.slice(i, i + 2), 16) / 255),
         ),
       );
-      if (n.target.kind === "dest") {
+      if (n.target.kind === "dest" || n.target.kind === "none") {
         d.delete(N("A"));
         d.delete(N("Dest"));
-        const t = n.target;
-        d.set(
-          N("Dest"),
-          ctx.obj([
-            this.pages[t.page - 1].ref,
-            N(t.mode),
-            ...t.args.map((v) => (v === null ? PDFNull : PDFNumber.of(v))),
-          ]),
-        );
+        if (n.target.kind === "dest")
+          d.set(N("Dest"), destinationRefs.get(n.id) || destinationArray(this,n.target));
       } else if (!src) throw Error("原始动作已失去来源，请重新指定该书签目标");
       dicts.set(n.id, d);
       let ref=this.outlineRefs?.get(n.id);
@@ -500,13 +481,27 @@ export class PdfEngine {
     working.appliedRotations=rotations;
     working.contentRevision=contentBytes?contentRevision||crypto.randomUUID():null;
     working.outlineRefs=base.outlineRefs;working.reuseSourceRefs=!contentBytes||reuseContent;
-    working.writeOutlines(nodes);
+    working.writeOutlines(nodes, base.addedDestinations);
     for (const [p, a] of Object.entries(rotations)) {
       if (!working.pages[Number(p) - 1] || !Number.isFinite(a) || a % 90)
         throw Error("旋转参数无效");
       working.pages[Number(p) - 1].setRotation(degrees(a));
     }
-    for (const a of annotations) working.addAnnotation(a);
+    const notes = new Map(), duplicateIds = new Set(), seenIds = new Set();
+    for (const {id} of annotations) {
+      if (!id) continue;
+      if (seenIds.has(id)) duplicateIds.add(id);
+      seenIds.add(id);
+    }
+    for (const a of annotations) {
+      // Legacy imports can have duplicated local ids. Give the copies distinct
+      // /NM values. Do not silently bind an ambiguous reply to the wrong note.
+      const duplicate = duplicateIds.has(a.id);
+      const ref = working.addAnnotation(duplicate ? {...a,id:uid()} : a,notes);
+      if (typeof a.id === "string" && a.id) {
+        if (!duplicate) notes.set(a.id,{ref,page:a.page});
+      }
+    }
     if (metadata) {
       working.doc.setTitle(metadata.title || "");
       working.doc.setAuthor(metadata.author || "");
@@ -552,11 +547,21 @@ export class PdfEngine {
     }
     return bytes;
   }
+  pendingCopy() {
+    if(!this.pendingSave)throw Error('没有待确认的保存');
+    // The original IPC payload may have contained only the incremental tail.
+    // Return the exact same revision, including its immutable base.
+    return this.pendingSave.bytes.slice();
+  }
+  discardSave() {
+    this.pendingSave=null;
+  }
   commitSave({sha256}){if(!this.pendingSave)throw Error('没有待确认的保存');this.pendingSave.baseHash=sha256;this.savedEngine=this.pendingSave;this.pendingSave=null;return true;}
-  addAnnotation(a) {
+  comments(cursor) { return commentIndex(this.pages, cursor); }
+  addAnnotation(a,notes) {
     const page = this.pages[a.page - 1];
     if (!page) throw Error("批注页码无效");
-    const r = a.rect;
+    const r = annotationRect(a);
     if (
       !Array.isArray(r) ||
       r.length !== 4 ||
@@ -576,6 +581,9 @@ export class PdfEngine {
       Rect: r,
       C: color,
       F: 4,
+      P: page.ref,
+      Subj: PDFHexString.fromText(a.subject || annotationTitles[a.type]),
+      NM: PDFHexString.fromText("Folio-" + (typeof a.id === "string" && a.id.length <= 128 && a.id || uid())),
       Contents: PDFHexString.fromText(a.text || ""),
       T: PDFHexString.fromText("Folio"),
       M: PDFString.of(
@@ -587,22 +595,45 @@ export class PdfEngine {
           "Z",
       ),
     };
+    if (a.replyTo) {
+      if (a.type !== "note") throw Error("回复必须使用便笺批注");
+      if (a.replyTo.draftId != null) {
+        const parent=notes?.get(a.replyTo.draftId);
+        if (!parent || parent.page!==a.page) throw Error("无法定位本页的原批注，请检查回复关系");
+        obj.IRT=parent.ref;
+      } else obj.IRT = replyParent(page, a.replyTo);
+      obj.RT = N("R");
+    }
+    // ISO 32000-2 12.5.2, 12.5.5 and 12.5.6. Every visible annotation,
+    // including Text, has its own normal appearance. No reader-specific icon
+    // or line-ending synthesis is needed when rendering or printing it.
     if (['Highlight','Underline','StrikeOut','Squiggly'].includes(sub)) {
       obj.QuadPoints = [r[0], r[3], r[2], r[3], r[0], r[1], r[2], r[1]];
-      obj.CA = style.opacity;
-    } else if (sub === "Square") {
-      obj.BS = ctx.obj({ W: style.width, S: a.dash&&a.dash!=='solid'?'D':'S',D:a.dash==='dotted'?[1,3]:[5,3] });
-    } else obj.Name = N("Comment");
-    obj.CA=style.opacity;
-    if(sub==='Ink'){obj.InkList=a.paths;obj.BS=ctx.obj({W:style.width,S:'S'});}
-    if(sub!=='Text'){
-      const gs=ctx.obj({Type:'ExtGState',CA:style.opacity,ca:style.opacity,BM:['highlight','marker'].includes(a.type)?'Multiply':'Normal'});
-      const appearance=ctx.flateStream(appearanceCommands(a,style,color),{Type:'XObject',Subtype:'Form',BBox:r,Resources:ctx.obj({ExtGState:ctx.obj({GS:gs})})});
-      obj.AP=ctx.obj({N:ctx.register(appearance)});
+    } else if (sub === "Text") {
+      obj.Name = N("Comment");
+    } else {
+      const {pattern} = style;
+      const pen = sub === "Square" || sub === "Circle"
+        ? Math.min(style.width, (r[2] - r[0]) / 2, (r[3] - r[1]) / 2) : style.width;
+      obj.BS = ctx.obj(pattern.length ? { W: pen, S: "D", D: pattern } : { W: pen, S: "S" });
+      if (sub === "Ink") obj.InkList = a.paths;
+      if (sub === "Line") {
+        obj.L = a.line;
+        obj.LE = [N("None"), N(a.type === "arrow" ? "OpenArrow" : "None")];
+      }
     }
+    obj.CA = style.opacity;
+    const gs = ctx.obj({ Type: "ExtGState", CA: style.opacity, ca: style.opacity,
+      BM: isHighlighter(a.type) ? "Multiply" : "Normal" });
+    const appearance = ctx.flateStream(appearanceCommands({...a, rect: r}, style, color), {
+      Type: "XObject", Subtype: "Form", BBox: r,
+      Resources: ctx.obj({ExtGState: ctx.obj({GS: gs})}),
+    });
+    obj.AP = ctx.obj({ N: ctx.register(appearance) });
     const ref=ctx.register(ctx.obj(obj)),list=page.node.lookup(N('Annots'));
     page.node.set(N('Annots'),ctx.obj([...(list instanceof PDFArray?list.asArray():[]),ref]));
     if(this.addedAnnotations){if(!this.addedAnnotations.has(a.page))this.addedAnnotations.set(a.page,new Set());this.addedAnnotations.get(a.page).add(ref.toString());}
+    return ref;
   }
   async extractPages(indices) {
     if (

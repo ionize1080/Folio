@@ -90,6 +90,12 @@ def embedded_images(doc,pages):
 def process(args):
  import pikepdf
  action=args.get('action');options=args.get('options') or {}
+ if action=='bookmark-tools':
+  from bookmark_output import process as bookmarks
+  return bookmarks(args)
+ if action=='text-outlines':
+  from text_outlines import process as outlines
+  return outlines(args)
  if action=='organize-pages':
   from page_organization import process as organize
   return organize(args)

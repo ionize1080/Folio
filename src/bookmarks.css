@@ -171,6 +171,84 @@ body.dark .st-state[data-status=review], body.dark .st-state[data-status=manual]
 .rule-toolbar:has(+ label #space-convert), #modal-body > .rule-toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
 .rule-memory-toolbar { display: grid; grid-template-columns: minmax(0, 1fr) 180px auto auto; gap: 8px; align-items: center; }
 #batch-fields { display: flex; flex-direction: column; gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel2); }
+
+/* Rule selection stays available while scrolling through the difference list. */
+#modal[open]:has(#batch-op) {
+  display: flex;
+  flex-direction: column;
+  height: min(782px, 92vh);
+  max-height: calc(100vh - 24px);
+  overflow: hidden;
+}
+#modal:has(#batch-op) :is(.modal-header, #modal-footer) { flex: none; }
+#modal:has(#batch-op) #modal-body {
+  min-height: 0;
+  max-height: none;
+  flex: 1;
+  padding: 0;
+  overflow: hidden;
+  gap: 0;
+}
+#modal[open] #modal-body > .batch-grid {
+  display: grid;
+  grid-template-columns: clamp(174px, 20vw, 220px) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1 1 auto;
+  min-height: 0;
+}
+#modal-body .batch-selector, #modal-body .batch-work {
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  overscroll-behavior: contain;
+  min-width: 0;
+  gap: 14px;
+  padding: 18px 22px;
+}
+#modal-body .batch-selector {
+  border-right: 1px solid var(--line);
+  background: var(--panel2);
+  padding-inline: 12px;
+  gap: 10px;
+}
+#modal-body .batch-grid > .batch-selector { grid-column: 1; }
+#modal-body .batch-selector .choice-cards { grid-template-columns: 1fr; gap: 3px; }
+#modal-body .batch-selector .choice-cards button[role=radio] {
+  justify-content: start;
+  height: auto;
+  min-height: 36px;
+  padding: 8px 12px;
+  background: transparent;
+  box-shadow: none;
+  border: 0;
+}
+#modal-body .batch-selector .choice-cards button[aria-checked=true] {
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 var(--accent);
+}
+#modal-body .batch-work > * { flex: none; min-width: 0; }
+#modal-body .batch-work .rule-memory-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, .85fr) auto auto; }
+#modal-body .batch-work .rule-memory-toolbar > :is(input,select) { width: 100%; min-width: 0; }
+#modal-body .batch-work .hint { margin: 0; line-height: 1.6; }
+#modal-body .batch-work .batch-parameter {
+  display: grid;
+  grid-template-columns: minmax(72px, .8fr) minmax(120px, 1fr) minmax(80px, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+#modal-body .batch-parameter input:disabled { opacity: .62; }
+#modal-body .batch-work #batch-preview { max-height: none; overflow: visible; }
+#modal-body .batch-work .preview-item { overflow-wrap: anywhere; }
+@media (max-width: 1050px) {
+  #modal-body .batch-work .rule-memory-toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  #modal-body .batch-work { padding: 14px 16px; gap: 10px; }
+  #modal-body .batch-work .choice-seg { flex-wrap: wrap; }
+}
+@media (max-height: 640px) {
+  #modal:has(#batch-op) :is(.modal-header, #modal-footer) { padding-block: 10px; }
+  #modal-body .batch-selector .choice-cards button[role=radio] { min-height: 31px; padding-block: 6px; }
+}
 #modal-body > label:has(> .choice-cards) { gap: 8px; }
 #bn-preview { font-variant-numeric: tabular-nums; }
 
@@ -516,3 +594,6 @@ body.dark .rules-v2 #multi-summary .rg-issues { color: #f5c66c; }
 #modal-body label.qc-row .qc-msg { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #modal-body label.qc-row .qc-go { justify-self: end; min-height: 26px; height: 26px; padding: 0 10px; font-size: 12px; }
 #modal-body .adjust-tools button:disabled { opacity: .4; cursor: default; }
+
+.tree-row .title,.tree-row .inline-name {font-size:var(--bookmark-size,12px);}
+.tree-row .page {max-width:74px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}

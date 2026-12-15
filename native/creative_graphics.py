@@ -100,26 +100,19 @@ def make_form(writer, page, edit):
 
 def replace_operations(writer,page,edit,stream,position):
     name=make_form(writer,page,edit)
-    ctm=[1,0,0,1,0,0];stack=[]
-    for ar,op in stream.operations[:position+1]:
-        if op==b'q':stack.append(ctm[:])
-        elif op==b'Q':ctm=stack.pop() if stack else [1,0,0,1,0,0]
-        elif op==b'cm':
-            a,b,c,d,e,f=map(float,ar);A,B,C,D,E,F=ctm
-            ctm=[A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F]
-    a,b,c,d,e,f=ctm;det=a*d-b*c
-    if abs(det)<1e-12:raise ValueError('Invalid inherited transform')
-    inv=[d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
+    from content import _inverse_at
+    inv=_inverse_at(stream,position,{})
     return [([],b'q'),([FloatObject(v) for v in inv],b'cm'),([name],b'Do'),([],b'Q')]
 
 
 def place(writer,page,edits):
+    from clip_contract import source_content
     calls=[]
     for edit in edits:
         name=N('/FolioStudio'+str(UUID(edit['id'])).replace('-',''))
         existed=name in objects(page)
         if edit.get('delete'):
-            stream=ContentStream(page.get('/Contents'),writer)
+            stream=source_content(page.get('/Contents'),writer)
             stream.operations=[(a,o) for a,o in stream.operations if not(o==b'Do' and a and a[0]==name)]
             page[N('/Contents')]=writer._add_object(stream)
             resources=DictionaryObject(dict(page.get('/Resources',{})));xs=DictionaryObject(dict(objects(page)));xs.pop(name,None)
@@ -128,7 +121,7 @@ def place(writer,page,edits):
             make_form(writer,page,edit)
             legacy=N('/FolioVector'+str(UUID(edit['replaceVectorId'])).replace('-','')) if edit.get('replaceVectorId') else None
             if legacy and legacy in objects(page):
-                stream=ContentStream(page.get('/Contents'),writer)
+                stream=source_content(page.get('/Contents'),writer)
                 stream.operations=[([name],op) if op==b'Do' and ar and ar[0]==legacy else (ar,op) for ar,op in stream.operations]
                 page[N('/Contents')]=writer._add_object(stream)
                 resources=DictionaryObject(dict(page.get('/Resources',{})));xs=DictionaryObject(dict(objects(page)));xs.pop(legacy,None)

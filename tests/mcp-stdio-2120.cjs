@@ -1,0 +1,135 @@
+// Exercise the SDK transport, named pipe, live renderer, native writer and
+// desktop save. The test replaces only the external chat front end.
+const fs = require("node:fs");
+const path = require("node:path");
+const assert = require("node:assert/strict");
+const {execFileSync} = require("node:child_process");
+
+(async () => {
+  const h = await require("./ui-audit-support.cjs")("mcp-stdio-2120");
+  const {app,page,out,openPDF,capture} = h;
+  const python = process.env.FOLIO_PYTHON || path.resolve("native/runtime/python.exe");
+  const file = path.join(out,"source.pdf"), saved = path.join(out,"edited.pdf");
+  const {PDFDocument} = await import("../src/vendor/pdf-lib.js");
+  const {PdfEngine} = await import("../src/pdf-core.mjs");
+  let approve = true;
+  page.on("dialog",dialog=>approve ? dialog.accept() : dialog.dismiss());
+  page.setDefaultTimeout(90000);
+  try {
+    const doc = await PDFDocument.create();
+    for (let i=1;i<=2;i++){
+      const p=doc.addPage([480,640]);
+      p.drawText("Route A / Route A",{x:38,y:510,size:15});
+      p.drawText("Reference 1234",{x:38,y:410,size:15});
+    }
+    const engine = new PdfEngine();
+    await engine.open(await doc.save());
+    fs.writeFileSync(file,await engine.save({nodes:[],annotations:[
+      {type:"note",page:2,text:"Check the route",rect:[30,46,54,70]},
+      {type:"note",page:1,text:"Do not change",rect:[30,46,54,70]},
+    ]}));
+    await openPDF(file);
+    await app.evaluate(({app,dialog},args)=>{
+      const req=process.getBuiltinModule("node:module").createRequire(args.host);
+      const path=req("node:path");
+      const {AIDock}=req("./ai-dock.cjs");
+      dialog.showSaveDialog=async()=>({canceled:false,filePath:args.saved});
+      AIDock.prototype.open=async({pipe,token,root})=>{
+        const sdk=path.join(root,"node_modules/@modelcontextprotocol/sdk/dist/cjs/client");
+        const {Client}=req(path.join(sdk,"index.js"));
+        const {StdioClientTransport}=req(path.join(sdk,"stdio.js"));
+        const client=new Client({name:"Folio QA",version:"1.0.0"});
+        const transport=new StdioClientTransport({command:process.execPath,
+          args:[args.bridge],stderr:"pipe",
+          env:{ELECTRON_RUN_AS_NODE:"1",NODE_PATH:path.join(root,"node_modules"),
+            FOLIO_MCP_PIPE:pipe,FOLIO_MCP_TOKEN:token}});
+        globalThis.testClient=client;
+        await client.connect(transport);
+        return true;
+      };
+    },{saved,host:path.resolve("ai-host.cjs"),bridge:path.resolve("integrations/chatbox/stdio.cjs")});
+    await page.evaluate(()=>window.desktop.aiOpen());
+    console.log("SDK connected");
+    const tools=await app.evaluate(async()=> (await globalThis.testClient.listTools()).tools);
+    for(const name of ["folio_review","folio_review_add","folio_paragraphs","folio_replace_text"])
+      assert(tools.find(t=>t.name===name)?.outputSchema,name);
+    const guide=await app.evaluate(async()=> {
+      const c=globalThis.testClient, resources=await c.listResources();
+      return (await c.readResource({uri:resources.resources[0].uri})).contents[0].text;
+    });
+    assert(JSON.parse(guide));
+    const call=async(name,args,expectedError=false)=>{
+      const reply=await app.evaluate(async(_,{name,args})=>globalThis.testClient.callTool({name,arguments:args}),{name,args});
+      console.log("Tool",name,reply.isError?"declined":"completed");
+      if(expectedError) {assert(reply.isError,JSON.stringify(reply).slice(0,350));return reply.content[0].text;}
+      assert(!reply.isError,reply.content?.[0]?.text);
+      assert.deepEqual(JSON.parse(reply.content[0].text),reply.structuredContent);
+      return reply.structuredContent;
+    };
+    const review=await call("folio_review",{page:2});
+    assert.equal(review.rows.length,1);
+    const comment={replyTo:review.rows[0].id,text:"Checked\u2028in review\u2029第二段 😀"};
+    await call("folio_review_add",{revision:review.revision,items:[comment]});
+    await call("folio_review_add",{revision:review.revision,items:[comment]},true);
+    const all=await call("folio_review",{page:2});
+    assert.equal(all.rows.length,2);
+    assert.equal(all.rows.find(r=>r.draft).text,comment.text);
+    const get=query=>call("folio_paragraphs",{page:2,query});
+    const rows=await get("Route A");
+    assert.equal(rows.total,1);
+    const args={page:2,revision:rows.revision,changes:[{id:rows.items[0].id,before:"Route A",after:"Route B"}]};
+    assert.match(await call("folio_replace_text",args,true),/occurrence/);
+    args.changes[0].occurrence=2;
+    approve=false;
+    await call("folio_replace_text",{...args,apply:true},true);
+    approve=true;
+    const preview=await call("folio_replace_text",args);
+    assert(!preview.applied);
+    assert.equal(preview.revision,rows.revision);
+    assert.equal((await get("Route B")).total,0);
+    const first=await call("folio_replace_text",{...args,apply:true});
+    assert(first.applied);
+    await call("folio_replace_text",{...args,apply:true},true);
+    const result=await get("Route B");
+    assert.equal(result.items[0].text,"Route A / Route B");
+    assert(result.items[0].edited);
+    const next=await get("Reference");
+    const changes=[
+      {id:result.items[0].id,before:"Route B",after:"Route C"},
+      {id:next.items[0].id,before:"1234",after:"9182"},
+    ];
+    await call("folio_replace_text",{page:2,revision:next.revision,changes,apply:true});
+    assert.equal((await get("Route C")).total,1);
+    assert.equal((await get("9182")).total,1);
+    const count=()=>page.evaluate(async()=>(await import("./app.mjs")).S.nativeEdits.length);
+    assert.equal(await count(),2);
+    await page.keyboard.press("Control+z");
+    await page.waitForFunction(async()=>(await import("./app.mjs")).S.nativeEdits.length===1);
+    assert.equal((await get("Route B")).total,1);
+    assert.equal((await get("9182")).total,0);
+    await page.keyboard.press("Control+y");
+    await page.waitForFunction(async()=>(await import("./app.mjs")).S.nativeEdits.length===2);
+    await page.waitForFunction(async()=>!(await import("./app.mjs")).S.busy);
+    console.log("Saving after redo");
+    await page.keyboard.press("Control+Shift+s");
+    await page.waitForFunction(()=>document.querySelector("#doc-name").textContent==="edited.pdf");
+    const text=JSON.parse(execFileSync(python,["-c","import fitz,sys,json;print(json.dumps([p.get_text() for p in fitz.open(sys.argv[1])]))",saved],{encoding:"utf8",windowsHide:true}));
+    assert.match(text[0],/Route A \/ Route A/);
+    assert.match(text[0],/1234/);
+    assert.match(text[1],/Route A \/ Route C/);
+    assert.match(text[1],/9182/);
+    assert.doesNotMatch(text[1],/1234|Route B/);
+    const after=new PdfEngine();
+    await after.open(new Uint8Array(fs.readFileSync(saved)));
+    const comments=after.comments().rows;
+    assert.equal(comments.length,3);
+    assert.equal(comments.find(r=>r.isReply).text,comment.text);
+    assert.equal(comments.find(r=>r.isReply).parent,comments.find(r=>r.text==="Check the route").ref);
+    await capture("mcp-saved.png");
+    assert.deepEqual(h.errors,[]);
+    console.log("MCP SDK, resources, structured output, revision, rejection, preview, re-edit, undo/redo, saved text and reply passed");
+  } finally {
+    await app.evaluate(async()=>globalThis.testClient?.close()).catch(()=>{});
+    await h.close();
+  }
+})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -69,9 +69,19 @@ def opentype(blob,mapping=None):
     if units!=1000 and any('FontMatrix' in fd.rawDict for fd in getattr(top,'FDArray',[])):
         raise ValueError('此 CFF 字体包含独立的字形变换')
     metrics={}
+    from fontTools.misc.arrayTools import unionRect, intRect
+    bbox=None
+    min_left=min_right=max_extent=None
     for name in order:
-        old=top.CharStrings[name];pen=BoundsPen(None);old.draw(pen);width=round(old.width)
-        metrics[name]=(width,round(pen.bounds[0]) if pen.bounds else 0)
+        old=top.CharStrings[name];pen=BoundsPen(top.CharStrings);old.draw(pen);width=round(old.width)
+        lsb=round(pen.bounds[0]) if pen.bounds else 0
+        metrics[name]=(width,lsb)
+        if pen.bounds:
+            bbox=pen.bounds if bbox is None else unionRect(bbox,pen.bounds)
+            extent=lsb+math.ceil(pen.bounds[2])-math.floor(pen.bounds[0])
+            min_left=lsb if min_left is None else min(min_left,lsb)
+            min_right=width-extent if min_right is None else min(min_right,width-extent)
+            max_extent=extent if max_extent is None else max(max_extent,extent)
     bold=bool(face.flags.get('bold'));italic=bool(face.flags.get('italic'));name=face.name
     fb=FontBuilder(units,isTTF=False);fb.setupGlyphOrder(order);fb.setupCharacterMap(cmap);fb.setupHorizontalMetrics(metrics)
     ascent=round(face.ascender*units);descent=round(face.descender*units)
@@ -85,6 +95,17 @@ def opentype(blob,mapping=None):
     cff.otFont=fb.font;fb.font.sfntVersion='OTTO'
     fb.font['CFF ']=newTable('CFF ');fb.font['CFF '].cff=cff
     fb.font['head'].macStyle=(1 if bold else 0)|(2 if italic else 0)
+    # Reuse the exact Bézier bounds measured for the side bearings. Otherwise
+    # fontTools interprets every CFF program two more times, for CFF and hhea.
+    top.FontBBox=list(intRect(bbox)) if bbox is not None else [0,0,0,0]
+    head=fb.font['head']
+    head.xMin,head.yMin,head.xMax,head.yMax=top.FontBBox
+    hhea=fb.font['hhea']
+    hhea.advanceWidthMax=max(width for width,_ in metrics.values())
+    hhea.minLeftSideBearing=min_left or 0
+    hhea.minRightSideBearing=min_right or 0
+    hhea.xMaxExtent=max_extent or 0
+    fb.font.recalcBBoxes=False
     # This wrapper is derived data. Wall-clock timestamps made identical PDF
     # fonts acquire a new key on every inspection, defeating font reuse.
     fb.font.recalcTimestamp=False

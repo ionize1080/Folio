@@ -22,6 +22,10 @@ function prepareProfile(appData, override) {
 
 function migrateSettings(value = {}) {
   const s = structuredClone(value);
+  // The host injects the current private pipe only into live IPC responses.
+  // Neither a profile export nor the next process can use its session token.
+  if (Array.isArray(s.mcp?.servers))
+    s.mcp.servers = s.mcp.servers.filter(server=>server?.id !== 'folio-pdf');
   const legacy = s.providers?.['folio-qwen'];
   const fake = s.customProviders?.find(p => p.id === 'folio-qwen');
   // An empty old seed is disposable. A configured account is user data: retain
@@ -38,7 +42,7 @@ function settings(value, {root, pipe, token}) {
   const s = migrateSettings(value);
   return {...s, autoUpdate:false, allowReportingAndTracking:false,
     mcp:{...s.mcp, enabledBuiltinServers:s.mcp?.enabledBuiltinServers || [],
-      servers:[...(s.mcp?.servers || []).filter(s => s.id !== 'folio-pdf'),
+      servers:[...(s.mcp?.servers || []),
         {id:'folio-pdf', name:'Folio PDF', enabled:true,
           transport:{type:'stdio', command:process.execPath,
             args:[path.join(root,'stdio.cjs')],

@@ -353,8 +353,9 @@ else app.whenReady().then(async () => {
   if (updater.settings.autoCheck)
     setTimeout(() => updater.check().catch(() => {}), 5000);
   fileStore = new FileStore(
-    async (name, kind) => {
+    async (name, kind, title) => {
       const r = await dialog.showSaveDialog(win, {
+        ...(title ? {title} : {}),
         defaultPath: name,
         filters: [{ name: kind.toUpperCase(), extensions: [kind] }],
       });
@@ -477,7 +478,7 @@ else app.whenReady().then(async () => {
     for(const file of r.filePaths){total+=(await fs.stat(file)).size;if(total>100*1024**2)throw Error('本批输入超过 100 MB');files.push({name:path.basename(file),bytes:await fs.readFile(file)});}
     return files;
   });
-  ipc("save", (data) => {const owner=sender();return fileStore.save(data,progress=>{if(!owner.isDestroyed())owner.send('save-progress',progress);});});
+  ipc("save", (data) => {const owner=sender();return fileStore.saveFromEditor(data,progress=>{if(!owner.isDestroyed())owner.send('save-progress',progress);});});
   ipc('bookmark-links',items=>require('./bookmark-links.cjs').checkLinks(items,(url,options)=>require('electron').net.fetch(url,options)));
   ipc("save-prepare", (data) => fileStore.prepare(data));
   ipc("edit-text-field", command => {
@@ -513,7 +514,7 @@ else app.whenReady().then(async () => {
   ipc("storage-budget",async value=>{if(value!==undefined)await storageBudget.setLimit(value);const ocr=await ocrJobs.prune(Math.max(0,storageBudget.limit-storageBudget.status().bytes));return {...storageBudget.status(),ocrBytes:ocr.bytes,pinnedOverBudget:ocr.pinnedOverBudget};});
   app.on("before-quit", () => ocrJobs.stop());
   ipc("qpdf", (data) => {
-    if (!["qpdf-status", "qpdf-decrypt"].includes(data?.command))
+    if (!["qpdf-status", "qpdf-decrypt", "qpdf-repair"].includes(data?.command))
       throw Error("无效的 qpdf 请求");
     return editorWorker("qpdf").run({
       command: data.command,

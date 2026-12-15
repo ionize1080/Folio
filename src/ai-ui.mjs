@@ -11,6 +11,8 @@ import {installToolLibrary} from "./tool-library.mjs";
 import {installWebPDF} from "./web-pdf-ui.mjs";
 import {installImageTools} from "./ai-images.mjs";
 import {installAIResize} from "./ai-resize.mjs";
+import {reviewTools} from "./ai-review.mjs";
+import {paragraphTools} from "./ai-paragraphs.mjs";
 import {installGraphicsUI} from "./graphics-ui.mjs";
 import {installDocumentAssembly} from "./document-assembly-ui.mjs";
 import {vectorTool} from "./ai-vectors.mjs";
@@ -61,6 +63,8 @@ export function installAI({
   saveProject,
   getViewContext,
   replaceDocument,
+  readComments,
+  paintComments,
 }) {
   const desktop = window.desktop;
   if (!desktop?.aiOpen) return;
@@ -171,6 +175,25 @@ export function installAI({
     return id + "/" + revision;
   };
   const liveContext=installLiveContext({S,view:getViewContext});
+  const paragraphs = paragraphTools({
+    S,rev,large:getLargeDocument,apply:applyContent,
+    approve:({page,changes,apply})=>{
+      if (auto) return true;
+      const action = !changes ? "读取可编辑段落" : apply ? "替换正文" : "预览正文替换";
+      const details = changes ? changes.map(c=>
+        c.id+(c.occurrence ? " · "+c.occurrence : "")+"\n"+JSON.stringify(c.before)+" → "+JSON.stringify(c.after)
+      ).join("\n\n") : "匹配的段落文字将发送给当前对话模型。";
+      return confirm("AI · "+S.name+" · 第 "+page+" 页 · "+action+"\n\n"+details);
+    },
+  });
+  const review = reviewTools({
+    S,rev,read:readComments,large:getLargeDocument,
+    rotation:page=>surface.rotation(page),
+    apply:annotations=>{commit(S.nodes,{annotations});paintComments();},
+    approve:request=>auto || confirm("AI · "+S.name+" · "+request.action+"\n"+
+      (request.items ? request.items.map(item=>"第 "+item.page+" 页"+(item.replyTo?" · 回复 "+item.replyTo:"")+"\n"+item.text).join("\n\n") :
+        "批注文字将发送给当前对话模型。")),
+  });
   function currentSelection() {
     const ids = [...S.selected];
     const live=liveContext();
@@ -209,6 +232,8 @@ export function installAI({
       if (Date.now() > deadline) throw Error("请求已过期，未应用修改");
     };
     timely();
+    if (name==="folio_paragraphs" || name==="folio_replace_text") return paragraphs(name,a,timely);
+    if (name==="folio_review" || name==="folio_review_add") return review(name,a,timely);
     if(name==='folio_studio'){if(!graphicsContext.approve(a))throw Error('用户取消操作');return studio({...a,...(a.action==='open'?{visible:a.visible===true}:{})});}
     if(name==='folio_organize'){if(a.revision!==rev())throw Error('请获取最新文档修订');if(!graphicsContext.approve(a))throw Error('用户取消操作');return documentUtilities({action:'organize-pages',options:a.options});}
     if(['folio_fonts','folio_render','folio_structure'].includes(name))return engineering(name,a);

@@ -91,6 +91,19 @@ def font_metrics(font):
 def advances(page, stream):
     fonts=page['/Resources'].get('/Font',{}); fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     state={'font':None,'size':0,'char':0,'word':0};stack=[];cache={};out={}
+    widths_by_ref={}
+    def metrics(font):
+        if font.get('/Subtype')=='/Type0' and font.get('/Encoding')=='/Identity-H':
+            cid=font['/DescendantFonts'][0].get_object()
+            array=cid.get('/W')
+            if hasattr(array,'idnum'):
+                # The default width belongs to the descendant, independently
+                # of the shared array. A resource name is local to a Form.
+                key=(array.idnum,array.generation)
+                if key not in widths_by_ref:
+                    widths_by_ref[key]=font_metrics(font)[1]
+                return 2,widths_by_ref[key],float(cid.get('/DW',1000))
+        return font_metrics(font)
     for i,(args,op) in enumerate(stream.operations):
         if op==b'q':stack.append(state.copy())
         elif op==b'Q':state=stack.pop() if stack else {'font':None,'size':0,'char':0,'word':0}
@@ -101,7 +114,7 @@ def advances(page, stream):
             if op==b'"':state.update(word=float(args[0]),char=float(args[1]))
             try:
                 key=state['font']
-                if key not in cache:cache[key]=font_metrics(fonts[key].get_object())
+                if key not in cache:cache[key]=metrics(fonts[key].get_object())
                 step,widths,default=cache[key];size=state['size']
                 if abs(size)<1e-12:raise ValueError('字号为零')
                 values=args[0] if op==b'TJ' else [args[-1]];nums=[]
@@ -121,6 +134,112 @@ def advances(page, stream):
                 out[i]=prefix+[([ArrayObject(nums)],b'TJ')]
             except (ValueError,KeyError,TypeError,IndexError):out[i]=None
     return out
+
+
+def tagged_line_site(stream, entries, scope):
+    """Preserve one MCID and its unselected lines inside a long text object.
+
+    Split the text object at both marks and the first selected show. Each
+    mark then encloses complete BT/ET pairs (ISO 32000-2, 14.6), including
+    the new Form. Rebuild text line matrices only at known line boundaries.
+    A later Td, TD or T* uses the line matrix, not any preceding glyph widths.
+    """
+    first = min(entry['at'] for entry in entries)
+    begin, end = entries[0].get('begin'), entries[0].get('end')
+    start, stop = scope['at'], scope['end']
+    if (begin is None or end is None or not (
+            begin < start < first < stop < end or start < begin < first < end < stop)
+            or end - begin > 16384 or any(entry.get('begin') != begin or entry.get('end') != end
+                or entry.get('semanticScopes') or entry.get('flowScope') for entry in entries)):
+        return None
+    ops = stream.operations
+    # A split cannot close an enclosing marked sequence or a clipping text
+    # object. Keep graphics changes, quote operators and nested tags on the
+    # original whole-scope path.
+    depth = 0
+    for i in range(begin + 1, end):
+        args, op = ops[i]
+        if op in (b'BDC', b'BMC'):
+            if start < i < stop or (i == start and depth):
+                return None
+            depth += 1
+        elif op == b'EMC':
+            if start < i < stop or depth <= 0:
+                return None
+            depth -= 1
+        elif op == b'gs' and i < (start if begin < start else first):
+            # The existing state remains active through ET/BT. The graphics
+            # and text-mode checks in check_editable still apply to each run.
+            continue
+        elif op not in (b'Tf', b'Tw', b'Tc', b'TL', b'Tm', b'Td', b'TD', b'T*', b'Tj', b'TJ',
+                        b'Tz', b'Ts', b'i', b'g', b'G', b'rg', b'RG', b'k', b'K', b'cs', b'CS',
+                        b'scn', b'SCN', b'sc', b'SC'):
+            return None
+    if depth:
+        return None
+
+    def replay(cut):
+        if cut==end-1 and ops[cut][1]==b'EMC':
+            return []
+        leading = None
+        moved = False
+        sequence = []
+        for args, op in ops[begin + 1:cut]:
+            if op == b'TL':
+                leading = float(args[0])
+            elif op == b'Tm':
+                sequence = [(args, op)]
+                moved = False
+            elif op in (b'Td', b'TD'):
+                if op == b'TD':
+                    leading = -float(args[1])
+                sequence.append((args, b'Td'))
+                moved = False
+            elif op == b'T*':
+                # An inherited TL is still active when no TL or TD supersedes it.
+                sequence.append(([FloatObject(0), FloatObject(-leading)], b'Td')
+                                if leading is not None else ([], op))
+                moved = False
+            elif op in (b'Tj', b'TJ'):
+                moved = True
+        if leading is not None and any(op == b'T*' for _, op in sequence):
+            return None
+        if len(sequence)>128:
+            # Collapse long word-by-word Td runs to a single equivalent Tm.
+            # Unknown inherited leading cannot be inferred across a T*.
+            a,b,c,d,e,f=1.,0.,0.,1.,0.,0.
+            for values,operation in sequence:
+                if operation==b'Tm':
+                    a,b,c,d,e,f=map(float,values)
+                elif operation==b'Td':
+                    tx,ty=map(float,values)
+                    e+=tx*a+ty*c
+                    f+=tx*b+ty*d
+                else:
+                    return None
+            sequence=[([FloatObject(n) for n in (a,b,c,d,e,f)],b'Tm')]
+        if moved:
+            for _, op in ops[cut:end]:
+                if op in (b'Tm', b'Td', b'TD', b'T*'):
+                    break
+                if op in (b'Tj', b'TJ'):
+                    return None
+        return sequence
+
+    boundaries = {}
+    for at in ((start, stop) if begin < start else ()):
+        commands = replay(at)
+        if commands is None:
+            return None
+        boundaries[at] = [([], b'ET'), ops[at], ([], b'BT')] + commands
+    resume = replay(first)
+    if resume is None:
+        return None
+    # A Form inherits the source text state. Restore normal character and
+    # word spacing just for the newly typeset text, inside its own q/Q.
+    reset = [([FloatObject(v)], op) for op, v in (
+        (b'Tc', 0), (b'Tw', 0), (b'Tz', 100), (b'Ts', 0), (b'Tr', 0), (b'TL', 0))]
+    return boundaries, (first - 1, resume, reset)
 
 
 def shared_line_site(stream, entries):

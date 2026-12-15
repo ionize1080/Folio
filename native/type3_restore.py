@@ -10,6 +10,10 @@ import io
 import math
 
 
+class BitmapGlyphError(ValueError):
+    """An image mask in a glyph cannot be converted to an outline font."""
+
+
 def restore(font, siblings=None):
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -71,6 +75,7 @@ def restore(font, siblings=None):
                 x,y,w,h=map(float,args);pen.moveTo(point(x,y));pen.lineTo(point(x+w,y));pen.lineTo(point(x+w,y+h));pen.lineTo(point(x,y+h));pen.closePath();opened=False
             elif op in (b'f',b'F'):
                 if opened:pen.closePath();opened=False
+            elif op==b'INLINE IMAGE':raise BitmapGlyphError('Type3 字形包含位图')
             else:raise ValueError('Type3 字形包含非单色轮廓绘制：'+op.decode('ascii',errors='replace'))
         if stack:raise ValueError('Type3 图形状态不平衡')
         if opened:pen.closePath()

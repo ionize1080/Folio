@@ -1,0 +1,228 @@
+name: Folio 2.12.0 parallel Windows release
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: folio-release-2120
+  cancel-in-progress: false
+env:
+  ZIP: Folio-PDF-Studio-2.12.0-portable-win-x64.zip
+  PYTHONUTF8: '1'
+jobs:
+  build:
+    name: Build Windows and source archives
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    outputs:
+      sha: ${{ steps.hash.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci && node scripts/check-docs.mjs
+      - name: Download pinned dependencies from the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v2.9.0 --pattern '*-portable-win-x64.zip' --output dependencies.zip
+      - name: Verify dependencies and rebuild from the current checkout
+        run: python scripts/restore-release-291.py dependencies.zip --rebuild-chatbox && python scripts/patch-pdf-mcp.py && npm run build:win && npm run test:package
+      - run: native/runtime/python.exe tests/editor-precision-290.py
+      - run: native/runtime/python.exe tests/pdf-boundaries-2100.py
+      - run: native/runtime/python.exe tests/audit-fixes-2101.py
+      - run: native/runtime/python.exe tests/pdf-standards-2110.py
+      - run: native/runtime/python.exe tests/standards-boundaries-2120.py
+      - run: native/runtime/python.exe tests/bitmap-text-2120.py
+      - run: native/runtime/python.exe tests/form-scopes-2120.py
+      - run: native/runtime/python.exe tests/targeted-save-2120.py
+      - run: native/runtime/python.exe tests/tagged-lines-2120.py
+      - run: native/runtime/python.exe tests/editor-resources-2120.py
+      - run: native/runtime/python.exe tests/bookmark-output-2120.py
+      - run: native/runtime/python.exe tests/text-outlines-2120.py
+      - run: native/runtime/python.exe tests/xref-recovery-2120.py
+      - run: native/runtime/python.exe tests/font-cache-atomic-v191.py
+      - run: node tests/batch-rules-2120.cjs
+      - run: node tests/mcp-stdio-2120.cjs
+      - run: python scripts/archive-release.py deliverables
+      - id: hash
+        run: |
+          "sha=$((Get-FileHash "deliverables/$env:ZIP").Hash)" >> $env:GITHUB_OUTPUT
+          Copy-Item tests/output/package-report.json deliverables
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-2120
+          path: deliverables/${{ env.ZIP }}
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-2120
+          path: |
+            deliverables/*-source.zip
+            deliverables/*.json
+            deliverables/*.txt
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
+
+  documents:
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    name: Public PDF / ${{ matrix.suite }}
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1','2','3','4',incremental,save,bookmarks]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: 'false'
+      - name: Public editing corpus shard
+        if: matrix.suite != 'incremental' && matrix.suite != 'save' && matrix.suite != 'bookmarks'
+        run: native/runtime/python.exe tests/editing-260-public.py --shard ${{ matrix.suite }}
+      - name: Independent readers and incremental save
+        if: matrix.suite == 'incremental'
+        run: native/runtime/python.exe tests/incremental-corpus-270.py prepare && node tests/incremental-corpus-270.mjs && native/runtime/python.exe tests/incremental-corpus-270.py verify && node tests/save-performance-270.mjs
+      - name: Unprotected save and reopen
+        if: matrix.suite == 'save'
+        run: native/runtime/python.exe tests/save-281-native.py prepare && node tests/save-corpus-281.mjs && node tests/save-performance-281.mjs
+      - name: Bookmark destinations after paragraph edits
+        if: matrix.suite == 'bookmarks'
+        run: node tests/bookmark-source-282.mjs && node tests/bookmark-save-282.cjs
+
+  packaged:
+    name: Windows ZIP / ${{ matrix.suite }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ['1','2','3','4','5','6',documents,navigation,updater,editor,review,recognition,bookmarks,prepress,languages]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          submodules: recursive
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-2120
+          path: deliverables
+      - name: Verify the exact archive produced by this run
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force tests/output | Out-Null
+          if ((Get-FileHash "deliverables/$env:ZIP").Hash -ne '${{ needs.build.outputs.sha }}') { throw 'Archive mismatch' }
+      - name: Unpack without rebuilding Electron or the document engines
+        shell: pwsh
+        run: |
+          7z x -bd -y -odist "deliverables/$env:ZIP"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Rename-Item -LiteralPath dist/Folio-PDF-Studio -NewName Folio-PDF-Studio-win-x64
+          $base = (Resolve-Path dist/Folio-PDF-Studio-win-x64).Path
+          "FOLIO_EXE=$base\Folio.exe" >> $env:GITHUB_ENV
+          "FOLIO_UPDATE_ZIP=$PWD\deliverables\$env:ZIP" >> $env:GITHUB_ENV
+      - uses: ./.github/actions/setup-workbench
+        with:
+          conversion: 'false'
+          models: 'false'
+          fixtures: ${{ matrix.suite == '2' || matrix.suite == '3' || matrix.suite == '4' }}
+      - name: Prepare isolated editing fixtures
+        if: contains(fromJSON('["1","2","3","4","5","6"]'), matrix.suite)
+        shell: pwsh
+        run: |
+          native/runtime/python.exe tests/creative-native.py && native/runtime/python.exe tests/page-organization.py && native/runtime/python.exe tests/workflow-250-fixture.py && native/runtime/python.exe tests/image-studio-geometry.py && native/runtime/python.exe tests/pdf-loading-fixtures.py && node --test tests/studio-270.test.mjs && native/runtime/python.exe tests/studio-270-native.py && native/runtime/python.exe tests/save-281-native.py prepare
+      - name: Run original package acceptance group
+        if: contains(fromJSON('["1","2","3","4","5","6"]'), matrix.suite)
+        run: |
+          node scripts/package-shard-283.cjs ${{ matrix.suite }}
+      - name: Concurrent documents, shell forwarding and workspace
+        if: matrix.suite == 'documents'
+        run: node tests/multi-open-290.cjs && node tests/multi-open-290.cjs --split && node tests/shell-open-290.cjs && node tests/workspace-290.cjs && node tests/tools-2100.cjs
+      - name: Long-document navigation, search and fonts
+        if: matrix.suite == 'navigation'
+        run: node tests/viewer-290.cjs && node tests/bookmark-jump-ui-2101.cjs && node tests/standards-ui-2110.cjs && node tests/find-290.cjs && native/runtime/python.exe tests/font-sfnt-290.py
+      - name: Packaged page editing and undo history
+        if: matrix.suite == 'editor'
+        run: node tests/page-edit-selection-ui.cjs && node tests/page-edit-history-ui.cjs
+      - name: Annotation geometry, replies and concurrent save recovery
+        if: matrix.suite == 'review'
+        run: node tests/annotations-ui-2120.cjs && node tests/comment-sidebar-2120.cjs && node tests/save-conflicts-2120.cjs && node tests/save-draft-2120.cjs
+      - name: OCR scroll stability, zoom and local paragraph correction
+        if: matrix.suite == 'recognition'
+        run: node tests/ocr-viewport-2120.cjs && node tests/paragraph-ocr-2120.cjs && node tests/bitmap-text-2120.cjs
+      - name: Bookmark destinations, link generation, contents pages and section ordering
+        if: matrix.suite == 'bookmarks'
+        run: node tests/bookmark-panel-2120.cjs
+      - name: Text outlines, inherited clips and recovery copies
+        if: matrix.suite == 'prepress'
+        run: node tests/text-outlines-2120.cjs && node tests/fit-ink-2120.cjs && node tests/xref-recovery-2120.cjs
+      - name: Localized compact panels and keyboard search
+        if: matrix.suite == 'languages'
+        run: node tests/panels-languages-2120.cjs
+      - name: Real update, rollback and packaged worker identity
+        if: matrix.suite == 'updater'
+        run: python tests/update-python-201.py && node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: receipts-2120-${{ matrix.suite }}
+          path: |
+            tests/output/packaged-*-283.json
+            tests/output/*-290.json
+            tests/output/*-280.json
+            tests/output/ocr-viewport-2120/*.png
+            tests/output/annotations-2120/*.png
+            tests/output/ui-audit-283/*-2120/*.png
+            tests/output/ui-audit-283/panels-languages-2120/report.json
+            tests/output/comments-2120/*.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Publish verified Windows release
+    needs: [build, documents, packaged]
+    if: github.ref == 'refs/heads/main' && github.repository == 'ionize1080/Folio'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-2120
+          path: deliverables
+      - uses: actions/download-artifact@v4
+        with:
+          name: source-2120
+          path: deliverables
+      - name: Verify main CI, record evidence and publish the tested archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python scripts/evidence-2120.py && python scripts/publish-verified.py 2.12.0

@@ -145,6 +145,12 @@ export function localizeTree(root) {
   if(root.nodeType!==1 || fastSkipTags.has(root.tagName))return;
   const cl = root.classList;
   if(cl && (cl.contains('textLayer') || cl.contains('page-tiles') || cl.contains('thumb-canvas') || cl.contains('thumb-frame')))return;
+  // A textarea's children contain the original value. Only its accessible
+  // name and other UI attributes may be localized when inserting the field.
+  if(root.tagName==='TEXTAREA'){
+    if(!excluded(root.parentElement))renderAttributes(root);
+    return;
+  }
   if(excluded(root))return;
   renderAttributes(root);
   for(const child of root.childNodes) {

@@ -44,8 +44,12 @@ export function validate(nodes, pageCount = Infinity) {
     ids.add(n.id);
     if (!/^#[0-9a-f]{6}$/i.test(n.color)) throw Error("书签颜色无效");
     const t = n.target;
-    if (!t || !["dest", "preserve"].includes(t.kind))
+    if (!t || !["dest", "preserve", "none"].includes(t.kind))
       throw Error("跳转目标无效");
+    if (t.kind === "none" && t.page != null) throw Error("无动作书签不能包含跳转页码");
+    if (t.kind === "dest" && t.named != null &&
+        (typeof t.named !== "string" || !t.named.trim() || t.named.length > 1024 || /[\x00-\x1f]/.test(t.named)))
+      throw Error("命名目标名称无效");
     if (
       t.kind === "preserve" &&
       t.page != null &&

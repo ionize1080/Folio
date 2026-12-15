@@ -96,6 +96,8 @@ export function preserveLine(model, glyphs, anchors) {
     g.size === s.style?.size &&
     Math.abs(g.scale - (s.style?.horizontalScale ?? 100) / 100) < 0.001;
   const placements = [];
+  const expanded = [];
+  let canTighten = !boundaries.size, overflow = 0;
   let x = source[lo].originX;
   const right = boundaries.has(hi + 1)
     ? source[hi + 1].originX - model.size * 0.3
@@ -123,15 +125,46 @@ export function preserveLine(model, glyphs, anchors) {
       });
     } else {
       const ox = g.start < a && before ? before.originX : x;
-      if (g.text.trim() && ox + (g.x - g.originX) + g.w > right + 0.25)
-        return false;
+      if (g.text.trim()) {
+        const ink = before || g;
+        overflow = Math.max(overflow, ox + (ink.x - ink.originX) + ink.w - right);
+      }
       placements.push({ g, x: ox, y: source[lo].baseline, source: before });
       const next = before && byOffset.get(before.end);
+      if (g.text === " " || g.text === "\xa0") {
+        const gap = next ? next.originX - before.originX : 0;
+        // Use only excess justification space already present in the PDF.
+        // Tabular spacing, geometric gaps and custom tracking stay intact.
+        if (!next || before.synthetic || !next.text.trim() ||
+            !placements.at(-2)?.g.text.trim() || gap > g.size * 0.8 ||
+            !Number.isFinite(g.advance) || g.advance <= 0 || gap <= g.advance ||
+            Math.abs(next.baseline - before.baseline) >= 0.5)
+          canTighten = false;
+        else expanded.push({ index: placements.length - 1, gap, spare: gap - g.advance });
+      }
       x =
         ox +
         (next && Math.abs(next.baseline - before.baseline) < 0.5
           ? Math.max(0, next.originX - before.originX)
           : g.advance);
+    }
+  }
+  if (overflow > 0.25) {
+    if (!canTighten || expanded.length < 3) return false;
+    const step = overflow / expanded.length;
+    const widths = expanded.map(g => g.gap);
+    if (Math.max(...widths) - Math.min(...widths) > 0.25 ||
+        expanded.some(g => g.spare < step)) return false;
+    let count = 0;
+    for (let i = expanded[0].index; i < placements.length; i++) {
+      const pos = placements[i];
+      if (pos.g.start >= to) break;
+      pos.x -= count * step;
+      if (pos.g.text.trim()) {
+        const ink = pos.source || pos.g;
+        if (pos.x + ink.x - ink.originX + ink.w > right + 0.25) return false;
+      }
+      if (i === expanded[count]?.index) count++;
     }
   }
   for (const { g, x, y, source: s } of placements) {

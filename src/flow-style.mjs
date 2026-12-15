@@ -44,6 +44,8 @@ export function sourceStyles(model, objects) {
   const src = objects
     .filter((o) => sources.has(o.index))
     .sort((a, b) => order.get(a.index) - order.get(b.index));
+  const inferred = src.find(o => o.outlineInferred);
+  if (inferred) model.characterWarning = inferred.fontFallback;
   const savedParagraph = src.length && src.every(
     (o) => o.flowGroup != null && o.flowText === model.text,
   );

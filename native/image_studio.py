@@ -24,6 +24,7 @@ def source_clips(args):
     constructed; later cm operators and q/Q must not transform its old points.
     """
     from image_adjustments import source_object
+    from clip_contract import concatenate
     _,stream,at=source_object(args)
     matrix=(1,0,0,1,0,0);clips=();stack=[];path=[];pending=None
     current=start=None
@@ -35,9 +36,9 @@ def source_clips(args):
     for values,op in stream.operations[:at]:
         if op==b'q':stack.append((matrix,clips))
         elif op==b'Q':matrix,clips=stack.pop() if stack else ((1,0,0,1,0,0),())
-        elif op==b'cm':
-            a,b,c,d,e,f=map(float,values);A,B,C,D,E,F=matrix
-            matrix=(A*a+C*b,B*a+D*b,A*c+C*d,B*c+D*d,A*e+C*f+E,B*e+D*f+F)
+        elif op==b'cm':matrix=concatenate(matrix,values)
+        elif matrix is None and op in (b're',b'm',b'l',b'c',b'v',b'y'):
+            path.append(None)
         elif op==b're':
             x,y,w,h=map(float,values);points=[point(x,y),point(x+w,y),point(x+w,y+h),point(x,y+h)]
             emit(points[0],b'm')
@@ -59,6 +60,8 @@ def source_clips(args):
         if op in (b'n',b'S',b's',b'f',b'F',b'f*',b'B',b'B*',b'b',b'b*'):
             if pending is not None:clips+=((tuple(path),pending),)
             path=[];pending=None;current=start=None
+    if matrix is None or any(None in path for path,rule in clips):
+        raise ValueError('此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。')
     return [item for path,rule in clips for item in (*path,([],rule),([],b'n'))]
 
 

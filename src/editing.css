@@ -50,6 +50,50 @@
   font-variant-numeric: tabular-nums;
 }
 .page-edit-bar #pe-status { flex-basis: 110px; }
+.page-edit-bar #pe-recognize {
+  min-height: 26px;
+  height: auto;
+  padding: 3px 8px;
+  color: var(--accent-strong);
+  font-weight: 550;
+}
+.page-edit-bar #pe-recognize.recommended {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+.paragraph-ocr {
+  display: grid;
+  gap: 14px;
+}
+.paragraph-ocr figure {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+.paragraph-ocr img {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: min(230px, 29vh);
+  object-fit: contain;
+  object-position: left center;
+  padding: 8px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.paragraph-ocr figcaption {
+  color: var(--muted);
+  font-size: 12px;
+}
+.paragraph-ocr textarea {
+  line-height: 1.6;
+  width: 100%;
+  min-height: 65px;
+  max-height: 27vh;
+  resize: vertical;
+}
+.paragraph-ocr .hint { margin: 0; }
 .page-edit-bar #pe-font-source:not(:empty) {
   padding: 2px 7px;
   margin: 0;

@@ -19,7 +19,7 @@ export function installEngineeringTools({S,exportPDF,session,writeFile,rev,appro
    if(!S.pdf||S.busy)throw Error('请先打开文档并等待处理完成');
    const page=a.page??liveContext().currentPage;
    const inspected=await nativeRequest({command:'inspect',bytes:S.bytes,page});session.assert(capture);
-   const candidates=pageCandidates(inspected.objects,...inspected.size,[],inspected.tables||[]);
+   const candidates=pageCandidates(inspected.objects,...inspected.size,[],inspected.tables||[]).filter(c=>!c.model.requiresOCR);
    if(a.action==='paragraphs')return {page,revision:before,paragraphs:candidates.map(c=>({id:c.id,text:c.model.text,fontKey:c.model.fontKey,frame:c.model.frame,reason:c.reason}))};
    if(a.revision!==before)throw Error('字体修改需要最新文档版本');
    const o=a.options||{},candidate=candidates.find(c=>c.id===o.paragraphId);

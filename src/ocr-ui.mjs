@@ -30,7 +30,6 @@ export async function ocrDialogV4(ctx) {
     reviewPage = S.page,
     pageBlocks = [],
     selected = -1,
-    renderTask,
     epoch = 0,
     pollTimer,
     dirtyPage = false,
@@ -64,10 +63,12 @@ export async function ocrDialogV4(ctx) {
       states.clear();
       for (const s of next.states) states.set(s.page, s);
     }
+    const oldSize = states.size;
     for (const s of next.changes || []) states.set(s.page, s);
     info = { ...next, done: donePages() };
-    stream?.setPages([...states.keys()]);
-    if (next.changes?.length) stream?.refresh();
+    if (next.states || states.size !== oldSize) stream?.setPages([...states.keys()]);
+    if (next.states) stream?.refresh();
+    else if (next.changes?.length) stream?.refresh(next.changes);
     return true;
   }
   const api = async (data) => {
@@ -89,9 +90,8 @@ export async function ocrDialogV4(ctx) {
 <label class="ocr-chip"><input id="ocr-image-preview" type="checkbox" checked><span><i data-icon="image-box"></i>原图</span></label>
 </div>
 <select id="ocr-scroll-mode" aria-label="校对浏览方式"><option value="continuous">连续滚动</option><option value="single">单页</option></select>
-<select id="ocr-zoom" aria-label="预览缩放"><option value="fit">适合宽度</option><option value="1">100%</option><option value="1.5">150%</option><option value="2">200%</option></select>
-<span class="spacer"></span>
-<span id="ocr-review-lock"></span>
+<select id="ocr-zoom" aria-label="预览缩放" title="预览缩放（Ctrl + 滚轮）"><option value="fit">适合宽度</option><option value="0.25">25%</option><option value="0.5">50%</option><option value="0.67">67%</option><option value="0.75">75%</option><option value="0.9">90%</option><option value="1">100%</option><option value="1.1">110%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="1.75">175%</option><option value="2">200%</option><option value="2.5">250%</option><option value="3">300%</option><option value="4">400%</option></select>
+<span class="spacer ocr-edit-status"><span id="ocr-review-lock"></span></span>
 <label class="ocr-pages">页状态<select id="ocr-page-filter"><option value="all">全部</option><option value="done">已识别</option><option value="low">需校对</option><option value="failed">失败</option><option value="skipped">跳过</option></select></label>
 <select id="ocr-page-list" aria-label="识别页状态"></select>
 </div>
@@ -103,6 +103,7 @@ export async function ocrDialogV4(ctx) {
 <div id="ocr-bar" class="ocr-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></div>
 <div id="ocr-stats" class="ocr-stats"></div>
 <p id="ocr-status" class="callout">完全离线 · 原扫描图保留 · 识别结果逐页保存；关闭后可按相同设置续做。</p>
+<p id="ocr-render-warning" class="callout" role="status" hidden></p>
 <div class="ocr-actions"><button id="ocr-start" class="primary"><i data-icon="play"></i>开始识别</button><button id="ocr-stop" disabled><i data-icon="stop"></i>停止并保留结果</button><button id="ocr-cancel-apply" hidden>取消应用</button></div>
 <details id="ocr-errors" class="callout" hidden><summary>失败详情</summary><pre id="ocr-error-detail" style="white-space:pre-wrap;max-height:180px;overflow:auto;user-select:text"></pre></details>
 </section>
@@ -555,6 +556,10 @@ export async function ocrDialogV4(ctx) {
     applyFilter();
     $("#ocr-confidence").textContent =
       `第 ${reviewPage} 页 · ${pageBlocks.length} 条文字`;
+    const warning = $("#ocr-render-warning");
+    warning.textContent = states.get(reviewPage)?.renderWarning ||
+      pageBlocks.find(b => b.diagnostic?.renderWarning)?.diagnostic.renderWarning || "";
+    warning.hidden = !warning.textContent;
     selected = -1;
     $("#ocr-correction").value = "";
     $("#ocr-quad").value = "";
@@ -583,7 +588,7 @@ export async function ocrDialogV4(ctx) {
       ? JSON.stringify(
           {
             方向: b.diagnostic.classifier,
-            原因: b.diagnostic.reasons,
+            原因: b.diagnostic.reasons?.map(reason => reason === "image-decoding" ? "图像解码异常" : reason),
             阈值: b.diagnostic.threshold,
           },
           null,
@@ -659,9 +664,9 @@ export async function ocrDialogV4(ctx) {
     const rev = ++epoch;
     await savePage();
     if (closed || rev !== epoch) return;
-    renderTask?.cancel();
+    const revision = states.get(p)?.revision ?? info?.revision ?? 0;
     const blocks =
-      job && donePages().includes(p)
+      job && ["done", "skipped"].includes(states.get(p)?.state)
         ? (
             await api({
               action: "page",
@@ -672,59 +677,23 @@ export async function ocrDialogV4(ctx) {
           ).blocks
         : structuredClone(localCorrections.get(p) || ocrPage(S.ocr, p));
     if (closed || rev !== epoch) return;
+    const prior = !render && p === reviewPage ? pageBlocks[selected] : null;
     reviewPage = p;
-    stream?.move(p, reveal);
+    if (render) boxes.view = null;
     localStorage.setItem(reviewKey, JSON.stringify({ page: p }));
     pageBlocks = blocks;
     selected = -1;
     draftDirty = false;
-    loadedRevision = states.get(p)?.revision ?? info?.revision ?? 0;
+    loadedRevision = revision;
     $("#ocr-review-page").value = p;
     $("#ocr-page-list").value = p;
     list();
-    if (!render) return;
-    const page = await S.pdf.getPage(p);
-    if (closed || rev !== epoch) return;
-    const base = page.getViewport({ scale: 1, rotation: surface.rotation(p) }),
-      zoomMode = $("#ocr-zoom")?.value || "fit",
-      fitScale = Math.min(
-        680 / base.width,
-        Math.max(
-          100,
-          $("#ocr-canvas").closest(".native-preview").clientWidth - 34,
-        ) / base.width,
-        1.2,
-      ),
-      view = page.getViewport({
-        scale: zoomMode === "fit" ? fitScale : Number(zoomMode) || 1,
-        rotation: surface.rotation(p),
-      }),
-      ratio = Math.min(devicePixelRatio || 1, 2),
-      off = document.createElement("canvas");
-    off.width = Math.ceil(view.width * ratio);
-    off.height = Math.ceil(view.height * ratio);
-    renderTask = page.render({
-      canvasContext: off.getContext("2d"),
-      viewport: view,
-      transform: [ratio, 0, 0, ratio, 0, 0],
-    });
-    try {
-      await renderTask.promise;
-    } catch (e) {
-      if (e.name === "RenderingCancelledException") return;
-      throw e;
+    if (prior) {
+      const i = blocks.findIndex(b => prior.id != null ? b.id === prior.id :
+        JSON.stringify(b.quad) === JSON.stringify(prior.quad));
+      if (i >= 0) select(i, false);
     }
-    if (closed || rev !== epoch) return;
-    const c = $("#ocr-canvas");
-    c.width = off.width;
-    c.height = off.height;
-    c.style.width = view.width + "px";
-    c.style.height = view.height + "px";
-    stream?.resize();
-    c.getContext("2d").drawImage(off, 0, 0);
-    off.width = off.height = 0;
-    boxes.nativeView = page.getViewport({ scale: 1 });
-    boxes(view);
+    if (render) await stream?.move(p, reveal);
   }
   $("#ocr-results").onchange = () =>
     guarded(() => select(+$("#ocr-results").value));
@@ -766,13 +735,13 @@ export async function ocrDialogV4(ctx) {
     e.preventDefault();
     guarded(() => select(+visible[next].dataset.index));
   };
-  $("#ocr-zoom").onchange = () => guarded(() => loadPage(reviewPage, true, false));
+  $("#ocr-zoom").onchange = e => stream?.zoom(e.target.value);
   for (const id of ["ocr-correction", "ocr-quad", "ocr-exclude"])
     $("#" + id).oninput = () => {
       draftDirty = true;
     };
   for (const id of ["ocr-box-preview", "ocr-text-preview", "ocr-image-preview"])
-    $("#" + id).onchange = () => boxes();
+    $("#" + id).onchange = () => { boxes(); stream?.displayChanged(); };
   $("#ocr-prev").onclick = () =>
     guarded(() => loadPage(Math.max(1, reviewPage - 1)));
   $("#ocr-next").onclick = () =>
@@ -785,21 +754,31 @@ export async function ocrDialogV4(ctx) {
       boxes();
       toast("本页校对已保存");
     });
-  function pageList() {
+  const pageOptions = new Map();
+  function pageList(changes) {
     const kind = $("#ocr-page-filter").value;
-    $("#ocr-page-list").innerHTML = [...states.values()]
-      .filter(
-        (s) =>
-          kind === "all" || (kind === "low" ? s.low > 0 : s.state === kind),
-      )
-      .map(
-        (s) =>
-          `<option value="${s.page}">第 ${s.page} 页 · ${{ pending: "等待", running: "识别中", done: "已识别", skipped: "已跳过", failed: "失败" }[s.state]}${s.low ? ` · ${s.low} 条待校对` : ""}</option>`,
-      )
-      .join("");
-    $("#ocr-page-list").value = reviewPage;
+    const list = $("#ocr-page-list");
+    const label = s => `第 ${s.page} 页 · ${{ pending: "等待", running: "识别中", done: "已识别", skipped: "已跳过", failed: "失败" }[s.state]}${s.low ? ` · ${s.low} 条待校对` : ""}`;
+    // A worker update usually changes just one or two rows of a long list.
+    if (kind === "all" && changes && pageOptions.size === states.size) {
+      for (const s of changes) {
+        const option = pageOptions.get(s.page);
+        if (option) option.textContent = label(s);
+      }
+      return;
+    }
+    const options = document.createDocumentFragment();
+    pageOptions.clear();
+    for (const s of states.values()) {
+      if (kind !== "all" && !(kind === "low" ? s.low > 0 : s.state === kind)) continue;
+      const option = new Option(label(s), s.page);
+      pageOptions.set(s.page, option);
+      options.append(option);
+    }
+    list.replaceChildren(options);
+    list.value = reviewPage;
   }
-  $("#ocr-page-filter").onchange = pageList;
+  $("#ocr-page-filter").onchange = () => pageList();
   $("#ocr-page-list").onchange = () =>
     guarded(() => loadPage(+$("#ocr-page-list").value));
   for (const el of document.querySelectorAll(
@@ -898,15 +877,15 @@ export async function ocrDialogV4(ctx) {
       (info.failed.length > 30
         ? `\n\n另有 ${info.failed.length - 30} 页失败。`
         : "");
-    if (next.states || next.changes?.length) pageList();
+    if (next.states || next.changes?.length) pageList(next.states ? null : next.changes);
     renderJob();
     if (
       info.done.includes(reviewPage) &&
       loadedRevision < (states.get(reviewPage)?.revision ?? 0) &&
       !dirtyPage &&
-      !draftDirty
+      !draftDirty && !composing && document.activeElement !== $("#ocr-correction")
     )
-      await loadPage(reviewPage, false);
+      await loadPage(reviewPage, false, false);
     if (running) pollTimer = setTimeout(() => guarded(poll), 500);
   }
   $("#ocr-stop").onclick = () =>
@@ -956,9 +935,10 @@ export async function ocrDialogV4(ctx) {
         });
         job = started.id;
         mergeInfo(started);
+        pageList();
         S.ocrTask = { id: job, bytes: S.bytes, inputHash };
         setTab("review");
-        await loadPage(pages[0]);
+        await loadPage(pages.includes(reviewPage) ? reviewPage : pages[0]);
         await poll();
       } catch (e) {
         running = false;
@@ -1005,7 +985,6 @@ export async function ocrDialogV4(ctx) {
     epoch++;
     clearTimeout(pollTimer);
     clearTimeout(scrollTimer);
-    renderTask?.cancel();
     disposePicker();
     closeButton.onclick = previousClose;
     $("#modal").removeEventListener("cancel", cancelDialog, true);
@@ -1062,10 +1041,20 @@ export async function ocrDialogV4(ctx) {
     canvas: $("#ocr-canvas"),
     boxes: $("#ocr-boxes"),
     pdf: S.pdf,
+    zoomControl: $("#ocr-zoom"),
+    display: () => ({
+      boxes: $("#ocr-box-preview").checked,
+      text: $("#ocr-text-preview").checked,
+      image: $("#ocr-image-preview").checked,
+    }),
+    onView(view, page) {
+      boxes.nativeView = page.getViewport({ scale: 1 });
+      boxes(view);
+    },
     rotation: (p) => surface.rotation(p),
     toast,
     getBlocks: async (p) =>
-      job && donePages().includes(p)
+      job && ["done", "skipped"].includes(states.get(p)?.state)
         ? (
             await api({
               action: "page",
@@ -1081,7 +1070,7 @@ export async function ocrDialogV4(ctx) {
       document.activeElement === $("#ocr-correction"),
     onPage: async (p, index, reveal) => {
       if (p !== reviewPage) await loadPage(p, true, reveal && index === null);
-      if (index !== null) select(index);
+      if (index !== null && p === reviewPage) select(index);
     },
   });
   const scope = states.size

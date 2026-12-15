@@ -1,7 +1,7 @@
 """Native content preservation and pre-decode limits using real PDF files."""
 from pathlib import Path
 import base64, io, json, sys, copy, struct, zlib
-ROOT=Path(__file__).resolve().parents[1];sys.path.insert(0,str(ROOT/'native'))
+ROOT=Path(__file__).resolve().parents[1];sys.path[:0]=[str(ROOT/'native'),str(ROOT/'tests')]
 import fitz,worker,pypdfium2 as pdfium
 from PIL import Image
 from pypdf import PdfReader,PdfWriter

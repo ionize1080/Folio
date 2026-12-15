@@ -129,7 +129,7 @@ def select_font(ident):
     key=hashlib.sha256(blob).hexdigest()[:32]
     from font_match import populated_coverage
     covered=sorted(populated_coverage(blob,font.valid_codepoints()))
-    publish_font(CACHE,key,blob,{'name':item['name'],'coverage':covered,'coverageVersion':2})
+    publish_font(CACHE,key,blob,{'name':item['name'],'coverage':covered,'coverageVersion':3})
     metadata=(CACHE/(key+'.json')).stat()
     publish_cache(disk,json.dumps({'fontKey':key,'metadataStamp':metadata.st_mtime_ns,'metadataSize':metadata.st_size}).encode())
     return {'fontKey':key,**meta}

@@ -1,5 +1,5 @@
 import { hardGapStarts } from "./hard-gaps.mjs";
-import { sourceLigature, ligatureCoverage } from "./ligatures.mjs";
+import { sourceLigature, ligatureCoverage, reflowLigatures } from "./ligatures.mjs";
 import { preserveLine } from "./preserve-lines.mjs";
 // Deterministic browser layout. O(characters + runs); measuring is cached by face,
 // size and character. Hard source line breaks are retained in the text model.
@@ -24,6 +24,24 @@ const noStyle = {},
     horizontalScale: 100,
     fontKey: null,
   };
+// Move the PDF's existing ink and origins into the horizontal layout space.
+// The caller rotates them back using the current (possibly moved) frame.
+function unrotateLayout(original, angle) {
+  if (!original?.frame || !original.glyphs?.length) return;
+  const f = original.frame, swap = angle !== 180;
+  const point = (x,y) => angle === 90 ? [y - f.y, f.x + f.width - x]
+    : angle === 180 ? [f.x + f.width - x, f.y + f.height - y]
+    : [f.y + f.height - y, x - f.x];
+  return {
+    ...original,
+    frame: {x:0, y:0, width:swap ? f.height : f.width, height:swap ? f.width : f.height},
+    glyphs: original.glyphs.map(g => {
+      const [originX,baseline] = point(g.originX,g.baseline);
+      const [a,b] = point(g.x,g.y), [c,d] = point(g.x+g.w,g.y+g.h);
+      return {...g, originX, baseline, x:Math.min(a,c), y:Math.min(b,d), w:Math.abs(c-a), h:Math.abs(d-b)};
+    }),
+  };
+}
 export function fastLayout(m, measure) {
   if (!canFast(m)) throw Error("此文字需要复杂字形排版，使用精排模式");
   const f = m.frame,
@@ -33,11 +51,12 @@ export function fastLayout(m, measure) {
     rl = m.writingMode !== "vertical-lr";
   if (angle && !vertical) {
     const swap = angle === 90 || angle === 270;
+    const originalLayout = unrotateLayout(m.originalLayout,angle);
     const local = {
       ...m,
       rotation: 0,
-      originalLayout: undefined,
-      originalBaseline: undefined,
+      originalLayout,
+      originalBaseline: originalLayout?.glyphs[0]?.baseline,
       baselineOffset: undefined,
       frame: {
         x: 0,
@@ -204,7 +223,7 @@ export function fastLayout(m, measure) {
       (k) => Math.abs(f[k] - m.originalLayout.frame[k]) < 0.01,
     ) &&
     stylesKeepGeometry;
-  const ligatureMetrics = new Map();
+  let ligatureMetrics = new Map();
   let splitLigature = false;
   if (geometrySame) {
     for (let i = 0; i + 1 < original.length; i++) {
@@ -248,6 +267,7 @@ export function fastLayout(m, measure) {
       ligatureMetrics.clear();
     }
   }
+  if (!geometrySame) ligatureMetrics = reflowLigatures(m,measure);
   let ri = 0,
     offset = 0,
     line = 0,
@@ -286,11 +306,14 @@ export function fastLayout(m, measure) {
         : m.align === "right"
           ? space
           : 0;
-    let extra =
-      !geometrySame && m.align === "justify" && !hard && list.length > 1
-        ? space / (list.length - 1)
+    const slots = !geometrySame && m.align === "justify" && !hard
+      ? list.reduce((n,g) => n + !ligatureMetrics.get(g.start)?.continuation,0) : 0;
+    const extra = slots > 1
+        ? space / (slots - 1)
         : 0;
-    list.forEach((g, i) => {
+    let i = -1;
+    list.forEach((g) => {
+      if (!ligatureMetrics.get(g.start)?.continuation) i++;
       g.x += shift + i * extra;
       g.originX += shift + i * extra;
       anchors[g.start] = {
@@ -330,8 +353,8 @@ export function fastLayout(m, measure) {
         ? {
             width:
               soft &&
-              /[A-Za-z0-9]/.test(tokens[ti - 1] || "") &&
-              /[A-Za-z0-9]/.test(tokens[ti + 1] || "")
+              /[A-Za-z0-9À-ÖØ-öø-ɏ.,:;!?)\]}”’»…]/u.test(tokens[ti - 1] || "") &&
+              /[A-Za-z0-9À-ÖØ-öø-ɏ(\[{“‘«]/u.test(tokens[ti + 1] || "")
                 ? measure(" ", style).width
                 : 0,
             fontKey: null,
@@ -344,11 +367,13 @@ export function fastLayout(m, measure) {
     const advance =
       ch === "\n"
         ? width
+        : measured.clusterAdvance != null
+        ? measured.clusterAdvance * scale + (measured.clusterEnd ? style.charSpacing || 0 : 0)
         : (vertical ? size : width) +
           (style.charSpacing || 0) +
           (ch === " " ? style.wordSpacing || 0 : 0);
     if (
-      ch !== "\n" &&
+      ch !== "\n" && !measured.continuation &&
       pen + (vertical ? size : width) >
         (vertical ? f.y + f.height : f.x + f.width) + 0.25 &&
       pen > (vertical ? f.y : f.x) + 0.25 &&
@@ -356,12 +381,12 @@ export function fastLayout(m, measure) {
     )
       nextLine();
     // Don't strand an opening bracket, or split an ASCII word when it fits a line.
-    if (!vertical && ch !== "\n" && pen > f.x + 0.25) {
+    if (!vertical && ch !== "\n" && !measured.continuation && pen > f.x + 0.25) {
       const bracket = open.test(ch);
       if (bracket || (/[A-Za-z0-9]/.test(ch) && !/[A-Za-z0-9]/.test(previous))) {
         // Look ahead with each token's own font, scale and tracking. PDF
         // subsets often put "（" and "UNEP" in entirely different faces.
-        let needed = width, trailing = advance - width;
+        let needed = width, trailing = measured.clusterAdvance != null ? 0 : advance - width;
         let at = offset + ch.length, index = ri, active = run, face = style;
         for (let j = ti + 1; j < tokens.length && j < ti + 128; j++) {
           const token = tokens[j];
@@ -376,7 +401,7 @@ export function fastLayout(m, measure) {
           needed += trailing + metric.width * (face.horizontalScale || 100) / 100 *
             (token === "\t" ? 4 : 1);
           if (bracket) break;
-          trailing = face.charSpacing || 0;
+          trailing = metric.clusterEnd === false ? 0 : face.charSpacing || 0;
           at += token.length;
         }
         if (needed <= f.width && pen + needed > f.x + f.width + 0.25) nextLine();
@@ -403,10 +428,10 @@ export function fastLayout(m, measure) {
       baseline: by,
       // Advance includes trailing side bearings; only actual ink can overflow
       // the source's tight bounding box. Keep advance separately for the caret.
-      x: ox - (vertical ? 0 : (measured.inkLeft || 0) * scale),
-      y: by - (vertical ? size * 0.85 : (measured.ascent ?? size * 0.85)),
-      w: vertical ? width : (measured.inkWidth ?? measured.width) * scale,
-      h: vertical ? size : (measured.inkHeight ?? size),
+      x: ox - (measured.inkLeft || 0) * scale,
+      y: by - (measured.ascent ?? size * 0.85),
+      w: (measured.inkWidth ?? measured.width) * scale,
+      h: measured.inkHeight ?? size,
       size,
       line,
       advance,
@@ -437,7 +462,7 @@ export function fastLayout(m, measure) {
     }
     if (
       preserve &&
-      old.text === ch &&
+      old.text === ch && !measured.fallback && old.style?.fontResolution !== "unresolved" &&
       ["fontKey", "bold", "italic", "horizontalScale"].every(
         (k) => style[k] === old.style?.[k],
       )
@@ -448,6 +473,13 @@ export function fastLayout(m, measure) {
       g.y = old.y;
       g.w = old.w;
       g.h = old.h;
+    }
+    if (g.bold && !g.fontBold && !(preserve && old.style?.syntheticBold && old.text === ch)) {
+      const radius = (g.strokeWidth || size * 0.025) / 2;
+      g.x -= radius;
+      g.y -= radius;
+      g.w += radius * 2;
+      g.h += radius * 2;
     }
     if (ch === "\n") {
       g.w = 0;

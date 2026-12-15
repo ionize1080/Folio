@@ -200,7 +200,10 @@ function leadingRhythms(rows) {
 
 export function connectedParagraphs(objects, h, barriers = objects) {
   const buckets = new Map();
+  const separators = new Map();
   for (const o of objects) {
+    if (o.type === "text" && o.flowEditable && /^[ \u00a0\u3000]{1,8}$/u.test(o.text))
+      separators.set(o.index, o.text);
     if (
       o.type !== "text" ||
       !o.flowEditable ||
@@ -404,7 +407,13 @@ export function connectedParagraphs(objects, h, barriers = objects) {
         lineStarts.push(text.length);
         row.parts.forEach((p, i) => {
           const prev = row.parts[i - 1];
-          if (prev && p.o.verticalColumn && prev.o.verticalColumn) {
+          const separator = prev && prev.o.index + 2 === p.o.index &&
+            separators.get(p.o.index - 1);
+          if (separator && !/\s$/u.test(text) && !/^\s/u.test(p.o.text)) {
+            // A blank Tj between two styled parts of the same line is
+            // stronger evidence than a gap or a punctuation heuristic.
+            text += separator;
+          } else if (prev && p.o.verticalColumn && prev.o.verticalColumn) {
             // Thin Latin glyphs have large side bearings in a full-em cell.
             // Only a missing physical slot supplies evidence of a space.
             if (prev.o.matrix[5] - p.o.matrix[5] > p.o.size * 1.8)

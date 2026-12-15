@@ -1,9 +1,18 @@
 // Keep the current document intact until BOTH parsers accept the decrypted bytes.
 // The regular parser stays strict; ignoreEncryption is not a decrypt operation.
-export async function preparePDFOpen(bytes, { parse, unlock }) {
+export async function preparePDFOpen(bytes, { parse, unlock, repair }) {
   try {
     return { ...(await parse(bytes)), bytes, openedEncrypted: false };
   } catch (error) {
+    if (error.code === 'PDF_INVALID_OBJECT' && repair) {
+      const result = await repair(bytes);
+      if (result === null) return null;
+      if (!result?.repaired || !result.verified || result.encrypted || result.signed ||
+          result.needsPassword || !result.bytes?.length)
+        throw Error('未能验证修复结果，原文档保持不变');
+      const copy = new Uint8Array(result.bytes);
+      return { ...(await parse(copy)), bytes: copy, openedEncrypted: false, repaired: true };
+    }
     if (error.code !== 'PDF_ENCRYPTED') throw error;
   }
   const result = await unlock(bytes);

@@ -4,6 +4,7 @@ No files, CSS, HTML or font paths are accepted from the renderer.
 import base64,hashlib,json,math,re
 from pathlib import Path
 from functools import lru_cache
+from story import MIN_FONT_SIZE, MAX_FONT_SIZE
 
 @lru_cache(maxsize=16)
 def font_data(key):
@@ -32,7 +33,7 @@ def font_data(key):
         from browser_fonts import opentype
         blob=opentype(blob);actual=hashlib.sha256(blob).hexdigest()[:32]
         coverage=sorted(populated_coverage(blob,coverage))
-        publish_font(CACHE,actual,blob,{'name':name,'coverage':coverage,'coverageVersion':2,'browserReadyVersion':1})
+        publish_font(CACHE,actual,blob,{'name':name,'coverage':coverage,'coverageVersion':3,'browserReadyVersion':1})
         publish_cache(disk,json.dumps({'fontKey':actual}).encode())
     system_key=None
     if key not in ('builtin-cjk','builtin-latin'):
@@ -67,7 +68,7 @@ def render(m):
             for k in ('originX','baseline','x','y','w','h','size'):
                 v=g.get(k)
                 if isinstance(v,bool) or not isinstance(v,(float,int)) or not math.isfinite(v) or abs(v)>100000:raise ValueError('快速排版坐标无效')
-            if not 4<=g['size']<=150 or g['w']<0 or g['h']<0:raise ValueError('快速排版尺寸无效')
+            if not MIN_FONT_SIZE<=g['size']<=MAX_FONT_SIZE or g['w']<0 or g['h']<0:raise ValueError('快速排版尺寸无效')
             if ch in '\n\r\t':continue
             if ord(ch)<32:raise ValueError('不支持的控制字符')
             key=g.get('fontKey');font=fonts.get(key)
@@ -187,6 +188,7 @@ def anchored_style(m):
     if abs(f['width']-oldf['width'])>.01 or f['height']<oldf['height']-.01:return None
     dx=f['x']-oldf['x'];dy=f['y']-oldf['y'];runs=m.get('runs',[]);ri=0;glyphs=[];fonts={};coverage={};offset=0
     old=original.get('glyphs',[])
+    needs_cluster=[]
     if ''.join(g.get('text','') for g in old)!=m['text']:return None
     for g in old:
         ch=g['text'];end=offset+len(ch.encode('utf-16-le'))//2
@@ -205,8 +207,10 @@ def anchored_style(m):
                 fonts[key]=font_data(key);coverage[key]=set(fonts[key]['coverage'])
             face=fonts[key]
             if ord(ch) not in coverage[key]:
-                if not ch.isspace():return None
-                face=font_data('builtin-latin')
+                if ch.isspace():face=font_data('builtin-latin')
+                elif ch in 'filst' or 128<=ord(ch)<160:
+                    needs_cluster.append((len(glyphs),key))
+                else:return None
             if (face['fontBold'] and not style.get('bold')) or (face['fontItalic'] and not style.get('italic')):return None
         glyphs.append({**g,'text':ch,'start':offset,'end':end,'x':g['x']+dx,'y':g['y']+dy,
                        'originX':g['originX']+dx,'baseline':g['baseline']+dy,'size':style['size'],
@@ -217,7 +221,21 @@ def anchored_style(m):
         offset=end
     # Different paint styles split the source ligature. Its component
     # letters need separate advances before they can be painted safely.
-    from ligatures import LIGATURES
+    from ligatures import LIGATURES, cluster
+    if needs_cluster:
+        # Only permit missing scalar codes actually painted by a verified
+        # source ligature. Use the same greedy grouping as render().
+        unresolved=dict(needs_cluster)
+        stop=0
+        for index,g in enumerate(glyphs):
+            if index<stop:continue
+            if g['text'] in 'fs':
+                key=old[index]['style']['fontKey']
+                stop=index+cluster(glyphs,index,coverage[key])[2]
+                if stop>index+1:
+                    for pos in range(index,stop):unresolved.pop(pos,None)
+            if index in unresolved:return None
+        if unresolved:return None
     for a,b in zip(glyphs,glyphs[1:]):
         if (a['text']+b['text'] in LIGATURES and abs(a['originX']-b['originX'])<.001
                 and abs(a['baseline']-b['baseline'])<.001

@@ -10,10 +10,17 @@ const host = (globalThis as any).__folioChatboxHost
 store.set('settings', host.migrateSettings(getSettings()))
 ipcMain.handle('getSettings', () => host.settings(getSettings()))
 ipcMain.handle('getStoreValue', (_: any, key: string) => key === 'settings' ? host.settings(getSettings()) : store.get(key))
-ipcMain.handle('setStoreValue', (_: any, key: string, json: string) => store.set(key, JSON.parse(json)))
+ipcMain.handle('setStoreValue', (_: any, key: string, json: string) => {
+  const value=JSON.parse(json)
+  store.set(key, key==='settings' ? host.migrateSettings(value) : value)
+})
 ipcMain.handle('delStoreValue', (_: any, key: string) => store.delete(key))
 ipcMain.handle('getAllStoreValues', () => JSON.stringify(store.store))
-ipcMain.handle('setAllStoreValues', (_: any, json: string) => {store.store = {...store.store, ...JSON.parse(json)}})
+ipcMain.handle('setAllStoreValues', (_: any, json: string) => {
+  const values=JSON.parse(json)
+  if (values.settings) values.settings=host.migrateSettings(values.settings)
+  store.store = {...store.store, ...values}
+})
 ipcMain.handle('getStoreBlob', (_: any, key: string) => getStoreBlob(key))
 ipcMain.handle('setStoreBlob', (_: any, key: string, value: string) => setStoreBlob(key, value))
 ipcMain.handle('delStoreBlob', (_: any, key: string) => delStoreBlob(key))

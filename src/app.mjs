@@ -1,5 +1,11 @@
 import {bookmarkRowLayout} from "./bookmark-row-layout.mjs";
-import {annotationPalette} from "./annotation-style.mjs";
+import {bookmarkPanel} from "./bookmark-panel.mjs";
+import {textOutlines} from "./text-outlines-ui.mjs";
+import {defaultBookmark, sectionRanges} from "./bookmark-navigation.mjs";
+import {archiveProfile} from "./archive-profile.mjs";
+import { annotationRect } from "./annotation-style.mjs";
+import { replyNote, removeComment } from "./review-model.mjs";
+import { annotationDialog, beginDrawing, paintAnnotation } from "./annotation-ui.mjs";
 import {applyAppearance, paletteControls, palettes} from "./appearance.mjs";
 import {installColorPicker} from "./color-picker.mjs";
 import {enhanceChoices} from "./choice-chips.mjs";
@@ -17,6 +23,7 @@ import {
 import { installWorkspace } from "./workspace.mjs";
 import { installCommandPalette } from "./command-palette.mjs";
 import { installThumbnailSidebar } from "./thumbnail-sidebar.mjs";
+import { installCommentSidebar } from "./comment-sidebar.mjs";
 import { showContextMenu, installTextContextMenu } from "./context-menu.mjs";
 import { findPattern, findRanges, regexPages } from "./find-matches.mjs";
 import { FIND_LIMIT, FindPageCache, scanPages } from "./find-index.mjs";
@@ -108,6 +115,15 @@ const settings = readSettings(
     rightMode: "narrow",
     inspectorWidth: 280,
     wrap: false,
+    bookmarkSize: 12,
+    bookmarkZoom: "inherit",
+    bookmarkStyle: false,
+    bookmarkColor: "#263449",
+    bookmarkBold: false,
+    bookmarkItalic: false,
+    bookmarkHide: false,
+    bookmarkCurrent: true,
+    bookmarkLabels: false,
     gaps: true,
     cover: true,
     shortcuts: {},
@@ -362,7 +378,7 @@ function fitPanels() {
   document.documentElement.style.setProperty("--inspector-width", right + "px");
 }
 window.addEventListener("resize", fitPanels);
-let thumbnailSidebar = null;
+let thumbnailSidebar = null, commentSidebar = null;
 function applyPanelLayout(refreshViewer = true) {
   if (document.body.classList.contains("focus-reading")) actions["focus-reading"]();
   document.documentElement.style.setProperty("--sidebar", settings.sidebar + "px");
@@ -385,6 +401,7 @@ function applySettings(redraw = true, rebuildTree = true) {
     settings.sidebar + "px",
   );
   document.documentElement.style.setProperty("--row", settings.row + "px");
+  document.documentElement.style.setProperty("--bookmark-size", settings.bookmarkSize + "px");
   S.history.limit = settings.undo;
   document.body.dataset.left = settings.leftMode;
   document.body.dataset.right = settings.rightMode;
@@ -413,11 +430,13 @@ window.addEventListener("storage", e => {
 const MODAL_META = [
   ["多级规则", "rules", "书签 · 自动生成", "wide"], ["智能目录识别", "contents", "书签 · 目录识别", "wide"],
   ["书签统计与质量", "shield", "书签 · 质量检查", "form-lg"], ["按标题校准", "target", "书签 · 目标校准", "form-lg"],
-  ["调整书签跳转留白", "spacing", "书签 · 跳转留白", "form"], ["批量规则", "sliders", "书签 · 批量规则", "wide"],
+  ["调整书签跳转留白", "spacing", "书签 · 跳转留白", "form"], ["批量规则", "sliders", "书签", "wide"],
   ["每 N 页生成", "bookmark-plus", "书签 · 按页生成", "form"], ["导入 / 导出", "exchange", "书签 · 交换", "form"],
   ["偏好设置", "settings", "偏好", "form-lg"], ["查找重复", "dedupe", "书签 · 去重", "form-lg"],
   ["更改书签缩放", "zoom", "书签 · 缩放", "form"], ["切换标题大小写", "case", "书签 · 标题", "form"],
   ["离线 OCR", "scan", "文字识别", "auto"],
+  ["核对段落文字", "scan", "页面编辑 · 文字识别", "form"],
+  ["确认文字层次", "layers", "页面编辑", "form"],
 ];
 function applyModalChrome(title) {
   const m = MODAL_META.find(([k]) => title.includes(k)), box = $("#modal");
@@ -504,7 +523,7 @@ async function confirmDiscard(closing = false) {
         run: async () => {
           const result = await savePDF(false, true);
           if (result?.status === "saved" && !S.dirty) done(true);
-          else if (result?.status === "canceled") done(false);
+          else if (result?.status === "cancelled" || result?.status === "canceled") done(false);
         },
       },
     ]);
@@ -649,6 +668,17 @@ async function loadPDF(
           ]);
         });
       },
+      repair: !restoredState && window.desktop?.qpdf ? async (data) => {
+        if (requestEpoch !== loadEpoch) return null;
+        setBusy(false);
+        if (!(await confirmDialog(
+          "尝试修复 PDF？",
+          "文件中有无法解析的对象。可以在本机生成一份临时副本，原文件会保留。部分标签、链接或表单可能无法恢复，请在另存前核对内容。",
+          "修复并打开副本",
+        )) || requestEpoch !== loadEpoch) return null;
+        setBusy(true, "正在修复并检查页面…");
+        return window.desktop.qpdf({command: "qpdf-repair", bytes: data});
+      } : undefined,
       unlock: (data) =>
         decryptForOpen({
           bytes: data,
@@ -661,6 +691,11 @@ async function loadPDF(
     });
     if (!prepared) return false;
     const { temp, info, openedEncrypted } = prepared;
+    if (prepared.repaired) {
+      info.repaired = true;
+      handle = null;
+      name = name.replace(/\.pdf$/i, "") + "-recovered.pdf";
+    }
     bytes = prepared.bytes;
     setBusy(true, "正在加载页面与书签…");
     let pdf;
@@ -689,12 +724,14 @@ async function loadPDF(
     }
     const restoreView = settings.restoreView;
     const labels = pdf.getPageLabels().catch(() => null);
+    const archive = pdf.getMetadata?.().then(({metadata}) => archiveProfile(metadata)).catch(() => null);
     // The initial layout and destination matter only when following the PDF's view.
     const initialLayout = restoreView ? null : pdf.getPageLayout().catch(() => null);
     const initialMode = restoreView ? null : pdf.getPageMode().catch(() => null);
     const initialPrefs = pdf.getViewerPreferences().catch(() => null);
     const initialAction = restoreView ? null : pdf.getOpenAction().catch(() => null);
     void releaseSource(S.bytes);
+    cancelDrawing?.();
     documentSession.replace();
     S.sessionId = documentSession.id;
     S.flowEdit?.destroy();
@@ -759,6 +796,14 @@ async function loadPDF(
     $("#doc-name").dataset.file = "true";
     $("#doc-name").textContent = name;
     $("#doc-name").title = name;
+    const archiveButton = $("#archive-profile");
+    info.archiveProfile = await archive;
+    archiveButton.hidden = !info.archiveProfile;
+    if (info.archiveProfile) {
+      archiveButton.textContent = "PDF/A-" + info.archiveProfile;
+      archiveButton.title = "源文件声明了归档标准。修改可能影响合规性，点击验证当前文档。";
+      archiveButton.onclick = () => guarded(() => aiUI.openUtility("validate-pdfa"));
+    }
     $("#page-total").textContent = "/ " + info.pageCount;
     $("#page-number").max = info.pageCount;
     $("#welcome").hidden = true;
@@ -851,6 +896,7 @@ async function loadPDF(
         "已解密打开，首次保存将另存为无密码副本" +
           (prepared.signed ? "；重写后的文档需重新签署" : ""),
       );
+    else if (info.repaired) toast("已打开修复副本。请检查内容并另存为新文件。");
     else if (info.warnings.length) toast(info.warnings.join("；"));
     return true;
   } finally {
@@ -890,7 +936,7 @@ async function savePDF(forceAs = false, skipSummary = false) {
     )
       return;
   }
-  const protect = settings.protect || !!S.openedEncrypted;
+  const protect = settings.protect || !!S.openedEncrypted || !!S.info?.archiveProfile || !!S.info?.repaired;
   const name =
     !S.working && (protect || forceAs)
       ? S.name.replace(/\.pdf$/i, "").replace(/-edited$/i, "") + "-edited.pdf"
@@ -898,7 +944,7 @@ async function savePDF(forceAs = false, skipSummary = false) {
   setBusy(true, "选择保存位置…");
   const started = performance.now(),
     timings = {};
-  let timer;
+  let timer, pendingWorker;
   try {
     const ticket = window.desktop?.prepareSave
       ? await window.desktop.prepareSave({
@@ -922,19 +968,21 @@ async function savePDF(forceAs = false, skipSummary = false) {
     const { contentBytes } = exportSnapshot;
     if (contentBytes) stage = "复用已应用内容，整理书签与文档属性";
     showSaveProgress({stage,completed:0,total:1});
-    const serialStart = performance.now();
+    const serialStart = performance.now(), serialWorker=worker;
     const saved = await rpc("save", {...exportSnapshot,incrementalResult:!!window.desktop,baseHash:ticket?.baseHash,compact:settings.saveMode==="compact"});
-    const bytes=window.desktop?saved.bytes:saved;
+    if (window.desktop) pendingWorker=serialWorker;
+    let bytes=window.desktop?saved.bytes:saved;
     documentSession.assert(saveSession);
     timings.serializeMs = performance.now() - serialStart;
     stage = "正在完成写入";
     const writeStart = performance.now();
     let result;
-    if (window.desktop)
+    if (window.desktop) {
       result = await window.desktop.save({
         name,
         ticket,
         ...saved,
+        offerCopy: true,
         bytes,
         kind: "pdf",
         handle: S.handle,
@@ -942,13 +990,49 @@ async function savePDF(forceAs = false, skipSummary = false) {
         protect,
         forceAs,
       });
-    else {
+      let deltaOnly=saved.append;
+      while (result?.offerCopy) {
+        documentSession.assert(saveSession);
+        const copyTitle = t(result.offerCopy === "original"
+          ? "请为副本选择不同的文件名或位置"
+          : result.offerCopy === "changed"
+          ? "文件已被其他程序更改，请另存副本"
+          : result.offerCopy === "full"
+            ? "磁盘空间不足，请将副本保存到其他磁盘"
+            : "无法写入原位置，请另存副本");
+        const copyName = name.replace(/(?:-copy)?\.pdf$/i, "").slice(0,240) + "-copy.pdf";
+        setBusy(true, copyTitle);
+        const copy = await window.desktop.prepareSave({
+          name: copyName, kind: "pdf", handle: S.handle, forceAs: true,
+          copyOnly: true, retryCopy:true, copyTitle,
+        });
+        documentSession.assert(saveSession);
+        if (!copy) {
+          toast("未写入文件，当前修改仍保留在文档中");
+          return { status: "cancelled" };
+        }
+        if (copy.offerCopy) { result=copy; continue; }
+        // Reuse the serialized document, including after another unavailable
+        // destination. A delta alone is not a valid copy.
+        if (deltaOnly) {
+          bytes = await rpc("pendingCopy", {});
+          deltaOnly=false;
+        }
+        documentSession.assert(saveSession);
+        setBusy(true, "正在保存副本…");
+        result = await window.desktop.save({
+          name: copyName, ticket: copy, kind: "pdf", bytes, append: false, offerCopy:true,
+        });
+        timings.savedCopy = true;
+      }
+    } else {
       await writeFile(name, bytes, "pdf");
       result = { name, working: true };
     }
     if (result) {
       documentSession.assert(saveSession);
       if(window.desktop)await rpc("commitSave",{sha256:result.sha256});
+      pendingWorker=null;
       S.name = result.name;
       S.handle = result.handle || null;
       S.working = true;
@@ -977,6 +1061,8 @@ async function savePDF(forceAs = false, skipSummary = false) {
     error(e);
     return { status: "failed", error: e.message };
   } finally {
+    if (pendingWorker && pendingWorker===worker)
+      void rpc("discardSave",{}).catch(()=>{});
     clearInterval(timer);
     const progress=document.querySelector("#busy-progress");if(progress)progress.hidden=true;
     setBusy(false);
@@ -1061,6 +1147,7 @@ function requestFilter() {
 // changes its projection, so reuse the index until the document changes.
 let indexedNodes, visiblePositions = new Map();
 function rebuild() {
+  commentSidebar?.sync();
   if (indexedNodes !== S.nodes) {
     const index = new Map(), positions = new Map();
     for (const node of S.nodes) index.set(node.id, node);
@@ -1133,17 +1220,22 @@ let treeFrame = 0,
   rowCache = new Map();
 let treeLayout=null,treeLayoutNodes=null,treeLayoutKey='',treeTitleWidths=new Map(),treeFontFamily='';
 const treeMeasure=document.createElement('canvas').getContext('2d');
+function treePage(n) {
+  const page=n.target.page;
+  if(!page)return n.target.kind==="none" ? "" : "↗";
+  return settings.bookmarkLabels ? (S.labels?.[page-1]||String(page)) : String(page);
+}
 function updateTreeLayout(){
   const tree=$("#tree"),width=tree.clientWidth;
   const fontFamily = settings.wrap ? (treeFontFamily ||= getComputedStyle(tree).fontFamily) : '';
-  const key=[width,settings.wrap,settings.row,fontFamily].join(':');
+  const key=[width,settings.wrap,settings.row,settings.bookmarkSize,settings.bookmarkLabels,fontFamily].join(':');
   if(treeLayout&&treeLayoutNodes===S.visible&&treeLayoutKey===key)return treeLayout;
   treeLayoutNodes=S.visible;treeLayoutKey=key;
   const measure=(text,font)=>{const key=font+'\0'+text;let value=treeTitleWidths.get(key);if(value===undefined){treeMeasure.font=font;value=treeMeasure.measureText(text).width;if(treeTitleWidths.size>50000)treeTitleWidths.clear();treeTitleWidths.set(key,value);}return value;};
   treeLayout=bookmarkRowLayout(S.visible.length,i=>{
     if(!settings.wrap)return settings.row;
-    const n=S.visible[i],depth=Math.min(S.depth.get(n.id)||0,24),font=`${n.italic?'italic':'normal'} ${n.bold?700:400} 12px ${fontFamily}`;
-    const pageWidth=Math.max(28,16+measure(String(n.target.page||'↗'),`11px ${fontFamily}`));
+    const n=S.visible[i],depth=Math.min(S.depth.get(n.id)||0,24),font=`${n.italic?'italic':'normal'} ${n.bold?700:400} ${settings.bookmarkSize}px ${fontFamily}`;
+    const pageWidth=Math.min(74,Math.max(28,16+measure(treePage(n),`11px ${fontFamily}`)));
     const available=Math.max(20,width-81-depth*16-pageWidth);
     return measure(n.title.replace(/\s+/g,' '),font)>available+.25?Math.max(48,settings.row):settings.row;
   });
@@ -1166,7 +1258,7 @@ function renderTree() {
       selected = S.selected.has(n.id),
       // Everything the row paints; unchanged rows keep their DOM while scrolling.
       position = S.position?.get(n.id) ?? siblings.indexOf(n),
-      sig = [n.title, n.color, n.bold, n.italic, n.target.page, d, position, siblings.length, kids, kids && S.collapsed.has(n.id), selected, !!matching?.has(n.id), height].join("");
+      sig = [n.title, n.color, n.bold, n.italic, n.target.page, treePage(n), d, position, siblings.length, kids, kids && S.collapsed.has(n.id), selected, !!matching?.has(n.id), height].join("");
     let cached = rowCache.get(n.id), row;
     if (cached && cached.sig === sig) {
       row = cached.row;
@@ -1192,7 +1284,10 @@ function renderTree() {
         ? `<button class="toggle" tabindex="-1" aria-label="${collapsed ? "展开" : "折叠"}" aria-expanded="${!collapsed}">${icon(collapsed ? "disclose" : "chevron")}</button>`
         : '<span class="toggle" aria-hidden="true"></span>';
       row.innerHTML = `${disclosure}<span class="bm">${icon("bookmark")}</span><span class="title"></span><span class="page"></span>`;
-      row.querySelector(".page").textContent = n.target.page || "↗";
+      const pageTag=row.querySelector(".page");
+      pageTag.translate=false;
+      pageTag.textContent=treePage(n);
+      if(n.target.page)pageTag.title=pageTag.textContent===String(n.target.page)?pageTag.textContent:pageTag.textContent+" ("+n.target.page+")";
       const title = row.querySelector(".title");
       title.textContent = n.title;
       title.style.color = n.color;
@@ -1260,7 +1355,7 @@ function activeReadingBookmarkId() {
   return pageNodes[0].id;
 }
 function markReadingPage() {
-  const currentId = activeReadingBookmarkId();
+  const currentId = settings.bookmarkCurrent ? activeReadingBookmarkId() : null;
   for (const [id, { row }] of rowCache) {
     const current = id === currentId;
     if (current === row.hasAttribute("aria-current")) continue;
@@ -1306,7 +1401,7 @@ const coordNames = {
 };
 function coordinates(mode, args = []) {
   $("#coord-fields").innerHTML =
-    `<div class="coord-grid">${(coordNames[mode] || []).map((s, i) => `<label>${s}<input class="coord" type="number" step="any" placeholder="null" value="${args[i] === null || args[i] === undefined ? "" : Number(args[i].toFixed(5))}"></label>`).join("")}</div>`;
+    `<div class="coord-grid">${(coordNames[mode] || []).map((s, i) => `<label>${s}<input class="coord" type="number" step="any" placeholder="null" value="${Number.isFinite(args[i]) ? args[i] : ""}"></label>`).join("")}</div>`;
 }
 const targetThumb = installTargetThumb({
   S,
@@ -1362,15 +1457,15 @@ function fillProperties() {
   $("#prop-open").checked = n.open;
   $("#prop-page").value = n.target.page || "";
   $("#prop-mode").value =
-    n.target.kind === "preserve" ? "preserve" : n.target.mode;
+    n.target.kind === "dest" ? n.target.mode : n.target.kind;
   $("#target-badge").textContent =
-    n.target.kind === "preserve" ? "原始对象" : "自定义目标";
+    n.target.kind === "none" ? "无动作" : n.target.named ? "命名目标" : n.target.kind === "preserve" ? "原始对象" : "自定义目标";
   $("#target-note").textContent =
     S.selected.size > 1
       ? "统一修改所选书签的样式；标题和目标请使用批量规则。"
-      : n.target.label || "修改目标后会替换原目标及动作链。";
+      : n.target.kind==="none" ? "仅作为分组标题" : n.target.named || n.target.label || "修改目标后会替换原目标及动作链。";
   coordinates($("#prop-mode").value, n.target.args);
-  $("#prop-page").disabled = multi || n.target.kind === "preserve";
+  $("#prop-page").disabled = multi || n.target.kind !== "dest";
   $$(".coord").forEach((el) => (el.disabled = multi));
   targetThumb.show(!multi && !!S.pdf && settings.targetThumb !== false);
   if (!multi) targetThumb.refresh(true);
@@ -1402,13 +1497,17 @@ function applyProperty(event) {
     open: $("#prop-open").checked,
   });
   const mode = $("#prop-mode").value;
-  if (mode !== "preserve")
-    edited.target = {
+  if(mode==="none")edited.target={kind:"none"};
+  else if (mode !== "preserve") {
+    const target = {
       kind: "dest",
       page: Number($("#prop-page").value),
       mode,
       args: $$(".coord").map((e) => (e.value === "" ? null : Number(e.value))),
     };
+    if (n.target.kind!=="dest" || target.page!==n.target.page || mode!==n.target.mode ||
+        target.args.some((v,i)=>v!==n.target.args[i])) edited.target=target;
+  }
   commit(nodes);
   toast("书签属性已更新");
 }
@@ -1527,6 +1626,7 @@ function visiblePdfPoint() {
   return surface.point();
 }
 async function jump(n) {
+  if (n?.target.kind==="none")return;
   if (!n?.target.page) {
     toast("此书签包含外部或特殊动作，本软件仅保留、不执行该动作");
     return;
@@ -1536,6 +1636,11 @@ async function jump(n) {
   await surface.finishPageEdit(t.page);
   if (nav !== surface.navigation) return;
   surface.remember();
+  if (settings.bookmarkHide && n.id && S.index.has(n.id) && settings.leftMode==="full" &&
+      thumbnailSidebar?.mode()==="bookmarks") {
+    settings.leftMode="hidden";
+    applyPanelLayout(false);
+  }
   const inheritedZoom = S.zoom;
   if (["Fit", "FitB"].includes(t.mode)) S.zoom = "fit";
   else if (["FitH", "FitBH"].includes(t.mode)) {
@@ -1653,7 +1758,17 @@ function batchDialog(operation = null, requestedScope = null) {
     timer;
   modal(
     "批量规则",
-    `<p>先查看差异，再一次应用。越界页码会阻止整个操作，所有更改支持撤销。</p><div class="form-grid"><label>处理范围<select id="batch-scope"><option value="selected">所选书签</option><option value="descendants">所选书签及子项</option><option value="all">全部书签</option><option value="filtered">当前筛选匹配项</option></select></label><label>操作<select id="batch-op"><option value="replace">正则查找替换</option><option value="prefix">添加前缀 / 后缀</option><option value="number">模板编号</option><option value="trim">清理空格</option><option value="case">切换标题大小写</option><option value="zoom">更改书签缩放</option><option value="offset">统一页码偏移</option><option value="coordinates">统一跳转模式 / 坐标</option><option value="parameters">逐参数：保持 / 绝对 / 相对 / null</option><option value="style">统一颜色和字形</option><option value="open">默认展开 / 折叠</option></select></label></div><div class="rule-memory-toolbar"><select id="batch-history" aria-label="最近规则与收藏"></select><input id="batch-name" placeholder="收藏名称（可选）" maxlength="80"><button id="batch-favorite">收藏当前规则</button><button id="batch-clear-history">清空历史</button></div><div id="batch-fields"></div><div id="batch-summary" class="callout">修改参数后自动刷新预览</div><div id="batch-preview" class="preview-list"></div>`,
+    `<div class="batch-grid">
+      <label class="batch-selector">操作<select id="batch-op"><option value="replace">正则查找替换</option><option value="prefix">添加前缀 / 后缀</option><option value="number">模板编号</option><option value="trim">清理空格</option><option value="case">切换标题大小写</option><option value="zoom">更改书签缩放</option><option value="offset">统一页码偏移</option><option value="coordinates">设置跳转目标</option><option value="parameters">调整跳转参数</option><option value="style">统一颜色和字形</option><option value="open">默认展开 / 折叠</option></select></label>
+      <section class="batch-work">
+        <label>处理范围<select id="batch-scope"><option value="selected">所选书签</option><option value="descendants">所选书签及子项</option><option value="all">全部书签</option><option value="filtered">当前筛选匹配项</option></select></label>
+        <div class="rule-memory-toolbar"><select id="batch-history" aria-label="最近规则与收藏"></select><input id="batch-name" aria-label="收藏名称（可选）" placeholder="收藏名称（可选）" maxlength="80"><button id="batch-favorite">收藏当前规则</button><button id="batch-clear-history">清空历史</button></div>
+        <div id="batch-fields"></div>
+        <div role="status" aria-live="polite" id="batch-summary" class="callout">修改参数后自动刷新预览</div>
+        <div id="batch-preview" class="preview-list"></div>
+        <p class="hint">先核对预览，再应用到书签。页码超出文档范围时，请先调整规则。应用后可撤销。</p>
+      </section>
+    </div>`,
     [
       { text: "取消", run: closeModal },
       {
@@ -1710,6 +1825,11 @@ function batchDialog(operation = null, requestedScope = null) {
   };
   drawHistory();
   const syncFields = () => {
+    for (const mode of $$("#batch-fields [data-parameter]")) {
+      const value = mode.parentElement.querySelector("[data-param-value]");
+      value.disabled = mode.value === "keep" || mode.value === "null";
+      value.setAttribute("aria-label", mode.parentElement.querySelector("label").textContent + " · " + mode.selectedOptions[0].textContent);
+    }
     if ($("#b-zoom-percent-label"))
       $("#b-zoom-percent-label").hidden = $("#b-zoom-mode").value !== "fixed";
   };
@@ -1729,16 +1849,13 @@ function batchDialog(operation = null, requestedScope = null) {
         .join(
           "",
         )}</select></label><label>参数（JSON 数组）<input id="b-args" value="[null, null, null]"></label><p class="hint">只作用于自定义目标；XYZ 顺序为 [x, y, zoom]，FitR 为 [left, bottom, right, top]。</p>`,
-      parameters: `<p class="hint">页码与参数按各书签原模式分别处理。参数编号从 1 开始；XYZ = X、Y、缩放；FitH = Y；FitR = 左、底、右、顶。相对修改 null 会阻止应用。</p><label class="check"><input id="b-convert" type="checkbox">允许将原始本地动作 / 命名目标转换为直接目标</label>${["page", 0, 1, 2, 3].map((k) => `<div class="form-grid three"><label>${k === "page" ? "物理页码" : "参数 " + (k + 1)}</label><select data-parameter="${k}"><option value="keep">保持不变</option><option value="absolute">绝对值</option><option value="relative">相对偏移</option>${k === "page" ? "" : '<option value="null">设为 null</option>'}</select><input data-param-value="${k}" type="number" step="any" value="0"></div>`).join("")}`,
+      parameters: `<p class="hint">保留每个书签的跳转模式。XYZ 依次为水平位置、垂直位置和缩放，FitH 为垂直位置，FitR 依次为左、下、右、上边界。空参数不能相对偏移。</p><label class="check"><input id="b-convert" type="checkbox">允许将原始本地动作 / 命名目标转换为直接目标</label>${["page", 0, 1, 2, 3].map((k) => `<div class="batch-parameter"><label for="batch-mode-${k}">${k === "page" ? "物理页码" : "参数 " + (k + 1)}</label><select id="batch-mode-${k}" data-parameter="${k}"><option value="keep">保持不变</option><option value="absolute">绝对值</option><option value="relative">相对偏移</option>${k === "page" ? "" : '<option value="null">清除参数</option>'}</select><input aria-label="调整值" data-param-value="${k}" type="number" step="any" value="0"></div>`).join("")}`,
       style:
         '<div class="property-row"><label><input id="b-bold" type="checkbox">粗体</label><label><input id="b-italic" type="checkbox">斜体</label><input id="b-color" type="color" value="#5267db"></div>',
       open: '<label class="check"><input id="b-open" type="checkbox" checked>在 PDF 阅读器中展开</label>',
     }[op];
     restoreFields($("#batch-fields"), memory.get(op));
-    if (op === "zoom") {
-      $("#b-zoom-mode").addEventListener("change", syncFields);
-      syncFields();
-    }
+    if (op === "zoom" || op === "parameters") syncFields();
     $("#b-mode")?.addEventListener("change", () => {
       $("#b-args").value = JSON.stringify(
         $("#b-mode").value === "FitR"
@@ -1876,10 +1993,14 @@ function batchDialog(operation = null, requestedScope = null) {
     remember();
     activeOperation = $("#batch-op").value;
     fields();
+    $(".batch-work").scrollTop = 0;
     schedule();
   };
   $("#batch-fields").addEventListener("input", schedule);
-  $("#batch-fields").addEventListener("change", schedule);
+  $("#batch-fields").addEventListener("change", () => {
+    syncFields();
+    schedule();
+  });
   $("#batch-fields").addEventListener("compositionstart", () => {
     composing = true;
     schedule();
@@ -2437,62 +2558,34 @@ function renderMarksOnPage(page, layer, view) {
   }
   if (layer.childElementCount) layer.replaceChildren();
   for (const a of S.annotations.filter((a) => a.page === page)) {
-    const rect = view.convertToViewportRectangle(a.rect),
-      el = document.createElement("div");
-    el.className = "annotation-mark " + a.type;
-    Object.assign(el.style, {
-      left: Math.min(rect[0], rect[2]) + "px",
-      top: Math.min(rect[1], rect[3]) + "px",
-      width: Math.abs(rect[2] - rect[0]) + "px",
-      height: Math.abs(rect[3] - rect[1]) + "px",
-    });
-    el.style.background = "transparent";
-    el.style.border = "none";
-    const color = a.color || "#f2c94c";
-    if (a.paths) {
-      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-      svg.setAttribute("width", "100%");
-      svg.setAttribute("height", "100%");
-      svg.style.overflow = "visible";
-      for (const p of a.paths) {
-        const line = document.createElementNS(svg.namespaceURI, "polyline");
-        const points = [];
-        for (let i = 0; i < p.length; i += 2) {
-          const v = view.convertToViewportPoint(p[i], p[i + 1]);
-          points.push([v[0] - Math.min(rect[0], rect[2]), v[1] - Math.min(rect[1], rect[3])].join(","));
-        }
-        line.setAttribute("points", points.join(" "));
-        line.setAttribute("fill", "none");
-        line.setAttribute("stroke", color);
-        line.setAttribute("stroke-width", (a.width || 2) * view.scale);
-        line.setAttribute("stroke-linecap", "round");
-        line.setAttribute("stroke-linejoin", "round");
-        svg.append(line);
-      }
-      el.append(svg);
-      el.style.opacity = a.opacity ?? 1;
-    } else if (a.type === "highlight") {
-      el.style.background = color;
-      el.style.opacity = a.opacity ?? 0.35;
-    } else if (["underline", "squiggly", "strikeout"].includes(a.type)) {
-      el.style.borderBottom = `${(a.width || 1.5) * view.scale}px ${a.type === "squiggly" ? "dotted" : a.dash || "solid"} ${color}`;
-      if (a.type === "strikeout") el.style.height = Math.abs(rect[3] - rect[1]) / 2 + "px";
-      el.style.opacity = a.opacity ?? 1;
-    } else if (a.type === "rectangle") {
-      el.style.border = `${(a.width || 1.5) * view.scale}px ${a.dash || "solid"} ${color}`;
-      el.style.opacity = a.opacity ?? 1;
-    } else el.style.background = color;
-    el.title = a.text ? `${a.text}（双击删除）` : "双击删除此批注";
+    const el = paintAnnotation(a, view);
+    el.title = a.text ? a.text + "（双击编辑）" : "双击编辑批注";
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.setAttribute("aria-label", a.text || "编辑批注");
+    const edit = () => annotateDialog(a);
     const removeAnnotation = () => {
       commit(S.nodes, {
-        annotations: S.annotations.filter((x) => x.id !== a.id),
+        annotations: removeComment(S.annotations,a.id),
       });
       renderMarks();
     };
-    el.ondblclick = removeAnnotation;
+    el.ondblclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      edit();
+    };
+    el.onkeydown = (e) => {
+      if (!["Enter", " ", "Delete"].includes(e.key)) return;
+      e.stopPropagation();
+      e.preventDefault();
+      if (e.key === "Delete") removeAnnotation();
+      else edit();
+    };
     el.oncontextmenu = (e) => {
       e.stopPropagation();
       contextMenu(e, [
+        ["编辑批注", edit],
         ["复制批注文字", () => copyPageText(a.text), !a.text],
         null,
         ["删除批注", removeAnnotation],
@@ -2513,115 +2606,55 @@ function renderMarks() {
   }
   renderMarksOnPage(S.page, $("#mark-layer"), S.view);
 }
-function annotateDialog() {
-  modal(
-    "添加批注",
-    `<p>选定类型后，在页面上拖出矩形区域。双击本次新增批注可删除。批注不是安全涂黑，不能用于隐去敏感内容。</p><label>类型<select id="anno-type"><option value="highlight">区域高亮</option><option value="underline">下划线</option><option value="squiggly">波浪下划线</option><option value="strikeout">删除线</option><option value="ink">手绘笔</option><option value="marker">手绘荧光笔</option><option value="rectangle">矩形边框</option><option value="note">便笺</option></select></label><div class="form-grid"><label>颜色<input id="anno-color" type="color" value="#f2c94c" list="anno-palette"><datalist id="anno-palette">${annotationPalette.map(c=>`<option value="${c}">`).join("")}</datalist></label><label>不透明度 %<input id="anno-opacity" type="number" min="5" max="100" value="35"></label><label>线宽 pt<input id="anno-width" type="number" min="0.25" max="72" step="0.25" value="2"></label><label>线型<select id="anno-dash"><option value="solid">实线</option><option value="dashed">虚线</option><option value="dotted">点线</option></select></label></div><label>批注内容<textarea id="anno-text" rows="3"></textarea></label><p class="hint">按 Esc 退出绘制模式。当前编辑会写入标准 PDF 批注字典。</p>`,
-    [
-      { text: "取消", run: closeModal },
-      {
-        text: "开始绘制",
-        primary: true,
-        run: () => {
-          const type = $("#anno-type").value,
-            text = $("#anno-text").value,style={color:$("#anno-color").value,opacity:Number($("#anno-opacity").value)/100,width:Number($("#anno-width").value),dash:$("#anno-dash").value};
-          closeModal();
-          startDraw(type, text,style);
-        },
-      },
-    ],
-  );
+let cancelDrawing;
+function replyToComment(row) {
+  const session = S.sessionId;
+  modal("回复批注",
+    '<blockquote id="reply-source" translate="no" dir="auto"></blockquote>' +
+    '<label>回复内容<textarea id="reply-text" rows="4" maxlength="16000" required></textarea></label>', [
+      {text:"取消",run:closeModal},
+      {text:"添加回复",primary:true,run() {
+        if (session !== S.sessionId) return closeModal();
+        const text = $("#reply-text").value.trim();
+        if (!text) throw Error("请输入回复内容");
+        const box = S.info.pages[row.page-1].box;
+        const note = replyNote(row,box,text);
+        commit(S.nodes,{annotations:[...S.annotations,note]});
+        closeModal();
+        renderMarks();
+      }},
+    ]);
+  $("#reply-source").textContent = [row.author,row.text || row.subject || row.label].filter(Boolean).join(" · ");
+  $("#reply-text").focus();
 }
-let activeDrawLayer = null;
-function startDraw(type, text,style={}) {
-  stopDraw();
-  const layer = $("#draw-layer");
-  if (!layer) return;
-  const drawPage = S.page, drawView = S.view;
-  activeDrawLayer = layer;
-  layer.classList.add("active");
-  status("在页面上拖动添加批注 · Esc 退出");
-  let start, box, points=[];
-  const freehand=["ink","marker"].includes(type);
-  layer.onpointerdown = (e) => {
-    const r = layer.getBoundingClientRect();
-    start = [e.clientX - r.left, e.clientY - r.top];points=[start];
-    box = document.createElement("div");
-    box.className = "selection-box";
-    if(freehand){box=document.createElementNS("http://www.w3.org/2000/svg","svg");box.setAttribute("width",r.width);box.setAttribute("height",r.height);box.style.pointerEvents="none";box.innerHTML=`<polyline fill="none" stroke="${style.color||"#5267db"}" stroke-width="${(style.width||2)*drawView.scale}" stroke-linecap="round" stroke-linejoin="round" opacity="${style.opacity??1}"/>`;}
-    layer.replaceChildren(box);
-    layer.setPointerCapture(e.pointerId);
-  };
-  layer.onpointermove = (e) => {
-    if (!start) return;
-    const r = layer.getBoundingClientRect(),
-      x = Math.max(0, Math.min(r.width, e.clientX - r.left)),
-      y = Math.max(0, Math.min(r.height, e.clientY - r.top));
-    if(freehand){if(points.length<20000&&Math.hypot(x-points.at(-1)[0],y-points.at(-1)[1])>1)points.push([x,y]);box.firstChild.setAttribute("points",points.map(p=>p.join(",")).join(" "));return;}
-    Object.assign(box.style, {
-      left: Math.min(x, start[0]) + "px",
-      top: Math.min(y, start[1]) + "px",
-      width: Math.abs(x - start[0]) + "px",
-      height: Math.abs(y - start[1]) + "px",
-    });
-  };
-  layer.onpointerup = (e) => {
-    if (!start) return;
-    const r = layer.getBoundingClientRect(),
-      end = [
-        Math.max(0, Math.min(r.width, e.clientX - r.left)),
-        Math.max(0, Math.min(r.height, e.clientY - r.top)),
-      ];
-    if (!freehand) {
-      if (Math.abs(end[0] - start[0]) < 3 && Math.abs(end[1] - start[1]) < 3) {
-        end[0] = Math.min(r.width, start[0] + 24);
-        end[1] = Math.min(r.height, start[1] + 24);
-      } else {
-        if (Math.abs(end[0] - start[0]) < 3) end[0] = Math.min(r.width, start[0] + 12);
-        if (Math.abs(end[1] - start[1]) < 3) end[1] = Math.min(r.height, start[1] + 12);
+function annotateDialog(existing) {
+  cancelDrawing?.();
+  const session = S.sessionId;
+  annotationDialog({
+    modal, closeModal,
+    done(style) {
+      if (session !== S.sessionId) return;
+      if (existing) {
+        const next = {...existing, ...style};
+        next.rect = annotationRect(next);
+        commit(S.nodes, {annotations: S.annotations.map(a => a.id === existing.id ? next : a)});
+        renderMarks();
+        return;
       }
-    } else if (points.length < 2 && Math.hypot(end[0] - start[0], end[1] - start[1]) < 2) {
-      end[0] = Math.min(r.width, start[0] + 4);
-      end[1] = Math.min(r.height, start[1] + 4);
-    }
-    const path=freehand?[...points,end].map(p=>drawView.convertToPdfPoint(...p)):null;
-    const a = drawView.convertToPdfPoint(...start),
-      b = drawView.convertToPdfPoint(...end),
-      rect = [
-        Math.min(a[0], b[0]),
-        Math.min(a[1], b[1]),
-        Math.max(a[0], b[0]),
-        Math.max(a[1], b[1]),
-      ];
-    commit(S.nodes, {
-      annotations: [
-        ...S.annotations,
-        {
-          id: uid(),
-          page: drawPage,
-          type,
-          text,
-          rect,
-          ...style,
-          ...(path?{paths:[path.flat()],rect:[Math.min(...path.map(p=>p[0]))-(style.width||2),Math.min(...path.map(p=>p[1]))-(style.width||2),Math.max(...path.map(p=>p[0]))+(style.width||2),Math.max(...path.map(p=>p[1]))+(style.width||2)]}:{}),
+      cancelDrawing = beginDrawing({
+        host: $("#canvas-host"), entries: surface.entries, style,
+        onFinish(mark) {
+          cancelDrawing = null;
+          status("就绪");
+          if (!mark || session !== S.sessionId) return;
+          commit(S.nodes, {annotations: [...S.annotations, {id: uid(), ...mark}]});
+          renderMarks();
+          toast("批注已添加，双击可编辑");
         },
-      ],
-    });
-    stopDraw();
-    renderMarks();
-    toast("批注已添加；双击可删除");
-  };
-}
-function stopDraw() {
-  const layers = new Set([activeDrawLayer, $("#draw-layer"), ...$$(".draw.active")].filter(Boolean));
-  activeDrawLayer = null;
-  if (!layers.size) return;
-  for (const layer of layers) {
-    layer.classList.remove("active");
-    layer.replaceChildren();
-    layer.onpointerdown = layer.onpointermove = layer.onpointerup = null;
-  }
-  status("就绪");
+      });
+      status("在页面上拖动添加批注 · Esc 退出");
+    },
+  }, existing);
 }
 const searchTextCache = new WeakMap();
 const findResults = installFindResults($("#find-results"), $("#find-list-toggle"),
@@ -3094,7 +3127,7 @@ function createBookmark(where = "after", selection = null) {
   const ref = selectedNode(),
     n = makeNode(selection?.text || "新书签", selection?.page || S.page),
     point = selection?.point || visiblePdfPoint();
-  n.target.args = [...point, null];
+  defaultBookmark(n,settings,point,S.scale);
   const out = insertGenerated(S.nodes, [n], where, ref?.id);
   S.selected = new Set([n.id]);
   if (ref) S.collapsed.delete(ref.id);
@@ -4206,6 +4239,11 @@ const actions = {
   pages: pagesDialog,
   metadata: metadataDialog,
   annotate: annotateDialog,
+  comments: () => {
+    settings.leftMode = "full";
+    applyPanelLayout();
+    thumbnailSidebar?.setMode("comments", { focus: true });
+  },
   find: () => {
     const input = $("#find-text"), picked = S.pdf ? surface.selection()?.text : "";
     $("#findbar").hidden = false;
@@ -4269,7 +4307,9 @@ $("#modal").addEventListener("cancel", (e) => {
 $("#properties").onsubmit = (e) => guarded(() => applyProperty(e));
 $("#prop-mode").onchange = () => {
   const mode = $("#prop-mode").value;
-  $("#prop-page").disabled = mode === "preserve";
+  $("#prop-page").disabled = mode === "preserve" || mode === "none";
+  if(mode==="none")$("#prop-page").value="";
+  else if(mode!=="preserve" && !$("#prop-page").value)$("#prop-page").value=selectedNode()?.target.page||S.page;
   coordinates(
     mode,
     mode === "FitR"
@@ -4723,6 +4763,7 @@ const objectSelection = installObjectSelection({
 });
 const nativeUI = installNativeUI({
   openPageDiff,
+  confirmDialog,
   S,
   surface,
   modal,
@@ -4741,7 +4782,33 @@ const nativeUI = installNativeUI({
     modalCleanup = fn;
   },
 });
+async function openBookmarkTools(tool) {
+  if(!S.pdf || S.busy)return;
+  await S.flowEdit?.flush();
+  await S.imageEdit?.flush();
+  bookmarkPanel({S,settings,writeFile,session:documentSession,rpc,
+    exportPDF:async()=>rpc("save",await buildExportSnapshot(S,settings,documentSession)),
+    selectedNode,commit,reveal,toast,applySettings,printRange},tool);
+}
+function printBookmarks(whole) {
+  const range=sectionRanges(S.nodes,S.selected,S.info.pageCount,whole);
+  if(range)printRange(range);
+  else toast("当前范围没有可用的本地跳转书签");
+}
 Object.assign(actions, {
+  "text-outlines":async()=>{
+    await S.flowEdit?.flush();await S.imageEdit?.flush();
+    textOutlines({S,session:documentSession,writeFile,toast,
+      exportPDF:async()=>rpc("save",await buildExportSnapshot(S,settings,documentSession))});
+  },
+  "bookmark-tools":()=>openBookmarkTools("collect"),
+  "bookmark-toc":()=>openBookmarkTools("toc"),
+  "bookmark-targets":()=>openBookmarkTools("targets"),
+  "bookmark-number":()=>openBookmarkTools("number"),
+  "bookmark-links":()=>openBookmarkTools("links"),
+  "bookmark-order-pages":()=>openBookmarkTools("sort"),
+  "bookmark-print":()=>openBookmarkTools("print"),
+  "bookmark-reading":()=>openBookmarkTools("reading"),
   "table-structure": () =>
     tableDialog({
       writeFile,
@@ -4866,7 +4933,7 @@ Object.assign(actions, {
   "screen-prev": () => surface.screen(-1),
   fullscreen,
   "apply-properties": applyProperty,
-  "stop-draw": stopDraw,
+  "stop-draw": () => cancelDrawing?.(),
 });
 installShortcuts({
   settings,
@@ -4893,6 +4960,9 @@ $("#tree").addEventListener("contextmenu", (e) => {
     ["复制标题", () => copyPageText(selectedNode().title), empty],
     ["新增同级书签", () => createBookmark()],
     ["新增子书签", () => createBookmark("child"), empty],
+    ["书签工具…", actions["bookmark-tools"]],
+    ["打印所在页…", ()=>printBookmarks(false), empty],
+    ["打印整节…", ()=>printBookmarks(true), empty],
     null,
     ["剪切", () => copyTree(true), empty],
     ["复制", () => copyTree(), empty],
@@ -4903,6 +4973,11 @@ $("#tree").addEventListener("contextmenu", (e) => {
     ["更改书签缩放…", actions["bookmark-zoom"], empty],
     ["切换标题大小写…", actions["bookmark-case"], empty],
     ["设置当前视图为目标", () => setCurrentTarget(), empty],
+    ["沿用所选书签外观", () => {
+      const n=selectedNode();
+      Object.assign(settings,{bookmarkStyle:true,bookmarkColor:n.color,bookmarkBold:n.bold,bookmarkItalic:n.italic});
+      applySettings(false,false);toast("书签偏好已更新");
+    }, S.selected.size!==1],
     ["展开所选子树", () => expandSubtree(true), empty],
     ["折叠所选子树", () => expandSubtree(false), empty],
     null,
@@ -5288,8 +5363,23 @@ window.desktop?.updateStarted?.().catch(() => {});
 
 import {installAI} from './ai-ui.mjs';
 import {installPrinting} from './printing.mjs';
-installPrinting({S,pdfjs,session:documentSession,exportPDF:async()=>{await S.flowEdit?.flush();await S.imageEdit?.flush();return rpc('save',await buildExportSnapshot(S,settings,documentSession));}});
-const aiUI=installAI({S,surface,commit,writeFile,replaceDocument:async bytes=>{const ok=await loadPDF(bytes,S.name);if(ok){setDirty(true);toast('页面整理已应用到当前文档；保存时写入文件');}return ok;},saveProject,getViewContext:()=>surface.context(),getLargeDocument:()=>largeWorkspace,session:documentSession,applyContent:async(edits,ocr)=>{await refreshNative(edits,ocr);commit(clone(S.nodes),{nativeEdits:edits,ocr});},exportPDF:async()=>rpc('save',await buildExportSnapshot(S,settings,documentSession)),undo:()=>restoreHistory('undo'),redo:()=>restoreHistory('redo')});
+const printRange=installPrinting({S,pdfjs,session:documentSession,exportPDF:async()=>{await S.flowEdit?.flush();await S.imageEdit?.flush();return rpc('save',await buildExportSnapshot(S,settings,documentSession));}});
+const aiUI=installAI({
+  S,surface,commit,writeFile,saveProject,session:documentSession,
+  readComments:cursor=>rpc("comments",cursor),paintComments:renderMarks,
+  getViewContext:()=>surface.context(),getLargeDocument:()=>largeWorkspace,
+  replaceDocument:async bytes=>{
+    const ok=await loadPDF(bytes,S.name);
+    if(ok){setDirty(true);toast('页面整理已应用到当前文档；保存时写入文件');}
+    return ok;
+  },
+  applyContent:async(edits,ocr)=>{
+    await refreshNative(edits,ocr);
+    commit(clone(S.nodes),{nativeEdits:edits,ocr});
+  },
+  exportPDF:async()=>rpc('save',await buildExportSnapshot(S,settings,documentSession)),
+  undo:()=>restoreHistory('undo'),redo:()=>restoreHistory('redo'),
+});
 import {installWindowChrome} from './window-chrome.mjs';
 installWindowChrome().catch(console.error);
 
@@ -5482,9 +5572,16 @@ void renderWelcomeRecents();
 installTextContextMenu({ guard: guarded });
 
 // ── Left Sidebar Page Thumbnail Mode ──
+commentSidebar = installCommentSidebar({
+  S, rpc, guarded, edit:annotateDialog, reply:replyToComment, copy:copyPageText,
+  navigate: row => surface.go(row.page, {
+    mode:"XYZ", args:[Math.min(row.rect[0],row.rect[2])-24,Math.max(row.rect[1],row.rect[3])+48,null],
+  }),
+});
 thumbnailSidebar = installThumbnailSidebar({
   S,
   surface,
+  onModeChange: () => commentSidebar.sync(true),
   goPage,
   contextMenu,
   actions,
@@ -5500,6 +5597,8 @@ thumbnailSidebar = installThumbnailSidebar({
     }
   },
 });
+
+commentSidebar.sync(true);
 
 // ── Global Command Palette (Ctrl+Shift+P) ──
 installCommandPalette({

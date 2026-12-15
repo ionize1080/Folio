@@ -8,8 +8,7 @@ const {
   ListResourcesRequestSchema,
   ReadResourceRequestSchema,
 } = require("@modelcontextprotocol/sdk/types.js");
-const net = require("node:net"),
-  readline = require("node:readline");
+const net = require("node:net");
 const pipe = process.env.FOLIO_MCP_PIPE,
   token = process.env.FOLIO_MCP_TOKEN;
 if (!pipe || !token) process.exit(1);
@@ -18,15 +17,34 @@ const socket = net.createConnection(pipe),
 let sequence = 0;
 socket.on("error", () => process.exit(1));
 socket.on("close", () => process.exit(0));
-readline.createInterface({ input: socket }).on("line", (line) => {
-  try {
-    const m = JSON.parse(line),
-      p = pending.get(m.id);
-    if (!p) return;
+// The pipe uses JSON delimited by LF. U+2028 and U+2029 are valid PDF
+// text inside a JSON string and must survive multi-chunk UTF-8 input.
+let input = "";
+socket.setEncoding("utf8");
+socket.on("data", (chunk) => {
+  input += chunk;
+  let end;
+  while ((end = input.indexOf("\n")) >= 0) {
+    const line = input.slice(0, end);
+    input = input.slice(end + 1);
+    if (!line.trim()) continue;
+    let m;
+    try {
+      m = JSON.parse(line);
+    } catch {
+      for (const p of pending.values()) {
+        clearTimeout(p.timer);
+        p.reject(Error("Folio 返回的消息不完整，请重试"));
+      }
+      pending.clear();
+      continue;
+    }
+    const p = pending.get(m?.id);
+    if (!p) continue;
     pending.delete(m.id);
     clearTimeout(p.timer);
     m.error ? p.reject(Error(m.error)) : p.resolve(m.result);
-  } catch {}
+  }
 });
 function call(params) {
   return new Promise((resolve, reject) => {
@@ -40,7 +58,7 @@ function call(params) {
   });
 }
 const server = new Server(
-  { name: "Folio PDF", version: "2.0.0" },
+  { name: "Folio PDF", version: "2.12.0" },
   { capabilities: { tools: {}, resources: {} } },
 );
 const tools = [...require('./tool-schema.cjs'),
@@ -95,7 +113,8 @@ tools.push(
 server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools }));
 server.setRequestHandler(CallToolRequestSchema, async (req) => {
   try {
-    if (!tools.some((t) => t.name === req.params.name)) throw Error("未知工具");
+    const tool=tools.find(t=>t.name===req.params.name);
+    if (!tool) throw Error("未知工具");
     if (
       req.params.name.endsWith("_operation") && !req.params.arguments?.resultId &&
       typeof req.params.arguments?.operation !== "string"
@@ -104,6 +123,10 @@ server.setRequestHandler(CallToolRequestSchema, async (req) => {
         "Missing required operation field alongside options, for example operation=page.image. Help does not set the next operation.",
       );
     const result = await call(req.params);
+    if (tool.outputSchema) return {
+      structuredContent:result,
+      content:[{type:"text",text:JSON.stringify(result)}],
+    };
     return result?.content
       ? result
       : { content: [{ type: "text", text: JSON.stringify(result) }] };

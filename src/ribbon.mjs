@@ -23,10 +23,10 @@ export function installRibbon() {
   const definitions = [
     ['home', '常用', 'Home', []],
     ['read', '阅读与批注', 'Read', ['annotate', 'ocr-preview']],
-    ['edit', '编辑', 'Edit', ['flow-edit', 'edit-content', 'table-structure', 'font-tools', 'ocr', 'undo', 'redo']],
+    ['edit', '编辑', 'Edit', ['flow-edit', 'edit-content', 'table-structure', 'font-tools', 'text-outlines', 'ocr', 'undo', 'redo']],
     ['photo', '图像', 'Image', ['edit-image', 'photo-studio']],
     ['vector', '矢量', 'Vector', ['graphics-editor', 'vector-studio']],
-    ['bookmarks', '目录与书签', 'Bookmarks', ['smart-toc', 'generate', 'bookmark-every', 'bookmark-sort', 'batch', 'bookmark-qc', 'calibrate', 'calibrate-pages', 'whitespace', 'exchange']],
+    ['bookmarks', '目录与书签', 'Bookmarks', ['smart-toc', 'generate', 'bookmark-tools', 'bookmark-toc', 'bookmark-every', 'bookmark-sort', 'batch', 'bookmark-qc', 'calibrate', 'calibrate-pages', 'whitespace', 'exchange']],
     ['organize', '页面整理', 'Pages', ['page-organizer', 'insert-blank-page', 'pages', 'document-assembly', 'office-import', 'web-pdf']],
     ['export', '保存与导出', 'Export', ['save-as', 'save-project', 'export-word', 'export-excel', 'document-utilities', 'page-diff', 'print-document']],
   ];
@@ -120,6 +120,7 @@ export function installRibbon() {
   // tooltip and accessible name, and use concise labels on the strip.
   const shortLabels = {
     'smart-toc':['智能目录','Smart TOC','智慧目錄'], generate:['自动书签','Generate','自動書籤'],
+    'bookmark-tools':['书签工具','Bookmark tools','書籤工具'], 'bookmark-toc':['创建目录页','Create TOC','建立目錄頁'],
     'bookmark-every':['每 N 页','Every N pages','每 N 頁'], 'bookmark-sort':['排序','Sort','排序'],
     batch:['批量规则','Rules','批次規則'], 'bookmark-qc':['检查','Check','檢查'],
     calibrate:['目标校准','Targets','目標校準'], 'calibrate-pages':['校准页码','Page numbers','校準頁碼'],
@@ -127,6 +128,7 @@ export function installRibbon() {
     'insert-blank-page':['插入空白页','Blank page','插入空白頁'],
     'document-assembly':['合并 / 拆分','Merge / split','合併 / 分割'],
     'document-utilities':['文档工具','PDF tools','文件工具'],
+    'text-outlines':['文本转曲','Outline text','文字轉外框'],
     'page-diff':['比较页面','Compare','比較頁面'],
   };
   const labels = () => {

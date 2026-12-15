@@ -16,6 +16,38 @@ _cache = OrderedDict()
 MAX_BYTES = 64*1024**2
 
 
+def share_widths(page):
+    """Older generated forms can each carry the same long /W array.
+
+    Resolve only the local Forms in this temporary page. Compare qpdf's
+    complete serialized arrays, including any remaining indirect references
+    in the same document. Do not infer equality from the font name.
+    """
+    widths={}
+    xs=page.obj.get('/Resources',{}).get('/XObject',{})
+    for form in xs.values():
+        if not isinstance(form,pikepdf.Stream) or form.get('/FolioLayerVersion')!=2:
+            continue
+        fonts=form.get('/Resources',{}).get('/Font',{})
+        if not isinstance(fonts,pikepdf.Dictionary):
+            continue
+        for font in fonts.values():
+            if not isinstance(font,pikepdf.Dictionary) or font.get('/Subtype')!='/Type0':
+                continue
+            kids=font.get('/DescendantFonts')
+            if not isinstance(kids,pikepdf.Array) or len(kids)!=1 or not isinstance(kids[0],pikepdf.Dictionary):
+                continue
+            cid=kids[0]
+            w=cid.get('/W')
+            if not isinstance(w,pikepdf.Array) or not w.is_indirect:
+                continue
+            key=w.unparse(True)
+            if key in widths:
+                cid.W=widths[key]
+            elif len(widths)<256:
+                widths[key]=w
+
+
 def paragraph_hints(original, page):
     """Copy only MCID -> P/heading evidence, never the page-tree backrefs."""
     tree=original.Root.get('/StructTreeRoot',{})
@@ -52,6 +84,10 @@ def focused_page(original, number):
     """Materialize only this page while the caller owns the source document."""
     with pikepdf.Pdf.new() as selected:
         selected.add_pages_from(original, [number-1])
+        try:
+            share_widths(selected.pages[0])
+        except (AttributeError,ValueError,TypeError,pikepdf.PdfError):
+            pass  # Malformed optional resources follow the normal parser.
         # The structure tree controls whether foreign wrapper forms may be
         # expanded. Keep that decision identical without traversing its
         # back-references to every page just to inspect one page.
@@ -68,7 +104,7 @@ def focused_page(original, number):
                 selected.Root[name] = selected.copy_foreign(original.make_indirect(value))
         buffer = io.BytesIO()
         selected.save(buffer)
-    return reopen(buffer.getvalue(), [1])
+    return reopen(buffer.getvalue(), [1],edit_view=True,private_page=True)
 
 
 def inspection_source(source, number, source_hash=None):

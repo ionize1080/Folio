@@ -108,7 +108,7 @@ class NativeBridge {
   }
   request(args, onProgress) {
     const epoch = this.epoch;
-    const job = () =>
+    const send = (params) =>
       new Promise((resolve, reject) => {
         if (epoch !== this.epoch) return reject(Error("任务已取消"));
         this.start();
@@ -124,7 +124,7 @@ class NativeBridge {
             "image-preview": 300000,
           }[args.command] ||
             300000);
-        const payload = JSON.stringify({ ...args, requestId, epoch }) + "\n";
+        const payload = JSON.stringify({ ...params, requestId, epoch }) + "\n";
         let timer;
         const finish = (fn, value) => {
           clearTimeout(timer);
@@ -159,6 +159,19 @@ class NativeBridge {
           },
         );
       });
+    const job = async () => {
+      if (args.command !== "ocr" || !process.versions.electron) return send(args);
+      const result = await send({...args, _readerAvailable:true});
+      if (!result?.readerRequest) return result;
+      if (epoch !== this.epoch) throw Error("任务已取消");
+      const controller = this.renderController = new AbortController();
+      try {
+        const bitmap = await require("./ocr-pdfjs.cjs")(result.readerRequest, controller.signal);
+        return await send({...args, _readerBitmap:bitmap});
+      } finally {
+        if (this.renderController===controller) this.renderController=null;
+      }
+    };
     this.outstanding++;
     const p = this.queue.then(job, job).finally(() => this.outstanding--);
     this.queue = p.catch(() => {});
@@ -199,6 +212,7 @@ class NativeBridge {
         "vector-list", "studio-list", "studio-reference", "image-replace", "image-export", "document-assemble", "document-utilities",
       "image-preview",
         "apply",
+        "fit-ink",
         "ocr",
         "layout",
         "flow-background",
@@ -208,6 +222,7 @@ class NativeBridge {
         "table-render",
         "qpdf-status",
         "qpdf-decrypt",
+        "qpdf-repair",
       ].includes(command) ||
       (!bytes && !sourceHandle) ||
       (bytes && bytes.length > 768 * 1024 * 1024)
@@ -248,17 +263,17 @@ class NativeBridge {
         delete args.inspectionSourceHash;
         if (source && (command === "inspect" || command === "flow-background"))
           args.inspectionSourceHash = source.hash;
-        for (const key of ["resolvedForms", "requestId", "epoch", "bytes", "cacheInput"])
+        for (const key of ["resolvedForms", "requestId", "epoch", "bytes", "cacheInput", "_readerBitmap", "_readerAvailable"])
           delete args[key];
         delete args.source;
         delete args.target;
-        if (["apply", "qpdf-decrypt"].includes(command)) args.output = output;
+        if (["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
         else delete args.output;
         const result = await this.request(
           { ...args, progress: !!onProgress },
           onProgress,
         );
-        if (command === "qpdf-decrypt")
+        if (command === "qpdf-decrypt" || command === "qpdf-repair")
           return result.needsPassword
             ? result
             : { ...result, bytes: await fs.readFile(output) };
@@ -311,11 +326,17 @@ class NativeBridge {
         .catch(() => {});
     this.cacheRoot = null;
   }
-  replace(source, target) {
-    return this.request({ command: "replace", source, target });
+  async replace(source, target) {
+    try { return await this.request({ command: "replace", source, target }); }
+    catch (e) {
+      const code = /\(Windows (5|32|33|112)\)/.exec(e.message)?.[1];
+      if (code) e.code = code==="5" ? "EACCES" : code==="112" ? "ENOSPC" : "EBUSY";
+      throw e;
+    }
   }
   cancel() {
     this.epoch++;
+    this.renderController?.abort();
     const child = this.process;
     this.process = null;
     this.pending?.reject(Error("任务已取消"));

@@ -17,6 +17,7 @@ export function editWarnings(model, layout, conflicts = []) {
     layout?.mappingComplete === false;
   const frame = !!(layout?.frameOverset || layout?.overflow);
   const messages = [];
+  if (model.characterWarning) messages.push(model.characterWarning);
   if (model.structureWarning) messages.push(model.structureWarning);
   if (page) messages.push("文字越出页面，导出可见范围会裁切");
   if (frame) messages.push("文字超出文本框，可继续编辑或调整尺寸");

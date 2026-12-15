@@ -35,6 +35,9 @@ export function installThumbnailSidebar({
   const countBadge = document.getElementById("thumb-page-count");
   const tabBookmarks = document.getElementById("sidebar-tab-bookmarks");
   const tabThumbnails = document.getElementById("sidebar-tab-thumbnails");
+  const tabComments = document.getElementById("sidebar-tab-comments");
+  const commentsPanel = document.getElementById("comments-panel");
+  const modes = ["bookmarks", "thumbnails", ...(tabComments && commentsPanel ? ["comments"] : [])];
   const zoomSlider = document.getElementById("thumb-zoom-slider");
   const zoomOutBtn = document.querySelector('[data-thumb-zoom="out"]');
   const zoomInBtn = document.querySelector('[data-thumb-zoom="in"]');
@@ -55,7 +58,7 @@ export function installThumbnailSidebar({
   let thumbWidth = DEFAULT_THUMB_W;
   try {
     const savedMode = localStorage.getItem("folio-sidebar-tab");
-    if (savedMode === "thumbnails" || savedMode === "bookmarks") mode = savedMode;
+    if (modes.includes(savedMode)) mode = savedMode;
     const savedW = Number(localStorage.getItem("folio-thumb-width"));
     if (Number.isFinite(savedW) && savedW >= MIN_THUMB_W && savedW <= MAX_THUMB_W) {
       thumbWidth = Math.round(savedW);
@@ -600,11 +603,16 @@ export function installThumbnailSidebar({
   }
 
   function setMode(nextMode, { persist = true, focus = false } = {}) {
-    const normalized = nextMode === "thumbnails" ? "thumbnails" : "bookmarks";
+    const normalized = modes.includes(nextMode) ? nextMode : "bookmarks";
     const changed = mode !== normalized;
     mode = normalized;
     aside.dataset.sidebarMode = mode;
     panel.hidden = mode !== "thumbnails";
+    if (commentsPanel) commentsPanel.hidden = mode !== "comments";
+    if (tabComments) {
+      tabComments.setAttribute("aria-selected", String(mode === "comments"));
+      tabComments.tabIndex = mode === "comments" ? 0 : -1;
+    }
     if (tabBookmarks) {
       tabBookmarks.setAttribute("aria-selected", String(mode === "bookmarks"));
       tabBookmarks.tabIndex = mode === "bookmarks" ? 0 : -1;
@@ -614,7 +622,7 @@ export function installThumbnailSidebar({
       tabThumbnails.tabIndex = mode === "thumbnails" ? 0 : -1;
     }
     const railLabel = aside.querySelector(".panel-rail > span");
-    if (railLabel) railLabel.textContent = mode === "thumbnails" ? "缩略图" : "书签";
+    if (railLabel) railLabel.textContent = mode === "comments" ? "批注" : mode === "thumbnails" ? "缩略图" : "书签";
 
     if (persist) {
       try {
@@ -633,7 +641,7 @@ export function installThumbnailSidebar({
     }
 
     if (focus) {
-      (mode === "thumbnails" ? tabThumbnails : tabBookmarks)?.focus({ preventScroll: true });
+      (mode === "comments" ? tabComments : mode === "thumbnails" ? tabThumbnails : tabBookmarks)?.focus({ preventScroll: true });
     }
     if (changed) onModeChange(mode);
   }
@@ -650,19 +658,15 @@ export function installThumbnailSidebar({
 
   bindFastTab(tabBookmarks, "bookmarks");
   bindFastTab(tabThumbnails, "thumbnails");
+  bindFastTab(tabComments, "comments");
 
   const tabStrip = aside.querySelector(".sidebar-mode-tabs");
   tabStrip?.addEventListener("keydown", (e) => {
     if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
     e.preventDefault();
-    const target =
-      e.key === "Home"
-        ? "bookmarks"
-        : e.key === "End"
-          ? "thumbnails"
-          : mode === "bookmarks"
-            ? "thumbnails"
-            : "bookmarks";
+    const next = modes.indexOf(mode) + (e.key === "ArrowRight" ? 1 : -1);
+    const target = e.key === "Home" ? modes[0] : e.key === "End" ? modes.at(-1)
+      : modes[(next + modes.length) % modes.length];
     setMode(target, { focus: true });
   });
 

@@ -16,6 +16,11 @@ from functools import lru_cache
 
 ROOT = Path(__file__).resolve().parent
 
+# Real source text can be microprint or poster-sized. PDFium reports
+# single-precision sizes, including 0.009999999776 for a 0.01 pt operand.
+MIN_FONT_SIZE = 0.0099999
+MAX_FONT_SIZE = 1296.001
+
 
 def number(value, lo, hi):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
@@ -37,7 +42,7 @@ def validate(m):
     f = m['frame']
     number(f['x'], -14400, 14400); number(f['y'], -14400, 14400)
     number(f['width'], 1, 14400); number(f['height'], 1, 14400)
-    number(m['size'], 4, 150); number(m['lineHeight'], 1, 3)
+    number(m['size'], MIN_FONT_SIZE, MAX_FONT_SIZE); number(m['lineHeight'], 1, 3)
     number(m.get('paragraphGap', 0), 0, 100)
     n = number(m.get('columns', 1), 1, 3)
     if int(n) != n: raise ValueError('栏数须为整数')
@@ -76,6 +81,7 @@ def builtin_name(cp):
 def styled_html(m):
     import fitz
     from font_match import load_font, spaced_font
+    from original_layout import soft_word_gap
     archive=fitz.Archive(str(ROOT/'fonts'));text=m['text'];runs=m.get('runs',[])
     if not isinstance(runs,list) or len(runs)>100000:raise ValueError('字体样式数量无效')
     runs=sorted(runs,key=lambda r:r.get('start',0))
@@ -94,7 +100,7 @@ def styled_html(m):
                 # Extraction line boundaries are not paragraph boundaries.
                 # A real newline typed by the user has no softBreaks entry.
                 before=text[ci-1] if ci else '';after=text[ci+1] if ci+1<len(text) else ''
-                if before and after and before.isascii() and before.isalnum() and after.isascii() and after.isalnum():segment+=' '
+                if soft_word_gap(before,after):segment+=' '
                 continue
             flush();paragraphs.append(''.join(parts) or '<br/>');parts=[];last=None;continue
         key=(style.get('latinFontKey') if ord(ch)<0x300 else style.get('cjkFontKey')) or style.get('fontKey')
@@ -103,7 +109,7 @@ def styled_html(m):
         if not font and style.get('fontResolution') == 'unresolved' and not ch.isspace():
             raise ValueError('原字体 '+str(style.get('fontOriginalName') or style.get('fontName') or '')+' 未解析，草稿已保留；请明确选择此范围的替代字体后应用')
         covered=font and ord(ch) in font['coverage']
-        size=number(style.get('size') or m['size'],4,150)
+        size=number(style.get('size') or m['size'],MIN_FONT_SIZE,MAX_FONT_SIZE)
         spacing=number(style.get('charSpacing') or 0,min(-5,-size),30)
         # PDF authors commonly cancel character tracking on spaces with an
         # equal negative Tw (e.g. Tc=9, Tw=-9 in textbook vocabulary rows).
@@ -155,9 +161,9 @@ def fit_frame(model):
     if not m['text'].strip() or m.get('frames') or m.get('rotation') or str(m.get('writingMode','')).startswith('vertical'):
         raise ValueError('请先选择单个横排文本框')
     runs = m.get('runs') or []
-    sizes = [m['size']] + [number(run['size'],4,150) for run in runs if 'size' in run]
+    sizes = [m['size']] + [number(run['size'],MIN_FONT_SIZE,MAX_FONT_SIZE) for run in runs if 'size' in run]
     # Bound the work and avoid reducing an already small font below 4 pt.
-    low, high = max(50, math.ceil(400/min(sizes))), 100
+    low, high = min(100, max(50, math.ceil(400/min(sizes)))), 100
     best = None
     while low <= high:
         percent = (low + high) // 2
@@ -198,6 +204,12 @@ def layout(model):
     from original_layout import render as anchored_layout
     anchored=anchored_layout(m)
     if anchored:return anchored
+    if m.get('originalLayout') and re.search('[\x80-\x9f\xad]',text):
+        from source_clusters import source_projection, restore_projection
+        projected=source_projection(m)
+        if projected:
+            physical,tokens,inverse=projected
+            return restore_projection(layout(physical),tokens,inverse)
     # Keep unsupported control characters out of both the PDF and hit-test map.
     if any(ord(c) < 32 and c not in '\n\r\t' for c in text):
         raise ValueError('文字包含不可排版的控制字符')

@@ -37,8 +37,11 @@ def validate(path, flavour):
 
 def pdfa(args):
     options = args.get('options') or {}; flavour = options.get('standard', '2b')
-    if flavour not in ('1b', '2b', '3b'): raise ValueError('支持 PDF/A-1b、2b、3b')
-    if args['action'] == 'validate-pdfa': return validate(args['input'], flavour)
+    if args['action'] == 'validate-pdfa':
+        if flavour not in ('1a','1b','2a','2b','2u','3a','3b','3u','4','4e','4f'):
+            raise ValueError('不支持的 PDF/A 验证标准')
+        return validate(args['input'], flavour)
+    if flavour not in ('1b', '2b', '3b'): raise ValueError('仅支持转换为 PDF/A-1b、2b、3b')
     import fitz
     with fitz.open(args['input']) as source:
         if source.needs_pass: raise ValueError('请先解密再转换 PDF/A')

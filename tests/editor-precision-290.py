@@ -41,6 +41,46 @@ def chars(raw):
 
 
 class EditorPrecision(unittest.TestCase):
+    def test_subset_cmap_without_an_outline_uses_the_visible_fallback(self):
+        with fitz.open() as doc:
+            page = doc.new_page(width=210, height=125)
+            page.insert_font(fontname="Test", fontfile=str(ROOT/"native/fonts/DejaVuSans.ttf"))
+            page.insert_text((25,75),"1",fontsize=24,fontname="Test")
+            doc.subset_fonts()
+            raw = doc.tobytes()
+        info, group = models(raw)
+        model = group[0]
+        self.assertEqual(model["runs"][0]["fontResolution"],"embedded")
+        self.assertNotIn(ord("2"),load_font(model["fontKey"])["coverage"])
+        model["text"] = "2"
+        page = PdfReader(io.BytesIO(raw)).pages[0]
+        desc = info["objects"]
+        mapped = check_editable(page,desc)
+        stream, _ = map_objects(page)
+        self.assertIsNone(correction(page,stream,mapped[0],desc[0],
+                                      dict(model=model,sources=model["sources"])))
+        saved = save(raw,model)
+        reopened, group = models(saved)
+        self.assertEqual([m["text"] for m in group],["2"])
+        glyph = next(o for o in reopened["objects"] if o.get("text")=="2")
+        x0,y0,x1,y1 = glyph["bounds"]
+        self.assertGreater((x1-x0)*(y1-y0),30)
+        with fitz.open(stream=saved,filetype="pdf") as pdf:
+            self.assertEqual(pdf[0].get_text().strip(),"2")
+            self.assertLess(min(pdf[0].get_pixmap().samples),100)
+
+    def test_omitted_microtext_needs_independent_semantic_evidence(self):
+        from content import omitted_microtext
+        entry = dict(flowGroup=0,flowText="W-2",actualText="-",semanticScopes=[dict(count=1)])
+        obj = dict(text="",bounds=[151,34,151.1,34.08])
+        self.assertTrue(omitted_microtext(entry,obj,"-"))
+        for update in (dict(flowGroup=None),dict(flowText="W2"),dict(actualText="+"),
+                       dict(actualText=""),dict(semanticScopes=[dict(count=2)])):
+            self.assertFalse(omitted_microtext({**entry,**update},obj,"-"))
+        for update in (dict(text="x"),dict(bounds=[]),dict(bounds=[0,0,0,0]),dict(bounds=[0,0,.7,.1])):
+            self.assertFalse(omitted_microtext(entry,{**obj,**update},"-"))
+        self.assertFalse(omitted_microtext(entry,obj,"+"))
+
     def test_local_digit_edits_keep_the_identity_of_duplicate_glyphs(self):
         old = '0'*12000
         with patch('difflib.SequenceMatcher', side_effect=AssertionError('global diff')):
