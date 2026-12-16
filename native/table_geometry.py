@@ -88,8 +88,9 @@ def _ruled_tables(page,drawings):
 
 def inspect_tables(data, number):
     import fitz
+    from inspection_source import layout_page
     with fitz.open(stream=data,filetype='pdf') as doc:
-        page=doc[number-1];page.set_rotation(0);result=[]
+        page=layout_page(doc,number);result=[]
         drawings=_table_paths(page)
         # Office exporters paint separate background rectangles behind each
         # wrapped text line and each cell's padding. Treating those fills as

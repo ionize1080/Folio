@@ -89,7 +89,7 @@ export function installFlowUI(ctx) {
     if (!window.desktop?.flowLayout) throw Error("页面编辑需要完整桌面运行包");
     const page = S.page,
       info = S.info.pages[page - 1];
-    if (surface.rotation(page) % 90 || info.userUnit !== 1)
+    if (surface.rotation(page) % 90 || !Number.isFinite(info.userUnit) || info.userUnit <= 0)
       throw Error("此页坐标原点或单位暂不支持页面编辑，原文已保留");
     opening = true;
     // Source fonts consult the system catalog for missing glyphs. Its worker
@@ -101,7 +101,7 @@ export function installFlowUI(ctx) {
       });
     }
     void warmFallback();
-    toast("正在识别当前页的文字与版面…");
+    const dismissOpening = toast.pending?.("正在识别当前页的文字与版面…");
     const source = S.bytes,
       request = ++openingEpoch;
     const openedAt=performance.now();
@@ -121,6 +121,7 @@ export function installFlowUI(ctx) {
       session = createSession({ page, w, h, result, ai, source });
       S.flowEdit = session;
       await session.mount();
+      dismissOpening?.();
       performance.measure('folio:page-edit-open',{start:openedAt,end:performance.now()});
       const active = session;
       analyzePage(source, page)
@@ -138,6 +139,7 @@ export function installFlowUI(ctx) {
       toast("未能打开页面编辑：" + e.message);
       throw e;
     } finally {
+      dismissOpening?.();
       opening = false;
     }
   }
@@ -796,12 +798,24 @@ export function installFlowUI(ctx) {
       const buttons = document.createDocumentFragment();
       const rows = tableRows();
       const edits = (S.nativeEdits || []).filter((e) => e.page === page);
+      // An empty cell has no source text index. While it is active or has
+      // a pending edit, the blank candidate must not remain focusable behind
+      // the replacement. Keep unrelated paragraphs in the same cell.
+      const occupiedCells = new Set(
+        edits.filter((e) => e.type === "flow" && !e.tableModel && e.model?.cell)
+          .map((e) => e.model.cell.id),
+      );
+      if (model?.cell) occupiedCells.add(model.cell.id);
       const used = new Set(
         edits
           .filter((e) => e.type === "flow")
           .flatMap((e) => e.sources.map((s) => s.index)),
       );
       const add = (f, text, fn, disabled = false, cell = null) => {
+        if (cell) {
+          const [x,y,right,bottom] = cell.bounds;
+          f = {x,y,width:right-x,height:bottom-y};
+        }
         const el = document.createElement("button");
         el.className = "page-edit-hit";
         el.title = disabled || text;
@@ -857,6 +871,7 @@ export function installFlowUI(ctx) {
       ]
         .filter(
           (c) =>
+            !(c.model.cell && !c.model.sources.length && occupiedCells.has(c.model.cell.id)) &&
             !c.model.sources.some(
               (s) =>
                 used.has(s.index) ||
@@ -866,14 +881,7 @@ export function installFlowUI(ctx) {
         .forEach((c) => {
           const m = positioned(c.model, rows);
           add(
-            m.cell
-              ? {
-                  x: m.cell.bounds[0],
-                  y: m.cell.bounds[1],
-                  width: m.cell.bounds[2] - m.cell.bounds[0],
-                  height: m.cell.bounds[3] - m.cell.bounds[1],
-                }
-              : c.original,
+            c.original,
             m.requiresOCR ? "位图文字，点击识别并核对" : m.text,
             (e) => m.requiresOCR ? readBitmapLine(m) : activate(m, null, e),
             c.reason,
@@ -1303,10 +1311,12 @@ export function installFlowUI(ctx) {
       const p = await background.getPage(1);
       if (closed || serial !== backgroundSerial) return;
       const natural = p.getViewport({ scale: 1, rotation: 0 });
+      // scale() already includes /UserUnit through the displayed page width.
+      // PDF.js applies it inside getViewport as well.
       const z = boundedCanvasScale(
           natural.width,
           natural.height,
-          scale() * Math.min(devicePixelRatio || 1, 3),
+          (scale() / (p.userUnit || 1)) * Math.min(devicePixelRatio || 1, 3),
         ),
         v = p.getViewport({ scale: z, rotation: 0 });
       const canvas = document.createElement("canvas");

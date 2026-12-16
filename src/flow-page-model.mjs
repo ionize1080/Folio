@@ -17,6 +17,73 @@ export const topBounds = (o, h) => [
 ];
 export const frameBounds = (f) => [f.x, f.y, f.x + f.width, f.y + f.height];
 
+// Use real single-line cells as guides. Never inherit source indices,
+// embedded glyph subsets, invisible text or the geometry of a merged cell.
+function styleBlankCells(entries) {
+  if (!entries.some(e => !e.model.sources.length)) return;
+  const rows = new Map(), columns = new Map();
+  function register(map, key, entry) {
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push(entry);
+  }
+  for (const e of entries) {
+    const {model:m, source:o} = e;
+    if (!o || !m.text.trim() || m.rotation || m.writingMode?.startsWith("vertical") ||
+        m.styleMappingWarning || !Number.isFinite(m.size) || m.size < 4 ||
+        !o.matrix?.every(Number.isFinite) || Math.abs(o.matrix[1]) > .001 ||
+        o.matrix[0] <= 0 || o.matrix[3] <= 0 || o.outlineInferred ||
+        /symbol|dingbats|math|wingdings/i.test(m.fontName || "")) continue;
+    register(rows, e.rowKey, e);
+    register(columns, e.columnKey, e);
+  }
+  for (const list of rows.values()) list.sort((a,b)=>a.model.cell.column-b.model.cell.column);
+  for (const list of columns.values()) list.sort((a,b)=>a.model.cell.row-b.model.cell.row);
+  function nearest(list, axis, at) {
+    if (!list?.length) return;
+    let low=0, high=list.length;
+    while (low < high) {
+      const mid=(low+high)>>>1;
+      if (list[mid].model.cell[axis] < at) low=mid+1;
+      else high=mid;
+    }
+    return low && (low===list.length || at-list[low-1].model.cell[axis] <= list[low].model.cell[axis]-at)
+      ? list[low-1] : list[low];
+  }
+  for (const {model:m,rowKey,columnKey} of entries) {
+    if (m.sources.length) continue;
+    const row=nearest(rows.get(rowKey),"column",m.cell.column);
+    const column=nearest(columns.get(columnKey),"row",m.cell.row);
+    const guide=row || column;
+    if (!guide) continue;
+    const {model:g,source:o}=guide, f=m.frame, [left,top,right,bottom]=m.cell.bounds;
+    const [x,y,r,b]=g.cell.bounds, size=g.size;
+    if ((row && Math.abs(y-top)>1) || Math.abs((b-y)-(bottom-top))>1 ||
+        size*1.1>f.height || size*1.5>f.width) continue;
+    const base=m.pageHeight-o.matrix[5]-y+top;
+    if (base<top+size*.85 || base+size*.22>bottom) continue;
+    m.size=size;
+    if (g.fontKey && ["standard","system-name"].includes(g.fontResolution)) {
+      for (const key of ["font","fontName","fontKey","fontResolution","fontOriginalName","bold","italic"])
+        m[key]=g[key];
+    }
+    if (JSON.stringify(g.cell.fill || null)===JSON.stringify(m.cell.fill || null)) m.color=g.color;
+    // Leave enough room to enter a second line or grow the row.
+    const end=f.y+f.height;
+    f.y=Math.max(f.y,base-size*.85);
+    m.baselineOffset=base-f.y;
+    f.height=end-f.y;
+    const align=column?.model.align || g.align;
+    m.align=align;
+    if (align==="left") {
+      const inset=o.matrix[4]-x;
+      if (inset>f.x-left && inset<=Math.min(size*2,(r-x)/4,(right-left)/4)) {
+        f.width-=left+inset-f.x;
+        f.x=left+inset;
+      }
+    }
+  }
+}
+
 // Graph and spreadsheet exports often place each label in a separate clip.
 // A single replacement would have to fit their intersection, sometimes just
 // a hairline. Compare extents, since raw clips and visible object coordinates
@@ -595,6 +662,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       m.originalBaseline != null ? m.originalBaseline - m.frame.y : undefined;
     return { id: "page-paragraph-" + i, model: m, original, reason };
   });
+  const cellStyles = [];
   for (const cell of cellList) {
     const occupants = [...(cellObjects.get(cell.id) || [])].sort(
       (a, b) => a.index - b.index,
@@ -683,6 +751,11 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
           .map((v) => Math.round(v).toString(16).padStart(2, "0"))
           .join("");
     sourceStyles(m, src);
+    cellStyles.push({
+      model: m, source: src.length===1 ? src[0] : null,
+      rowKey: cell.tableId + ":" + cell.row,
+      columnKey: cell.tableId + ":" + cell.column,
+    });
     candidates.push({
       id: cell.id,
       model: m,
@@ -690,6 +763,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       reason: "",
     });
   }
+  styleBlankCells(cellStyles);
   candidates.push(...bitmapRows);
   return candidates.sort((a, b) =>
     a.model.writingMode?.startsWith("vertical") &&

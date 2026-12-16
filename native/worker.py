@@ -64,7 +64,7 @@ def contains_ink_clip(r,clip,bounds=None,rectangles=None):
  Keep curves, holes, partial glyph clipping and unknown paths read-only.
  PDFium clip segments and object bounds are both in page coordinates.
  """
- from clip_contract import CLIP_TOLERANCE
+ from clip_contract import CLIP_TOLERANCE, _rect_clip
  if not clip or r.FPDFClipPath_CountPaths(clip)<=0:return True
  for i in range(r.FPDFClipPath_CountPaths(clip)):
   n=r.FPDFClipPath_CountPathSegments(clip,i)
@@ -80,11 +80,12 @@ def contains_ink_clip(r,clip,bounds=None,rectangles=None):
   if n==5:
    if math.dist(pts[0],pts[-1])>.001:return False
    pts.pop()
-  xs=sorted(set(p[0] for p in pts));ys=sorted(set(p[1] for p in pts))
-  if len(xs)!=2 or len(ys)!=2 or set(pts)!={(x,y) for x in xs for y in ys}:return False
-  if any(a[0]!=b[0] and a[1]!=b[1] for a,b in zip(pts,pts[1:]+pts[:1])):return False
-  if rectangles is not None:rectangles.append([xs[0],ys[0],xs[1],ys[1]])
-  if bounds is not None and not (xs[0]<=bounds[0]+CLIP_TOLERANCE and ys[0]<=bounds[1]+CLIP_TOLERANCE and xs[1]>=bounds[2]-CLIP_TOLERANCE and ys[1]>=bounds[3]-CLIP_TOLERANCE):return False
+  # PDFium reports float32 corners, even when the stream CTM was a
+  # higher precision inverse. Enforce the same inscribed clip in both paths.
+  rect=_rect_clip(pts)
+  if rect is None:return False
+  if rectangles is not None:rectangles.append(list(rect))
+  if bounds is not None and not (rect[0]<=bounds[0]+CLIP_TOLERANCE and rect[1]<=bounds[1]+CLIP_TOLERANCE and rect[2]>=bounds[2]-CLIP_TOLERANCE and rect[3]>=bounds[3]-CLIP_TOLERANCE):return False
  return True
 def describe(r,obj,i,tp):
  typ=r.FPDFPageObj_GetType(obj);m=r.FS_MATRIX();r.FPDFPageObj_GetMatrix(obj,C.byref(m));b=[C.c_float() for _ in range(4)];r.FPDFPageObj_GetBounds(obj,*map(C.byref,b))

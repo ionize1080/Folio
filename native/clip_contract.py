@@ -89,14 +89,18 @@ def inherited_ink_clips(clips, boxes):
     return result
 def _rect_clip(points):
     """An inscribed rectangle for precision noise after a CTM and its inverse."""
+    if len(points)!=4:return None
     xs = sorted(x for x, _ in points)
     ys = sorted(y for _, y in points)
     if not all(map(math.isfinite, xs + ys)):
         return None
     if xs[1] >= xs[2] or ys[1] >= ys[2]:
         return None
-    if xs[0] == xs[1] and xs[2] == xs[3] and ys[0] == ys[1] and ys[2] == ys[3]:
-        return xs[0], ys[0], xs[3], ys[3]
+    corners = [(x <= xs[1], y <= ys[1]) for x, y in points]
+    if len(set(corners)) != 4 or any(
+        a[0] != b[0] and a[1] != b[1] for a,b in zip(corners,corners[1:]+corners[:1])
+    ):
+        return None  # Reject repeated corners and crossing diagonals.
     # Inverse matrices in content streams are decimal rounded. A residual
     # rotation of a few billionths of a radian must not turn a saved Form's
     # own BBox into a complex clip. Never expand the original clipping path.
@@ -104,8 +108,6 @@ def _rect_clip(points):
         tolerance = min(.001, (axis[3] - axis[0]) * 1e-7)
         if max(axis[1] - axis[0], axis[3] - axis[2]) > tolerance:
             return None
-    if len({(x <= xs[1], y <= ys[1]) for x, y in points}) != 4:
-        return None
     return xs[1], ys[1], xs[2], ys[2]
 
 

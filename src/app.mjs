@@ -219,6 +219,24 @@ function toast(text) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => $("#toast").classList.remove("show"), 4200);
 }
+toast.pending = function (text) {
+  // A cached page may open in a single frame. Do not flash a notice, or
+  // dismiss a newer warning if the current request finishes afterwards.
+  const previous = toastTimer;
+  let shown;
+  const delay = setTimeout(() => {
+    if (toastTimer !== previous) return;
+    toast(text);
+    shown = toastTimer;
+  }, 180);
+  return () => {
+    clearTimeout(delay);
+    if (shown && toastTimer === shown) {
+      clearTimeout(shown);
+      $("#toast").classList.remove("show");
+    }
+  };
+};
 function status(text) {
   $("#status").textContent = text;
 }

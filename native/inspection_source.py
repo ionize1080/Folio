@@ -16,6 +16,22 @@ _cache = OrderedDict()
 MAX_BYTES = 64*1024**2
 
 
+def layout_page(document, number):
+    """Return raw, unrotated PDF coordinates on a disposable MuPDF document.
+
+    PDFium inspection and the writer use default user space. MuPDF applies
+    /UserUnit to text, vectors and pixmaps. Normalize before loading the page
+    so line thresholds, cell borders and detected regions use the same units.
+    Never call this on a document that will be saved.
+    """
+    xref = document.page_xref(number - 1)
+    if document.xref_get_key(xref, 'UserUnit')[0] != 'null':
+        document.xref_set_key(xref, 'UserUnit', '1')
+    page = document[number - 1]
+    page.set_rotation(0)
+    return page
+
+
 def share_widths(page):
     """Older generated forms can each carry the same long /W array.
 
@@ -96,11 +112,23 @@ def copy_reading_direction(original, selected):
             selected.Root.ViewerPreferences = pikepdf.Dictionary(Direction=pikepdf.Name(str(direction)))
 
 
+def copy_display_settings(original, selected):
+    """Share the source visibility, colour intent and reading direction.
+
+    The same foreign-object map must copy the page and its layer configuration
+    so that the OCGs referenced from Forms still match the catalog.
+    """
+    copy_reading_direction(original, selected)
+    for name in ('/OCProperties', '/OutputIntents', '/Extensions'):
+        if name in original.Root:
+            selected.Root[name] = selected.copy_foreign(original.make_indirect(original.Root[name]))
+
+
 def focused_page(original, number):
     """Materialize only this page while the caller owns the source document."""
     with pikepdf.Pdf.new() as selected:
         selected.add_pages_from(original, [number-1])
-        copy_reading_direction(original, selected)
+        copy_display_settings(original, selected)
         try:
             share_widths(selected.pages[0])
         except (AttributeError,ValueError,TypeError,pikepdf.PdfError):
@@ -115,12 +143,8 @@ def focused_page(original, number):
             hints=paragraph_hints(original,original.pages[number-1],direct)
             selected.pages[0].obj.FolioInspectionParagraphs=pikepdf.Array(hints)
             if direct:selected.pages[0].obj.FolioInspectionDirect=pikepdf.Array(direct)
-        # Optional-content visibility and color intent can influence native
-        # extraction. These catalog entries do not need the full page tree.
-        for name in ('/OCProperties', '/OutputIntents', '/MarkInfo', '/Extensions'):
-            if name in original.Root:
-                value = original.Root[name]
-                selected.Root[name] = selected.copy_foreign(original.make_indirect(value))
+        if '/MarkInfo' in original.Root:
+            selected.Root.MarkInfo = selected.copy_foreign(original.make_indirect(original.Root.MarkInfo))
         buffer = io.BytesIO()
         selected.save(buffer)
     return reopen(buffer.getvalue(), [1],edit_view=True,private_page=True)

@@ -257,6 +257,70 @@ class EditorResources(unittest.TestCase):
         with fitz.open(stream=blob,filetype='pdf') as doc:
             self.assertEqual(doc[0].get_text().strip(),'−')
 
+    def test_cropped_rotated_table_uses_raw_units_for_cell_hits(self):
+        from inspection_source import layout_page
+        from table_geometry import inspect_tables
+        with fitz.open() as doc:
+            page=doc.new_page(width=540,height=480)
+            for x in (100,250,400):
+                page.draw_line((x,100),(x,250),width=1)
+            for y in (100,175,250):
+                page.draw_line((100,y),(400,y),width=1)
+            page.insert_text((115,140),'Alpha')
+            page.set_cropbox(fitz.Rect(40,50,510,450))
+            page.set_rotation(90)
+            original=doc.tobytes()
+        expected=inspect_tables(original,1)
+        self.assertEqual(expected[0]['cells'][-1]['bounds'],[210,125,360,200])
+        for unit in (.5,2.5,10):
+            with self.subTest(unit=unit),p.open(io.BytesIO(original)) as doc:
+                doc.pages[0].obj.UserUnit=unit
+                data=save_bytes(doc)
+                self.assertEqual(inspect_tables(data,1),expected)
+                with fitz.open(stream=data,filetype='pdf') as analysis:
+                    raw=layout_page(analysis,1)
+                    self.assertEqual(tuple(raw.rect),(0,0,470,400))
+                    self.assertEqual(raw.get_text().strip(),'Alpha')
+                with fitz.open(stream=data,filetype='pdf') as check:
+                    self.assertEqual(check[0].rotation,90)
+                    self.assertEqual(tuple(check[0].rect),(0,0,400*unit,470*unit))
+
+    def test_hidden_form_layer_stays_hidden_in_inspection_and_rendered_preview(self):
+        from preview_page import render_page
+        import pypdfium2 as pdfium
+        with p.Pdf.new() as pdf:
+            pdf.add_blank_page(page_size=(240,180))
+            page=pdf.add_blank_page(page_size=(240,180))
+            layer=pdf.make_indirect(p.Dictionary(Type=p.Name.OCG,Name='Hidden form'))
+            config=p.Dictionary(BaseState=p.Name.ON,OFF=[layer],Order=[layer])
+            pdf.Root.OCProperties=p.Dictionary(OCGs=[layer],D=config)
+            form=p.Stream(pdf,b'1 0 0 rg 0 0 50 50 re f')
+            form.Type=p.Name.XObject
+            form.Subtype=p.Name.Form
+            form.BBox=[0,0,50,50]
+            form.Resources=p.Dictionary()
+            form.OC=layer
+            page.Resources=p.Dictionary(XObject=p.Dictionary(Square=form))
+            page.Contents=p.Stream(pdf,b'0 0 1 rg 120 75 15 15 re f /Square Do')
+            raw=save_bytes(pdf)
+        def pdfium_pixels(blob,n):
+            with pdfium.PdfDocument(blob) as d:
+                page=d[n]
+                bitmap=page.render(scale=2)
+                try:return bitmap.to_pil().tobytes()
+                finally:bitmap.close();page.close()
+        original=pixels(raw,1)
+        baseline=pdfium_pixels(raw,1)
+        for copy in (inspection_source(raw,2)[0],render_page(raw,2)):
+            with p.open(io.BytesIO(copy)) as pdf:
+                self.assertEqual(len(pdf.pages),1)
+                self.assertEqual(pdf.pages[0].Resources.XObject.Square.OC.objgen,
+                                 pdf.Root.OCProperties.D.OFF[0].objgen)
+                del pdf.Root['/OCProperties']
+                self.assertNotEqual(pixels(save_bytes(pdf)),original)
+            self.assertEqual(pixels(copy),original)
+            self.assertEqual(pdfium_pixels(copy,0),baseline)
+
     def test_rtl_catalog_keeps_latin_text_and_source_ownership_in_preview_and_apply(self):
         from preview_page import render_page
         with fitz.open() as doc:
@@ -732,7 +796,12 @@ class EditorResources(unittest.TestCase):
         self.assertIn('Next',''.join(texts))
 
     def test_inverse_form_roundoff_uses_an_inscribed_clip(self):
-        from clip_contract import clip_states, validate_ink
+        from clip_contract import clip_states, validate_ink, _rect_clip
+        points=[(-14400,-14400),(28800,-14400.0009765625),
+                (28800,28800),(-14399.9990234375,28800)]
+        self.assertEqual(_rect_clip(points),(-14399.9990234375,-14400,28800,28800))
+        self.assertIsNone(_rect_clip([points[i] for i in (0,2,1,3)]))
+        self.assertIsNone(_rect_clip([(0,0),(0,0),(2,3),(2,3)]))
         def clip(matrix, rect):
             return clip_states([(matrix,b'cm'),(rect,b're'),([],b'W'),([],b'n')])[3][0]
         r = [-14400,-14400,43200,43200]

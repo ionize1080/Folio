@@ -99,11 +99,11 @@ def paragraph_preview_writer(reader, number, edits):
 
 def render_page(data,number):
     """Extract the display-only page after full-document validation is done."""
-    from inspection_source import copy_reading_direction
+    from inspection_source import copy_display_settings
     buf=io.BytesIO()
     with pikepdf.open(io.BytesIO(data)) as original, pikepdf.Pdf.new() as selected:
         selected.add_pages_from(original,[number-1])
-        copy_reading_direction(original, selected)
+        copy_display_settings(original, selected)
         selected.save(buf)
     return buf.getvalue()
 

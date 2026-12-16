@@ -92,6 +92,25 @@ function label(index,text,x,y,w,extra={}) {
     matrix:[1,0,0,1,x,y],bounds:[x,y-2,x+w,y+8],...extra};
 }
 
+test("blank cells inherit text insets and baseline without claiming a neighbour's glyphs", () => {
+  const left = label(0,"ABC",40,500,25,{size:12,fill:[28,51,79,255],fontResolution:"standard"});
+  const columns = [{id:"a",bounds:[30,66,200,132],row:0,column:0},
+    {id:"b",bounds:[200,66,370,132],row:0,column:1}];
+  const table = {id:"t",rows:1,columns:2,cells:columns,bounds:[30,66,370,132]};
+  const blank = (o) => pageCandidates([o],400,600,[],[table]).find(c=>c.id==="b").model;
+  const m=blank(left);
+  assert.equal(m.size,12);
+  assert.equal(m.fontKey,"test");
+  assert.equal(m.frame.x,210);
+  assert.equal(m.frame.y + m.baselineOffset,100);
+  assert.equal(m.color,"#1c334f");
+  assert.deepEqual(m.sources,[]);
+  assert.deepEqual(m.runs,[]);
+  assert.equal(m.originalLayout,undefined);
+  assert.equal(blank({...left,fontResolution:"embedded"}).fontKey,undefined);
+  assert.equal(blank({...left,fontName:"Symbol"}).size,10);
+});
+
 test("mixed Latin and Chinese baselines stay in reading order without an invented gutter", () => {
   const objects = [];
   for (let r=0; r<5; r++) {
