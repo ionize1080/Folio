@@ -74,22 +74,37 @@ def preserve_source_numbers(writer):
             if hasattr(value,'indirect_reference'):exact.indirect_reference=value.indirect_reference
             numbers[identity]=exact
         return numbers[identity]
-    for i,value in enumerate(writer._objects):writer._objects[i]=preserve(value)
-    seen=set();pending=list(writer._objects)
+    legacy={}
+    seen=set();pending=[]
+    for i,value in enumerate(writer._objects):
+        writer._objects[i]=preserve(value)
+        if isinstance(value,(DictionaryObject,ArrayObject)):
+            pending.append((value,i+1,()))
+        elif isinstance(value,NameObject) and not value.isascii():
+            legacy[i+1]=[((),False)]
     while pending:
-        value=pending.pop()
+        value,root,path=pending.pop()
         if id(value) in seen:continue
         seen.add(id(value))
         if isinstance(value,DictionaryObject):
             for key,child in list(value.items()):
                 if '\x00' in key:
                     raise _JoinedName('PDF 名称含无效的空字符')
+                if not key.isascii():
+                    legacy.setdefault(root,[]).append((path+(key,),True))
                 value[key]=preserve(child)
-                if isinstance(child,(DictionaryObject,ArrayObject)):pending.append(child)
+                if isinstance(child,(DictionaryObject,ArrayObject)):pending.append((child,root,path+(key,)))
+                elif isinstance(child,NameObject) and not child.isascii():
+                    legacy.setdefault(root,[]).append((path+(key,),False))
         elif isinstance(value,ArrayObject):
             for i,child in enumerate(value):
                 value[i]=preserve(child)
-                if isinstance(child,(DictionaryObject,ArrayObject)):pending.append(child)
+                if isinstance(child,(DictionaryObject,ArrayObject)):pending.append((child,root,path+(i,)))
+                elif isinstance(child,NameObject) and not child.isascii():
+                    legacy.setdefault(root,[]).append((path+(i,),False))
+    if legacy:
+        from pdf_names import restore_names
+        restore_names(writer,legacy)
     return writer
 
 def clone_document(reader, *, _retry=True):

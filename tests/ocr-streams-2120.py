@@ -58,6 +58,33 @@ def ink(raw):
 
 
 class PreserveOCR(unittest.TestCase):
+    def test_legacy_font_and_resource_names_keep_their_bytes(self):
+        # The same visible font name uses GBK and UTF-8 on one page. Readers
+        # use the original bytes to choose a CJK fallback for WinAnsi fonts.
+        gbk=b'/\xcb\xce\xcc\xe5'
+        utf='/宋体'.encode('utf-8')
+        with p.new() as pdf:
+            page=pdf.add_blank_page(page_size=(200,240))
+            resources=p.Object.parse(b"""<< /Font <<
+                /TT0 << /Type /Font /Subtype /TrueType /BaseFont /#CB#CE#CC#E5 /Encoding /WinAnsiEncoding >>
+                /TT1 << /Type /Font /Subtype /TrueType /BaseFont /#e5#ae#8b#e4#bd#93 /Encoding /WinAnsiEncoding >>
+            >> /Properties << /#cb#ce#cc#e5 << /A [/#CB#CE#CC#E5 /#FF#23#BE] >> >> >>""")
+            resources.Font.TT0=pdf.make_indirect(resources.Font.TT0)
+            page.Resources=resources
+            page.Contents=pdf.make_stream(b'BT /TT0 18 Tf 45 185 Td <C4BFC2BC> Tj ET')
+            output=io.BytesIO()
+            pdf.save(output)
+            raw=output.getvalue()
+        original=ink(raw)
+        for label in ('Initial','Updated'):
+            raw=apply(raw,label)
+            with p.open(io.BytesIO(raw),attempt_recovery=False) as pdf:
+                res=pdf.pages[0].Resources
+                self.assertEqual(bytes(res.Font.TT0.BaseFont),gbk)
+                self.assertEqual(bytes(res.Font.TT1.BaseFont),utf)
+                self.assertEqual([bytes(x) for x in res.Properties[gbk].A],[gbk,b'/\xff#\xbe'])
+            self.assertEqual(ink(raw),original)
+
     def test_ocr_unicode_selection_and_shared_font(self):
         with fitz.open() as doc:
             for _ in range(5):doc.new_page(width=240,height=280)
