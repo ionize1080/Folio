@@ -149,6 +149,30 @@ class PreserveOCR(unittest.TestCase):
             with fitz.open(stream=raw,filetype='pdf') as doc:
                 self.assertEqual(doc[0].get_text().strip(),'Revision '+str(i))
 
+    def test_opaque_form_does_not_hide_sibling_paragraph_after_saving(self):
+        with p.new() as pdf:
+            page=pdf.add_blank_page(page_size=(200,240))
+            form=pdf.make_stream(b'opaque-data',Type=p.Name.XObject,
+                                 Subtype=p.Name.Form,BBox=[0,0,10,10],Resources=p.Dictionary())
+            form.Filter=p.Name('/VendorCodec')
+            page.Resources=p.Dictionary(XObject=p.Dictionary(Unknown=form))
+            page.Contents=pdf.make_stream(b'q /Unknown Do Q q /Unknown Do Q')
+            out=io.BytesIO()
+            pdf.save(out,stream_decode_level=p.StreamDecodeLevel.none)
+        raw=apply(out.getvalue(),'New paragraph',insert=True)
+        for i in range(2):
+            info=worker.run(dict(command='inspect',bytes=base64.b64encode(raw).decode(),page=1))
+            text=[o for o in info['objects'] if o.get('flowEditable')]
+            self.assertEqual(''.join(o['text'] for o in text),'New paragraph')
+            with p.open(io.BytesIO(raw)) as pdf:
+                page=pdf.pages[0]
+                form=page.Resources.XObject.Unknown
+                self.assertEqual(str(form.Filter),'/VendorCodec')
+                self.assertEqual(form.read_raw_bytes(),b'opaque-data')
+                self.assertEqual(sum(str(op.operator)=='Do' and str(op.operands[0])=='/Unknown'
+                                     for op in p.parse_content_stream(page)),2)
+            raw=apply(raw,'Revision '+str(i))
+
     def test_unrelated_addition_precedes_opaque_stream_without_decoding_it(self):
         # An unrecognized filter is left uninterpreted. A reader that stops at
         # this stream can still see the independently added text.
