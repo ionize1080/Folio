@@ -400,13 +400,15 @@
           <button data-action="back" class="nav-icon" title="上一视图 Alt+←" aria-label="上一视图" data-doc><i data-icon="back"></i></button
           ><button data-action="forward" class="nav-icon nav-forward" title="下一视图 Alt+→" aria-label="下一视图" data-doc><i data-icon="back"></i></button>
           <button data-action="prev" class="nav-icon" title="上一页 PageUp" aria-label="上一页" data-doc><i data-icon="chevron-left"></i></button
-          ><input
+          ><bdi id="current-page-label" hidden></bdi><input
             id="page-number"
             value="1"
             type="text"
             inputmode="text"
             autocomplete="off"
-            aria-label="页码"
+            aria-label="物理页码或页标签"
+            aria-describedby="current-page-label page-total"
+            title="输入页码或页标签。跳转到纯数字标签时，前面加 ="
           /><span id="page-total">/ —</span
           ><button data-action="next" class="nav-icon" title="下一页 PageDown" aria-label="下一页" data-doc><i data-icon="chevron-right"></i></button
           ><span class="separator"></span

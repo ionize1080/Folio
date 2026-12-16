@@ -723,6 +723,32 @@ class EditorResources(unittest.TestCase):
                     self.assertEqual(populated_coverage(program,{65,66}),{66})
                     self.assertEqual(shape(program),expected)
 
+    def test_same_name_distinct_cff_subsets_survive_truetype_subsetting(self):
+        import tempfile
+        from cff_subset import sparse_program
+        from font_match import populated_coverage
+        from font_metrics import subset_fonts
+        from glyph_writer import GlyphWriter
+        source=opentype(cid_wrapper([1,0,0,1,0,0],subr=True))
+        with tempfile.TemporaryDirectory() as tmp, fitz.open() as doc:
+            page=doc.new_page(width=230,height=90)
+            writer=GlyphWriter(page)
+            for gid,letter in enumerate('AB',1):
+                path=Path(tmp)/(letter+'.otf')
+                path.write_bytes(sparse_program(source,{gid}))
+                writer.add(letter,letter,str(path),25+gid*34,50,25,(0,0,0))
+            writer.add('2','2',str(ROOT/'native/fonts/DejaVuSans.ttf'),145,50,18,(0,0,0))
+            writer.finish()
+            before=doc.tobytes()
+            subset_fonts(doc,writer.written_gids)
+            after=doc.tobytes(garbage=3,deflate=True)
+            with fitz.open('pdf',before) as a, fitz.open('pdf',after) as b:
+                self.assertEqual(a[0].get_pixmap(dpi=216).digest,b[0].get_pixmap(dpi=216).digest)
+                fonts=[b.extract_font(o[0])[3] for o in b[0].get_fonts() if o[1]=='otf']
+                self.assertEqual(len(fonts),2)
+                self.assertNotEqual(fonts[0],fonts[1])
+                self.assertEqual([populated_coverage(f,{65,66}) for f in fonts],[{65},{66}])
+
     def test_cid_labels_require_every_cubic_and_width_and_the_exact_source_bytes(self):
         from types import SimpleNamespace
         from fontTools.pens.ttGlyphPen import TTGlyphPen

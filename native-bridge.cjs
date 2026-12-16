@@ -295,13 +295,13 @@ class NativeBridge {
         if (command === "flow-background") {
           this.backgroundCache.set(key, result);
           let total = [...this.backgroundCache.values()].reduce(
-            (n, r) => n + (r.pdf?.length || 0) * 2,
+            (n, r) => n + ((r.pdf?.length || 0) + (r.contentPatch?.data?.length || 0)) * 2,
             0,
           );
           while (this.backgroundCache.size > 4 || total > 64 * 1024 ** 2) {
             const [k, v] = this.backgroundCache.entries().next().value;
             this.backgroundCache.delete(k);
-            total -= (v.pdf?.length || 0) * 2;
+            total -= ((v.pdf?.length || 0) + (v.contentPatch?.data?.length || 0)) * 2;
           }
         }
         return result;

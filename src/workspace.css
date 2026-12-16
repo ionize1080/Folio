@@ -397,6 +397,24 @@ body .reading-statusbar .viewer-toolbar #page-number {
   font-variant-numeric: tabular-nums;
 }
 .reading-statusbar #page-total { font-variant-numeric: tabular-nums; }
+.reading-statusbar #current-page-label {
+  max-width: clamp(5ch, 7vw, 12ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 2px 6px;
+  margin-inline-end: 3px;
+  border-radius: var(--r-sm);
+  background: var(--selected);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 900px) {
+  .reading-statusbar #current-page-label { display: none; }
+}
+.page-edit-bar .pe-fast-tools[hidden] { display: none; }
 .reading-statusbar .view-options > div {
   width: 252px;
   max-height: calc(100vh - 62px);

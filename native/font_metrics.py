@@ -149,12 +149,15 @@ def subset_fonts(doc, written=None):
     """Use the fast native subsetter after making its metric input lossless."""
     seen = set()
     cff = set()
+    descriptors = {}
     for xref in range(1, doc.xref_length()):
         kind, value = doc.xref_get_key(xref, 'FontFile2')
         if kind != 'xref':
             kind, value = doc.xref_get_key(xref, 'FontFile3')
             if kind == 'xref':
-                cff.add(int(value.split()[0]))
+                stream = int(value.split()[0])
+                cff.add(stream)
+                descriptors[xref] = (stream, value)
             continue
         ref = int(value.split()[0])
         if ref in seen:
@@ -178,6 +181,12 @@ def subset_fonts(doc, written=None):
     for stream,subset in programs.items():
         doc.update_stream(stream,subset)
         doc.xref_set_key(stream,'Length1',str(len(subset)))
+    # The native subsetter can coalesce same-name programs even when the
+    # original CID sets differ. Restoring the CharStrings alone leaves a
+    # descriptor pointing at its neighbour's program, painting blank ink.
+    for descriptor,(stream,ref) in descriptors.items():
+        if stream in programs and doc.xref_get_key(descriptor,'FontFile3') != ('xref',ref):
+            doc.xref_set_key(descriptor,'FontFile3',ref)
 
 
 def cid_widths(cid):

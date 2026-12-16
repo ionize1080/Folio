@@ -37,6 +37,30 @@ def _owned_show(stream, mapped, old):
             set(args[1])=={'/FolioText','/FolioSoftBreaks','/ActualText'})
 
 
+def _painted_text(encoded, old, new):
+    """Map collapsed, unchanged ASCII spaces back onto the encoded slots.
+
+    PDFium may expose several adjacent space codes as one character. Keep
+    every physical space and TJ offset, while retaining the logical text for
+    copy and the next edit. Any other discrepancy needs a fresh layout.
+    """
+    if encoded==old:return new
+    if (len(encoded)<=len(old) or '  ' in old or
+            any((x==' ')!=(y==' ') for x,y in zip(old,new))):
+        return None
+    result=[]
+    i=0
+    for c in encoded:
+        if c==' ' and i and old[i-1]==' ':
+            result.append(c)
+        elif i<len(old) and c==old[i]:
+            result.append(new[i])
+            i+=1
+        else:
+            return None
+    return ''.join(result) if i==len(old) else None
+
+
 def _unadjusted_widths(page, stream, at, font):
     """Recognise the font restored immediately after an aliased single show.
 
@@ -120,10 +144,12 @@ def correction(page, stream, mapped, description, flow, cache=None):
                 raw=value.original_bytes if isinstance(value,TextStringObject) else bytes(value)
                 if len(raw)%step:return None
                 original_codes.extend(int.from_bytes(raw[j:j+step],'big') for j in range(0,len(raw),step))
-        if ''.join(mapping.get(c,'\ufffd') for c in original_codes)!=old:return None
+        encoded=''.join(mapping.get(c,'\ufffd') for c in original_codes)
+        painted=_painted_text(encoded,old,new)
+        if painted is None:return None
         adjusted={}
         base_widths=_unadjusted_widths(page,stream,at,font) if owned and step==1 else None
-        for before,char in zip(original_codes,new):
+        for before,char in zip(original_codes,painted):
             after=reverse[char][0];wa=widths.get(after,default);wb=widths.get(before,default)
             if wa is None or wb is None:return None
             # Compare painted widths, but compensate using the actual resource
@@ -140,7 +166,7 @@ def correction(page, stream, mapped, description, flow, cache=None):
             # compensation. Preserve the original TJ numbers and boundaries.
             pending=bytearray()
             for j in range(0,len(raw),step):
-                before=int.from_bytes(raw[j:j+step],'big');after=reverse[new[cursor]][0]
+                before=int.from_bytes(raw[j:j+step],'big');after=reverse[painted[cursor]][0]
                 wa=adjusted.get(after,widths.get(after,default));wb=widths.get(before,default)
                 delta=wa-wb
                 if step==1:

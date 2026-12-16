@@ -118,10 +118,15 @@ export class PageSurface {
       c.height = 0;
     }
   }
-  cancel(keep = false) {
+  cancel(keep = false, changedPages = null) {
     this.epoch++;
     this.tileSerial++;
     for (const [p, e] of this.entries) {
+      // A new preview shares its root and unchanged page documents. Retain
+      // finished canvases, but never carry a pending old getPage() across.
+      if (keep && changedPages && !changedPages.has(p) && !e.interrupt &&
+          e.content && e.shell.dataset.ready === "true") continue;
+      this.entries.delete(p);
       this.stopRendering(e);
       if (keep && e.shell.dataset.ready === "true") {
         if (this.fallback.has(p)) this.dispose(this.fallback.get(p));
@@ -137,7 +142,6 @@ export class PageSurface {
         this.fallback.set(p, e);
       } else this.dispose(e);
     }
-    this.entries.clear();
     this.activated = null;
     if (!keep) {
       this.navigation++;

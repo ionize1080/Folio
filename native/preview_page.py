@@ -81,6 +81,9 @@ def paragraph_preview_writer(reader, number, edits):
             display.pop('/Annots',None)
         else:display=source
         selected = writer.add_page(display,excluded_keys=('/Annots',))
+        # add_page can leave PageObject.pdf unset. Width-corrected glyphs
+        # need a writer for their own page-local font resources.
+        selected.pdf = writer
         if links:selected[NameObject('/Annots')]=links
         if parent is not None:
             selected[NameObject('/StructParents')] = parent

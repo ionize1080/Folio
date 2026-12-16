@@ -2,6 +2,16 @@
 // for save/export, and its bytes are tied to this immutable edit revision.
 const versions = new WeakMap();
 
+// Keys include every edit and OCR block on the page, in painting order.
+// Also invalidate pages whose last edit has been undone.
+export function changedPreviewPages(previous, keys) {
+  const before = versions.get(previous)?.keys || new Map();
+  const changed = new Set();
+  for (const [n, key] of keys) if (before.get(n) !== key) changed.add(n);
+  for (const n of before.keys()) if (!keys.has(n)) changed.add(n);
+  return changed;
+}
+
 export function pagePreview(previous, pageKeys, renderPage, materialize) {
   let old = versions.get(previous);
   if (!old) {
@@ -10,14 +20,21 @@ export function pagePreview(previous, pageKeys, renderPage, materialize) {
   }
   const root = old.root;
   root.refs++;
-  const state = { root, pages: new Map(), closed: false, bytes: null };
+  const state = { root, keys: pageKeys, pages: new Map(), closed: false, bytes: null };
   for (const [number, entry] of old.pages) {
     if (pageKeys.get(number) === entry.key) {
       entry.refs++;
       state.pages.set(number, entry);
     }
   }
+  const data = () => state.bytes ||= Promise.resolve().then(materialize).catch((error) => {
+    state.bytes = null;
+    throw error;
+  });
   const methods = {
+    prepareExport() {
+      if (!state.closed) void data().catch(() => {});
+    },
     async getPage(number) {
       if (state.closed) throw Error("页面预览已关闭");
       if (!pageKeys.has(number)) return root.pdf.getPage(number);
@@ -44,13 +61,7 @@ export function pagePreview(previous, pageKeys, renderPage, materialize) {
     },
     async getData() {
       if (state.closed) throw Error("页面预览已关闭");
-      state.bytes ||= Promise.resolve()
-        .then(materialize)
-        .catch((error) => {
-          state.bytes = null;
-          throw error;
-        });
-      return new Uint8Array(await state.bytes).slice();
+      return new Uint8Array(await data()).slice();
     },
     destroy() {
       return disposePreview(proxy);

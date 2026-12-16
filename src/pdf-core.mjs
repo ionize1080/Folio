@@ -460,6 +460,19 @@ export class PdfEngine {
     this.doc.catalog.set(N("Outlines"), rootRef);
     this.outlineRefs=refs;
   }
+  async acceptsPageContent(patch) {
+    const ref = this.pages[patch.page - 1]?.ref;
+    if (!this.incrementalSafe || patch.pages !== this.pages.length ||
+        !Number.isSafeInteger(patch.page) || !ref || !Array.isArray(patch.ref) ||
+        ref.objectNumber !== patch.ref[0] || ref.generationNumber !== patch.ref[1] ||
+        typeof patch.data !== "string" || !patch.data.length || patch.data.length > 3 * 1024 * 1024)
+      return false;
+    if (!this.baseHash) {
+      const digest = await crypto.subtle.digest("SHA-256", this.bytes);
+      this.baseHash = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    }
+    return patch.sourceHash === this.baseHash;
+  }
   async save({
     nodes,
     rotations = {},
@@ -467,6 +480,7 @@ export class PdfEngine {
     metadata = null,
     showBookmarks = true,
     contentBytes = null,
+    contentPatch = null,
     contentRevision = null,
     incrementalResult = false,
     baseHash = null,
@@ -475,8 +489,16 @@ export class PdfEngine {
     progress({stage:'准备保存',completed:0,total:1});
     const previous=this.savedEngine||this;
     const reuseContent=!!contentRevision&&previous.contentRevision===contentRevision;
+    const patch = !contentBytes && contentPatch;
+    if (patch && (!incrementalResult || compact || !contentRevision ||
+        !await this.acceptsPageContent(patch))) return {needsContent: true};
     let base=previous;
     if(contentBytes&&!reuseContent){base=new PdfEngine();await base.open(contentBytes);}
+    else if(patch) {
+      // A patch describes the full page relative to the opened source.
+      // Never stack it on top of a different page's previous edit.
+      if(previous.contentRevision && previous.patchedPage !== patch.page)base=this;
+    }
     else if(!contentBytes&&previous.contentRevision)base=this;
     const working = new PdfEngine();
     const fork=forkDocument(base.doc);
@@ -485,6 +507,15 @@ export class PdfEngine {
     working.lookup=o=>working.doc.context.lookup(o);
     working.sources=new Map([...base.sources].map(([key,value])=>[key,fork.copy(value)]));
     working.sourceSignatures=base.sourceSignatures;
+    if (patch) {
+      working.patchedPage = patch.page;
+      if (!reuseContent) {
+        const context = working.doc.context;
+        const data = Uint8Array.from(atob(patch.data), c => c.charCodeAt(0));
+        const stream = context.register(context.flateStream(data));
+        working.pages[patch.page - 1].node.set(N("Contents"), stream);
+      }
+    }
     if (contentBytes&&!reuseContent) {
       const keys = [...this.sources.keys()],
         values = [...working.sources.values()];
@@ -507,7 +538,7 @@ export class PdfEngine {
     for(const p of Object.keys(base.appliedRotations||{}))if(!Object.hasOwn(rotations,p))
       working.pages[Number(p)-1].setRotation(degrees(this.pages[Number(p)-1].getRotation().angle));
     working.appliedRotations=rotations;
-    working.contentRevision=contentBytes?contentRevision||crypto.randomUUID():null;
+    working.contentRevision=contentBytes||patch?contentRevision||crypto.randomUUID():null;
     working.outlineRefs=base.outlineRefs;working.reuseSourceRefs=!contentBytes||reuseContent;
     working.writeOutlines(nodes, base.addedDestinations);
     for (const [p, a] of Object.entries(rotations)) {

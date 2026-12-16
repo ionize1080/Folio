@@ -9,7 +9,7 @@ import {
   canFast,
   decodeBase64,
 } from "./fast-layout.mjs";
-import { analyzePage, inspectPage, nativeRequest, releaseSource } from "./native-source.mjs";
+import { analyzePage, inspectPage, nativeRequest, releaseSource, flowPageRequest } from "./native-source.mjs";
 import { fontLabel } from "./font-label.mjs";
 import {paragraphRegion, paragraphText, reviewParagraph, suspectEncoding} from "./paragraph-ocr.mjs";
 import {reviewedBitmapText} from "./bitmap-text.mjs";
@@ -278,6 +278,8 @@ export function installFlowUI(ctx) {
     tools.innerHTML =
       '<span id="pe-direction-badge">横排 · 左→右</span><button id="pe-refine" disabled>后台精排中</button><button id="pe-keep-fast" hidden>保留快速排版</button><button id="pe-use-refined" hidden>应用精排</button>';
     bar.querySelector(".pe-status-row").append(tools);
+    tools.hidden = true;
+    bar.querySelector("#pe-cancel").disabled = true;
     const directionLabel = document.createElement("label");
     directionLabel.textContent = "书写方向";
     directionLabel.innerHTML +=
@@ -533,7 +535,7 @@ export function installFlowUI(ctx) {
             );
             await refreshNative(edits, S.ocr || [], S.ocrReference);
             commit(clone(S.nodes), { nativeEdits: edits });
-            cancelDraft();
+            cancelDraft(true, true);
             dlg.close();
             dlg.remove();
             mount();
@@ -906,6 +908,8 @@ export function installFlowUI(ctx) {
     }
     function showFields() {
       if (model) {
+        tools.hidden = false;
+        bar.querySelector("#pe-cancel").disabled = false;
         bar.querySelector("#pe-writing-mode").value =
           model.writingMode || "horizontal-tb";
         bar.querySelector("#pe-direction-badge").textContent =
@@ -985,7 +989,7 @@ export function installFlowUI(ctx) {
       chainList();
       positionFrame();
     }
-    let firstBackground = null;
+    let firstBackground = null, committedInk = null;
     async function readBitmapLine(candidate) {
       if (recognizing || busy || composing || activationRunning) return;
       const region = paragraphRegion(candidate, result);
@@ -1127,9 +1131,18 @@ export function installFlowUI(ctx) {
       precise = null;
       showingPrecise = false;
       const fast = canFast(model);
-      const originalPreview = !flowId && model.originalLayout?.text === model.text;
+      // A saved paragraph may have different glyphs from originalLayout.
+      // Give it focus immediately using its committed positions. Waiting for
+      // the new backdrop used to send a quick End key to the document.
+      const previous = flowId && fast && !model.cell && !model.rotation &&
+        !model.writingMode?.startsWith("vertical") &&
+        S.nativeEdits?.find(e => e.id === flowId && e.page === page && e.type === "flow");
+      committedInk = previous?.ink?.length && previous.model?.fastLayout?.text === model.text
+        ? { frame: previous.model.frame, glyphs: previous.ink, anchors: previous.model.fastLayout.anchors }
+        : null;
+      const originalPreview = !!committedInk || (!flowId && model.originalLayout?.text === model.text);
       const stage = originalPreview && fast && !model.cell && !model.rotation &&
-        !model.writingMode?.startsWith("vertical") && model.originalLayout?.glyphs?.length
+        !model.writingMode?.startsWith("vertical") && (committedInk || model.originalLayout?.glyphs?.length)
         ? { id: activeId, revision, task: null, error: "" }
         : null;
       if (stage) {
@@ -1186,7 +1199,7 @@ export function installFlowUI(ctx) {
     function showSourceInk() {
       // Activation displays the original PDF, even when a rare glyph needs
       // fallback on subsequent edits. Do not change cell geometry just to focus.
-      const original = model.originalLayout,
+      const original = committedInk || model.originalLayout,
         dx = model.frame.x - original.frame.x,
         dy = model.frame.y - original.frame.y;
       preview = {
@@ -1198,7 +1211,7 @@ export function installFlowUI(ctx) {
           baseline: g.baseline + dy,
           size: g.style?.size || model.size,
         })),
-        anchors: [],
+        anchors: !dx && !dy ? original.anchors || [] : [],
         overflow: false,
         mappingComplete: true,
         layoutMode: "原始字位",
@@ -1264,7 +1277,7 @@ export function installFlowUI(ctx) {
       columnTimer = setTimeout(async () => {
         if (stale()) return;
         try {
-          const rendered = await window.desktop.flowLayout(clone(model));
+          const rendered = await draftLayout();
           if (!stale() && rendered.mappingComplete && !rendered.overflow)
             await prepareBackground(rendered,true,null,proof);
         } catch {
@@ -1530,6 +1543,46 @@ export function installFlowUI(ctx) {
         }
       }
     }
+    // Give the writer a head start during a typing pause. A late font match
+    // can move ink without changing text, so compare the entire layout and
+    // settings before sharing even an in-flight result with Save.
+    let preparedLayout = null;
+    function flowEntry(fragment) {
+      return {
+        id, page, type: "flow", index: null,
+        sources: clone(model.sources),
+        model: clone(model),
+        fragment,
+        ink: clone(preview.glyphs),
+        preflight: editWarnings(model, preview, lastConflicts),
+      };
+    }
+    async function prepareCorrection(res) {
+      const active = id, rev = revision;
+      const rendered = await draftLayout();
+      // Prepare only a small, isolated, same-length correction. This is
+      // display data only. No save ticket, filesystem write or edit commit.
+      if (closed || !model || active !== id || rev !== revision || res !== preview ||
+          activeFinishes || composing || busy || source !== S.bytes || !rendered.fragment ||
+          source.length > 16 * 1024 * 1024 || result.objects.length > 400 ||
+          rendered.fragment.length > 1024 * 1024 || !model.text ||
+          model.sources?.length !== 1 || model.cell || model.frames ||
+          model.originalLayout?.text?.length !== model.text.length ||
+          S.ocr?.length || S.ocrReference || S.nativeEdits?.some(e => e.id !== id)) return;
+      await flowPageRequest(source, page, [flowEntry(rendered.fragment)], [], null, true);
+    }
+    function draftLayout() {
+      if (!model.fastLayout || model.text.length > 2048)
+        return window.desktop.flowLayout(clone(model));
+      const key = JSON.stringify(model);
+      if (preparedLayout?.key === key) return preparedLayout.task;
+      const item = { key, task: window.desktop.flowLayout(clone(model)) };
+      preparedLayout = item;
+      item.task.catch(() => {
+        if (preparedLayout === item) preparedLayout = null;
+      });
+      return item.task;
+    }
     function renderFast() {
       if (!model || composing || closed || firstBackground?.id === id) return;
       pinnedScale = null;
@@ -1539,12 +1592,19 @@ export function installFlowUI(ctx) {
           res = fastLayout(model, fastFonts.measure);
         // Scan collisions on idle/export, not on every key event.
         clearTimeout(collisionTimer);
-        collisionTimer = setTimeout(() => fastConflicts(res), 150);
+        collisionTimer = setTimeout(() => {
+          if (closed || !model || res !== preview) return;
+          fastConflicts(res);
+          if (S.flowDraftDirty && !activeFinishes && !composing &&
+              validRevision === revision && !model.verticalSource &&
+              model.text.length <= 2048 && model.fastLayout === res)
+            void prepareCorrection(res).catch(() => {}); // Save retries any failed preparation.
+        }, 150);
         preview = res;
         model.fastLayout = res;
         validRevision = res.overflow ? -1 : revision;
         const untouched =
-          !S.flowDraftDirty && model.originalLayout?.text === model.text;
+          !S.flowDraftDirty && (!!committedInk || model.originalLayout?.text === model.text);
         if (!untouched) fastFonts.paint(
           fastInk,
           res,
@@ -1775,7 +1835,7 @@ export function installFlowUI(ctx) {
         if (validRevision !== revision) return;
         const rev = revision,
           active = id;
-        const res = await window.desktop.flowLayout(clone(model));
+        const res = await draftLayout();
         if (closed || id !== active || revision !== rev) return;
         preview = { ...preview, fragment: res.fragment };
         validRevision = rev;
@@ -3392,12 +3452,14 @@ export function installFlowUI(ctx) {
     listen(bar.querySelector("#pe-done"), "click", () =>
       guarded(() => finish(true)),
     );
-    function cancelDraft(redraw = true) {
+    function cancelDraft(redraw = true, applied = false) {
       clearColumnProof();
+      preparedLayout = null;
       drag = null;
       pendingEdit = null;
       paintedSelection = null;
       firstBackground = null;
+      committedInk = null;
       revision++;
       clearTimeout(timer);
       clearTimeout(preciseTimer);
@@ -3406,6 +3468,10 @@ export function installFlowUI(ctx) {
       fastInk.hidden = true;
       if (showingPrecise) setPreciseView(false);
       model = null;
+      tools.hidden = true;
+      bar.querySelector("#pe-font-source").textContent = "";
+      bar.querySelector("#pe-resolve-font").hidden = true;
+      bar.querySelector("#pe-cancel").disabled = true;
       layer.querySelector(".page-edit-overflow-hit")?.remove();
       warningSummary.hidden = true;
       noticeOpen = false;
@@ -3430,9 +3496,9 @@ export function installFlowUI(ctx) {
       window.desktop?.setDirty?.(S.dirty);
       if (redraw) candidateButtons();
       ctx.scheduleRecovery?.(true);
-      status("已取消本段，原 PDF 未改变。点击段落继续编辑。");
+      status(applied ? "已应用本段。点击段落继续编辑。" : "已取消本段，原 PDF 未改变。点击段落继续编辑。");
     }
-    async function finish(exit = false, redraw = true, switching = false) {
+    async function finish(exit = false, redraw = true, switching = false, saving = false) {
       // A click on Done / Save during OCR, font loading or background
       // preparation belongs to the pending draft. Do not discard that click.
       // The switch itself must only finish the previous draft, never await
@@ -3447,7 +3513,7 @@ export function installFlowUI(ctx) {
       // An idle comparison layout cannot provide the PDF fragment for Apply.
       clearTimeout(preciseTimer);
       activeFinishes++;
-      const task = finishDraft(exit, redraw);
+      const task = finishDraft(exit, redraw, saving);
       finishTask = task;
       try {
         return await task;
@@ -3458,7 +3524,7 @@ export function installFlowUI(ctx) {
           schedulePrecise();
       }
     }
-    async function finishDraft(exit, redraw) {
+    async function finishDraft(exit, redraw, saving) {
       if (composing) {
         // Chromium can dispatch the IME's final input just after the pointer
         // click. Let it complete before checking the revision or dirty flag.
@@ -3495,10 +3561,15 @@ export function installFlowUI(ctx) {
       }
       if (busy) throw Error("正在准备页面，请稍候");
       if (composing) throw Error("请先完成当前输入法组词");
+      if (!model) {
+        if (exit) destroy();
+        return;
+      }
       // A visible, explicitly selected comparison is what the user sees
       // when saving. A background result or a clean preview is never applied.
       if (showingPrecise && S.flowDraftDirty) useRefined();
-      if (model && S.flowDraftDirty) {
+      const applying = !!model && S.flowDraftDirty;
+      if (applying) {
         const activeId = id;
         // Font matching and keystrokes can replace a fast preview while the
         // native writer is rendering. Only the same revision's PDF can commit.
@@ -3530,17 +3601,7 @@ export function installFlowUI(ctx) {
         input.disabled = true;
         try {
           let edits = (S.nativeEdits || []).filter((e) => e.id !== id);
-          const entry = {
-            id,
-            page,
-            type: "flow",
-            index: null,
-            sources: clone(model.sources),
-            model: clone(model),
-            fragment: preview.fragment,
-            ink: clone(preview.glyphs),
-            preflight: editWarnings(model, preview, lastConflicts),
-          };
+          const entry = flowEntry(preview.fragment);
           const at = (S.nativeEdits || []).findIndex((e) => e.id === id);
           if (at < 0) edits.push(entry);
           else edits.splice(at, 0, entry);
@@ -3550,7 +3611,7 @@ export function installFlowUI(ctx) {
           let fitted=false, layerAccepted=false;
           while(sameDraft()) {
             try {
-              await refreshNative(edits, S.ocr || [], S.ocrReference);
+              await refreshNative(edits, S.ocr || [], S.ocrReference, saving);
               break;
             } catch (error) {
               if (!sameDraft())return;
@@ -3585,7 +3646,7 @@ export function installFlowUI(ctx) {
           input.disabled = false;
         }
       }
-      cancelDraft(redraw && !exit);
+      cancelDraft(redraw && !exit, applying);
       if (exit) destroy();
       else mount();
     }
@@ -3672,7 +3733,7 @@ export function installFlowUI(ctx) {
         input.setSelectionRange(d.start, d.end, d.direction);
         queue();
       },
-      flush: () => finish(false),
+      flush: (options) => finish(false, true, false, options?.saving),
       destroy,
       get editing() {
         return !!model;

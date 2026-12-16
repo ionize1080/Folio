@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editWarnings } from "../src/edit-warnings.mjs";
-import { pagePreview, disposePreview } from "../src/page-preview.mjs";
+import { pagePreview, disposePreview, changedPreviewPages } from "../src/page-preview.mjs";
 import { pageCandidates } from "../src/flow-page-model.mjs";
 import { fastLayout, FastFonts, canFast } from "../src/fast-layout.mjs";
 
@@ -91,6 +91,32 @@ test("page preview shares unchanged pages, caches export per revision, and rolls
   await p2.destroy();
   assert.deepEqual(calls.sort(), ["destroy edited", "destroy root"]);
   assert.equal(materialized, 0);
+});
+
+test("preview invalidation includes reverted pages and export preparation is revision-bound", async () => {
+  const root = { destroy() {} };
+  const first = new Map([[1, "ab"], [3, "c"], [5, "d"]]);
+  assert.deepEqual([...changedPreviewPages(root, first)], [1, 3, 5]);
+  let builds = 0;
+  const a = pagePreview(root, first, null, async () => {
+    builds++;
+    return new Uint8Array([7]);
+  });
+  const second = new Map([[1, "ba"], [3, "c"], [4, "d"]]);
+  assert.deepEqual([...changedPreviewPages(a, second)], [1, 4, 5]);
+  a.prepareExport();
+  a.prepareExport();
+  const b = pagePreview(a, second, null, async () => {
+    if (++builds === 2) throw Error("transient");
+    return new Uint8Array([8]);
+  });
+  assert.deepEqual([...(await a.getData())], [7]);
+  assert.equal(builds, 1);
+  b.prepareExport();
+  await assert.rejects(b.getData(), /transient/);
+  assert.deepEqual([...(await b.getData())], [8]);
+  assert.equal(builds, 3);
+  await Promise.all([a.destroy(), b.destroy(), disposePreview(root)]);
 });
 
 const object = (index, text, x, base, width, fontName = "FreeMono") => ({

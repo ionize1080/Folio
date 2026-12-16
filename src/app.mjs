@@ -12,7 +12,8 @@ import {enhanceChoices} from "./choice-chips.mjs";
 import {installTargetThumb} from "./target-thumb.mjs";
 import { pdfLoadingOptions } from './pdf-loading.mjs';
 import { bookmarkHTML } from "./bookmark-html.mjs";
-import { buildExportSnapshot } from "./export-snapshot.mjs";
+import { resolvePageInput } from "./page-labels.mjs";
+import { buildExportSnapshot, rememberPageContent } from "./export-snapshot.mjs";
 import {
   installLocalization,
   languagePicker,
@@ -33,10 +34,10 @@ import { selectedPageBands } from "./selection-rects.mjs";
 import { installObjectSelection } from "./object-selection-ui.mjs";
 import { installPageImages } from "./image-page-ui.mjs";
 import { updateDialog } from "./update-ui.mjs";
-import { pagePreview, disposePreview } from "./page-preview.mjs";
+import { pagePreview, disposePreview, changedPreviewPages } from "./page-preview.mjs";
 import { openLargeWorkspace } from "./large-workspace.mjs";
 import DOMPurify from "./vendor/purify.es.mjs";
-import { nativeRequest, releaseSource } from "./native-source.mjs";
+import { nativeRequest, releaseSource, flowPageRequest } from "./native-source.mjs";
 import { DocumentSession, readSettings, safeJSON } from "./session-state.mjs";
 import { editIdentity, immutableEdits } from "./edit-assets.mjs";
 import { preparePDFOpen, decryptForOpen } from "./encrypted-open.mjs";
@@ -929,7 +930,7 @@ function showSaveProgress(p){
 }
 window.desktop?.onSaveProgress?.(showSaveProgress);
 async function savePDF(forceAs = false, skipSummary = false) {
-  await S.flowEdit?.flush();
+  await S.flowEdit?.flush({ saving: skipSummary || !settings.saveSummary });
   await S.imageEdit?.flush();
   if (!S.pdf || S.busy) return { status: "cancelled" };
   const saveSession = documentSession.capture();
@@ -980,16 +981,25 @@ async function savePDF(forceAs = false, skipSummary = false) {
     documentSession.assert(saveSession);
     const state = stateKey();
     let stage = "整理书签与文档属性";
+    const exporting = S.pdf;
     const exportSnapshot = await buildExportSnapshot(
       S,
       settings,
       documentSession,
+      !!window.desktop && settings.saveMode !== "compact",
     );
     const { contentBytes } = exportSnapshot;
     if (contentBytes) stage = "复用已应用内容，整理书签与文档属性";
     showSaveProgress({stage,completed:0,total:1});
     const serialStart = performance.now(), serialWorker=worker;
-    const saved = await rpc("save", {...exportSnapshot,incrementalResult:!!window.desktop,baseHash:ticket?.baseHash,compact:settings.saveMode==="compact"});
+    const saveOptions = {incrementalResult:!!window.desktop,baseHash:ticket?.baseHash,compact:settings.saveMode==="compact"};
+    let saved = await rpc("save", {...exportSnapshot,...saveOptions});
+    if (saved.needsContent) {
+      documentSession.assert(saveSession);
+      if (S.pdf !== exporting || stateKey() !== state)
+        throw Error("文档已变化，本次结果未应用");
+      saved = await rpc("save", {...await buildExportSnapshot(S, settings, documentSession), ...saveOptions});
+    }
     if (window.desktop) pendingWorker=serialWorker;
     let bytes=window.desktop?saved.bytes:saved;
     documentSession.assert(saveSession);
@@ -1623,21 +1633,11 @@ async function renderPage(target = null) {
 async function goPage(page) {
   let target = page;
   if (typeof page === "string") {
-    const trimmed = page.trim();
-    if (/^\d+$/.test(trimmed)) {
-      target = Number(trimmed);
-    } else if (trimmed && Array.isArray(S.labels) && S.labels.length) {
-      let idx = S.labels.indexOf(trimmed);
-      if (idx < 0) {
-        const lower = trimmed.toLowerCase();
-        idx = S.labels.findIndex((l) => String(l || "").toLowerCase() === lower);
-      }
-      if (idx >= 0) target = idx + 1;
-      else {
-        $("#page-number").value = S.page;
-        toast("未找到匹配的页码或页标签");
-        return;
-      }
+    target = resolvePageInput(page, S.labels);
+    if (target === null || target < 1 || target > S.info.pageCount) {
+      $("#page-number").value = S.page;
+      if (page.trim()) toast("未找到匹配的页码或页标签");
+      return;
     }
   }
   return surface.go(target);
@@ -3067,6 +3067,10 @@ const surface = new PageSurface(
   settings,
   (entry) => {
     $("#page-number").value = S.page;
+    const logical = S.labels?.[S.page - 1] || "";
+    const pageLabel = $("#current-page-label");
+    pageLabel.textContent = pageLabel.title = logical === String(S.page) ? "" : logical;
+    pageLabel.hidden = !pageLabel.textContent;
     $("#page-label").textContent =
       `第 ${S.page} 页${S.labels?.[S.page - 1] ? " · 页标签 " + S.labels[S.page - 1] : ""} · ${Math.round(entry.page.view[2] - entry.page.view[0])} × ${Math.round(entry.page.view[3] - entry.page.view[1])} pt`;
     $("#render-info").textContent = `${Math.round(S.scale * 100)}%`;
@@ -3328,14 +3332,14 @@ function setCurrentTarget(selection = null) {
 function gotoDialog() {
   modal(
     "转到页面",
-    `<label>物理页码或页标签<input id="goto-value" value="${S.page}"></label><p class="hint">输入数字按物理页定位；输入 i、ii 等标签按 PDF 页标签定位。</p>`,
+    `<label>物理页码或页标签<input id="goto-value" value="${S.page}"></label><p class="hint">输入页码或页标签。跳转到纯数字标签时，前面加 =</p>`,
     [
       {
         text: "转到",
         primary: true,
         run: () => {
           const v = $("#goto-value").value.trim();
-          let p = /^\d+$/.test(v) ? Number(v) : (S.labels || []).indexOf(v) + 1;
+          const p = resolvePageInput(v, S.labels);
           if (p < 1 || p > S.info.pageCount) throw Error("页码 / 标签不存在");
           closeModal();
           return goPage(p);
@@ -4350,6 +4354,12 @@ $("#prop-mode").onchange = () => {
 };
 $("#page-number").onchange = () =>
   guarded(() => goPage($("#page-number").value));
+$("#page-number").onkeydown = (event) => {
+  if (event.isComposing || event.key !== "Escape") return;
+  event.stopPropagation();
+  event.currentTarget.value = S.page;
+  event.currentTarget.blur();
+};
 $("#zoom").onchange = () => {
   guarded(() => surface.zoom($("#zoom").value));
 };
@@ -4653,6 +4663,7 @@ async function refreshNative(
   edits = S.nativeEdits,
   ocr = S.ocr,
   reference = ocr === S.ocr ? S.ocrReference : null,
+  saving = false,
 ) {
   if (!window.desktop?.native) throw Error("内容编辑和 OCR 需要完整桌面运行包");
   const anchor = surface.capture(),
@@ -4670,18 +4681,15 @@ async function refreshNative(
     // Share a PDF.js worker across single-page previews. Each PDF document
     // still owns and releases its own fonts, images and render resources.
     previewWorker ||= new pdfjs.PDFWorker({ name: "Folio page previews" });
+    let prepared = false;
+    const canPatch = versionEdits.length === 1 && versionEdits[0].type === "flow" &&
+      !versionOCR.length && !reference && settings.saveMode !== "compact";
     const pdf = pagePreview(
       S.pdf,
       keys,
       async (number) => {
-        const result = await nativeRequest({
-          command: "flow-background",
-          bytes: source,
-          page: number,
-          edits: versionEdits,
-          ocr: reference ? [] : versionOCR,
-          ocrReference: reference,
-        });
+        const result = await flowPageRequest(source, number, versionEdits, versionOCR, reference, canPatch);
+        if (canPatch) prepared = rememberPageContent(pdf, versionEdits, result.contentPatch);
         return pdfjs.getDocument({
           ...pdfLoadingOptions,
           data: Uint8Array.from(atob(result.pdf), (c) => c.charCodeAt(0)),
@@ -4710,12 +4718,23 @@ async function refreshNative(
     }
     const old = S.pdf;
     cancelFind(); // A preview replacement may change the searchable text.
-    surface.cancel(true);
+    // The page has passed native validation. During an explicit save the
+    // original and this edit revision are immutable, so the full writer can
+    // run alongside the view refresh. The export still awaits the same data.
+    if (saving && !prepared && source.length <= 16 * 1024 * 1024 && keys.size === 1 &&
+        !reference && !versionOCR.length && versionEdits.length <= 50)
+      pdf.prepareExport();
+    surface.cancel(true, changedPreviewPages(old, keys));
     S.pdf = pdf;
-    surface.signature = "";
     try {
-      await surface.refresh(anchor);
+      // A verified stream already supplies both the display page and the
+      // writer. Restore the anchor synchronously and let the viewer finish
+      // its canvas and text layer in parallel with serializing the revision.
+      const paintDuringSave = saving && prepared;
+      await surface.refresh(anchor, !paintDuringSave);
+      if (paintDuringSave) void surface.update().catch(surface.onError);
     } catch (e) {
+      surface.cancel(true);
       S.pdf = old;
       await pdf.destroy();
       surface.signature = "";

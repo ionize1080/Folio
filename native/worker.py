@@ -382,7 +382,7 @@ def recognize(pdf,r,args):
   if bmp is not None:bmp.close()
   page.close()
 
-def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None):
+def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _patch_streams=None):
  global CACHED_PDF,CACHED_PATH
  if args.get('command') in ('large-info','large-save','large-page','large-text'):
   from large_pdf import process
@@ -430,6 +430,9 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None):
  if args.get('command')=='fit-ink':
   from fit_ink import process as fit_ink
   return fit_ink(args)
+ if args.get('command')=='flow-prime-layout':
+  import fitz, fast_layout, font_match, browser_fonts, generated_cmaps
+  return {'ready':True}
  if args.get('command')=='flow-layout':
   from story import layout,fit_frame
   if args['model'].get('fitFrame') is True:return fit_frame(args['model'])
@@ -502,9 +505,17 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None):
      edit['_previewImage']=args['imagePreviews'].get(str(edit.get('index')))
   blocks=[{**b,'page':target} for b in read_blocks(args) if b['page']==number]
   column_ids=set()
-  data=run({'command':'apply','page':target,'bytes':base64.b64encode(page_data).decode(),'edits':edits,'blocks':blocks,'ocr':blocks,'resolvedForms':True},_preview=True,_tagged_preview_page=target if tagged else None,_column_ids=column_ids)['bytes']
+  streams=[] if (args.get('contentPatch') is True and not tagged and not blocks and
+                  len(edits)==len(args.get('edits',[]))==1 and not args.get('ocr') and
+                  not args.get('ocrFile') and args.get('imagePreviews') is None) else None
+  data=run({'command':'apply','page':target,'bytes':base64.b64encode(page_data).decode(),'edits':edits,'blocks':blocks,'ocr':blocks,'resolvedForms':True},_preview=True,_tagged_preview_page=target if tagged else None,_column_ids=column_ids,_patch_streams=streams)['bytes']
   if args.get('imagePreviews') is not None:data=compact_preview(data)
-  return {'pdf':data,**({'preservedColumns':sorted(column_ids)} if column_ids else {})}
+  result={'pdf':data,**({'preservedColumns':sorted(column_ids)} if column_ids else {})}
+  if streams and len(streams)==1:
+   from targeted_save import content_patch
+   patch=content_patch(args,streams[0])
+   if patch:result['contentPatch']=patch
+  return result
  import pypdfium2 as p
  # Keep a document open across requests only for OCR jobs (stable input path,
  # worker killed when the job ends). One-off OCR inputs are per-request temp or
@@ -636,7 +647,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None):
    def progress(number):
     if args.get('progress'):emit({'progress':{'page':number,'stage':'write'}})
    data=compose(data,args.get('edits',[]),read_blocks(args),inspect,fragment,progress,preview=_preview,
-                tagged_preview_page=_tagged_preview_page,targeted=not args.get('ocrFile') and not args.get('ocr'),column_ids=_column_ids)
+                tagged_preview_page=_tagged_preview_page,targeted=not args.get('ocrFile') and not args.get('ocr'),column_ids=_column_ids,patch_streams=_patch_streams)
    if 'output' in args:Path(args['output']).write_bytes(data);return {'bytes':len(data)}
    return {'bytes':base64.b64encode(data).decode()}
   if cmd=='ocr':return recognize(pdf,p.raw,args)

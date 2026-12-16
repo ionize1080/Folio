@@ -1,5 +1,19 @@
 // Printed labels are evidence, never a physical-page offset. Keep numbering
 // systems separate: preliminary page xii is not body page 12.
+export function resolvePageInput(value, labels) {
+  const typed = String(value ?? "").trim();
+  if (!typed) return null;
+  if (/^\d+$/.test(typed)) return Number(typed);
+  if (!Array.isArray(labels)) return null;
+  const label = /^=\s*\d+$/.test(typed) ? typed.slice(1).trim() : typed;
+  let index = labels.indexOf(label);
+  if (index < 0) {
+    const folded = label.toLowerCase();
+    index = labels.findIndex(s => String(s || "").toLowerCase() === folded);
+  }
+  return index < 0 ? null : index + 1;
+}
+
 const zeros = [
   0x30, 0x660, 0x6f0, 0x7c0, 0x966, 0x9e6, 0xa66, 0xae6, 0xb66, 0xbe6, 0xc66,
   0xce6, 0xd66, 0xde6, 0xe50, 0xed0, 0xf20, 0x1040, 0x1090, 0x17e0, 0x1810,

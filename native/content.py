@@ -586,7 +586,7 @@ def _inverse_at(stream,position,cache):
     if abs(det)<1e-12:raise ValueError('页面变换不可逆')
     return [d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
 
-def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False,column_ids=None):
+def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False,column_ids=None,patch_streams=None):
     from pdf_writer import clone_document
     reader=PdfReader(io.BytesIO(data))
     writer, source_page = None, None
@@ -969,8 +969,18 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             stream.operations=operations;page[NameObject('/Contents')]=writer._add_object(stream)
         if original_patches and not replace:
             stream,_=map_objects(page);operations=[]
-            for i,(args,op) in enumerate(stream.operations):operations.extend(original_patches.get(i,[(args,op)]))
+            for i,(args,op) in enumerate(stream.operations):
+                if i in original_patches:operations.extend(original_patches[i])
+                else:operations.append(([raw_strings(v) for v in args] if op in TEXT else args,op))
             stream.operations=operations;page[NameObject('/Contents')]=writer._add_object(stream)
+            # Only the fully validated in-place text correction can be
+            # replayed without a resource import. A new font alias requires
+            # Tf and is deliberately left to the normal document writer.
+            if (patch_streams is not None and preview and not bs and not flow_blobs
+                    and len(flows)==len(edits)==1 and not columns
+                    and all(op in (b'BDC',b'TJ',b'EMC',b'Tw',b'Tc',b'T*')
+                            for patch in original_patches.values() for _,op in patch)):
+                patch_streams.append(stream.get_data())
         if bs:
             # Replace only our own identified layer. Unknown third-party hidden
             # text and original vector content remain untouched.
