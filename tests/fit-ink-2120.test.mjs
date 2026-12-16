@@ -214,6 +214,21 @@ test("a single marked range with interleaved numeric columns keeps independent e
   assert.equal(pageCandidates(prose, 340, 610).length, 1);
 });
 
+test("intervening marked content keeps its place between same-owner fragments", () => {
+  const part = {structureParagraph: 0, structureOwner: 7};
+  const objects = [
+    label(0,"Earlier text",40,500,69,part),
+    label(1,"؛",265,500,4,{structureParagraph:1,structureOwner:7}),
+    label(2,"Later text",40,486,61,part),
+  ];
+  assert.deepEqual(pageCandidates(objects,340,610).map(c=>c.model.text).sort(),
+    ["Earlier text","Later text","؛"]);
+  objects[1].text=" ";
+  const prose=pageCandidates(objects,340,610).map(c=>c.model);
+  assert.equal(prose.length,1);
+  assert.deepEqual(prose[0].sources.map(s=>s.index),[0,2]);
+});
+
 test("independent whitespace in a table does not reorder a saved paragraph", () => {
   const saved = {flowGroup: 4, flowText: "Peninsular Holdings\nLimited", flowSoftBreaks: [19]};
   const objects = [

@@ -127,15 +127,17 @@ def embedded_alternative():
         assert b'/ActualText (B)' not in pdf.pages[0].obj.Contents.read_bytes()
 
 
-def continued_line():
+def continued_line(changes=False):
     """The first show after EMC uses the previous text matrix, not Tlm."""
     with pikepdf.open(io.BytesIO(fixture())) as pdf:
         page = pdf.pages[0].obj
         shows = re.findall(rb'\[<.*?>\]TJ', page.Contents.read_bytes())
+        page.Resources.Font.Changed=page.Resources.Font.F
+        switch=b'/Changed 11 Tf 78 Tz' if changes else b''
         page.Contents = pdf.make_stream(b'\n'.join([
             b'BT /F 14 Tf 1 0 0 1 45 310 Tm', shows[0],
             b'/Span << /MCID 0 >> BDC 0 -62 TD 0.25 Tc 94 Tz', shows[1],
-            b'0 -62 Td', shows[2].replace(b']TJ',b' -5800]TJ'), b'EMC 0 Tc',
+            b'0 -62 Td', shows[2].replace(b']TJ',b' -5800]TJ'), switch, b'EMC 0 Tc',
             shows[3], b'0 -124 Td', shows[4], b'ET']))
         buf = io.BytesIO()
         pdf.save(buf)
@@ -156,6 +158,138 @@ def continued_line():
         for word in [LINES[0], *LINES[2:]]:
             assert text.count(word)==1, (text, word)
     print('Verified numeric text advances across a marked-content boundary in two renderers')
+
+
+def graphics_state_after_edit():
+    """Keep a transparent following line intact and inside its original tag."""
+    D, N = pikepdf.Dictionary, pikepdf.Name
+    with pikepdf.open(io.BytesIO(fixture())) as pdf:
+        pg = pdf.pages[0].obj
+        pg.Resources.ExtGState = pdf.make_indirect(D(
+            Fade=pdf.make_indirect(D(Type=N.ExtGState, ca=0.35)),
+            Normal=pdf.make_indirect(D(Type=N.ExtGState, ca=1))))
+        stream = pg.Contents.read_bytes().replace(b'0.7 Tw', b'/Fade gs 0.7 Tw')
+        pg.Contents = pdf.make_stream(stream.replace(b'0 Tc T*', b'/Normal gs 0 Tc T*'))
+        buf = io.BytesIO()
+        pdf.save(buf)
+        src = buf.getvalue()
+    _, choices = models(src)
+    edit = next(m for m in choices if m['text'] == LINES[1])
+    edit['text'] = 'Amended'
+    out = save(src, edit)
+    assert_tag_structure_preserved(src, out)
+    check_nesting(out)
+    for i in (0, 2, 3, 4):
+        assert crop(src, i) == crop(out, i), i
+    with pikepdf.open(io.BytesIO(out)) as pdf:
+        ops = pikepdf.parse_content_stream(pdf.pages[0])
+        assert [str(a[0]) for a, op in ops if str(op) == 'gs'] == ['/Fade', '/Normal']
+    from pypdf import PdfReader
+    from content import map_objects
+    from text_advance import text_line_site
+    pg = PdfReader(io.BytesIO(src)).pages[0]
+    st, objects = map_objects(pg)
+    selected = objects[1]
+    scope = selected['structureScopes'][0]
+    assert text_line_site(st, [selected], scope, page=pg)
+    gs = pg['/Resources']['/ExtGState']
+    gs['/Fade'].update({'/Font': [pg['/Resources']['/Font']['/F'], 12]})
+    assert text_line_site(st, [selected], scope, page=pg) is None
+    del gs['/Fade']
+    assert text_line_site(st, [selected], scope, page=pg) is None
+    print('Following ExtGState and its opacity survived a partial tagged line edit')
+
+
+def shared_boundaries(continued=False, single=False):
+    """One line runs across two MCIDs. Both also own untouched text."""
+    D,A,N=pikepdf.Dictionary,pikepdf.Array,pikepdf.Name
+    with pikepdf.open(io.BytesIO(fixture())) as pdf:
+        pg=pdf.pages[0].obj
+        pg.Resources.Font.Body=pdf.make_indirect(D(Type=N.Font,Subtype=N.Type1,BaseFont=N.Courier))
+        data=b'\n'.join([
+            b'/P << /MCID 0 /Lang (en-US) >> BDC',
+            b'BT /Body 14 Tf 45 310 Td (Before) Tj ET',
+            b'40 281 160 1 re f',
+            b'BT /Body 14 Tf 45 248 Td (Edit ) Tj ET EMC',
+            b'/P << /MCID 1 /Lang (en-US) >> BDC',
+            b'BT /Body 14 Tf 87 248 Td (here) Tj ET',
+            b'40 219 160 1 re f',
+            b'BT /Body 14 Tf 45 186 Td (After) Tj ET EMC'])
+        if continued:
+            data=b'40 219 160 1 re f\n'+data.replace(
+                b'(here) Tj ET\n40 219 160 1 re f\nBT /Body 14 Tf 45 186 Td',
+                b'(here) Tj -42 -62 Td')
+        if single:
+            data=data.replace(b'ET EMC\n/P << /MCID 1 /Lang (en-US) >> BDC', b'ET')
+        pg.Contents=pdf.make_stream(data)
+        tree=pdf.Root.StructTreeRoot
+        ids = [0] if single else [0,1]
+        owner=pdf.make_indirect(D(Type=N.StructElem,S=N.P,P=tree,Pg=pg,K=A(ids)))
+        tree.K=A([owner])
+        tree.ParentTree.Nums=A([0,A([owner]*len(ids))])
+        buf=io.BytesIO()
+        pdf.save(buf)
+        src=buf.getvalue()
+    cur=src
+    for before,after in [('Edit here','New text'),('New text','New line')]:
+        _,choices=models(cur)
+        labels=[m['text'] for m in choices]
+        assert sorted(labels)==sorted(['Before',before,'After']),labels
+        edit=next(m for m in choices if m['text']==before)
+        if cur==src:
+            assert len(edit['sources'])==2
+            # An incomplete source model may never authorise a partial scope.
+            from pypdf import PdfReader
+            from content import map_objects
+            from structure_scope import validate_scopes
+            pg=PdfReader(io.BytesIO(cur)).pages[0]
+            stream,mapped=map_objects(pg)
+            bad={**edit,'originalLayout':{'text':'Not the selected text'}}
+            try:validate_scopes(pg,stream,mapped,mapped,edit['sources'],bad,models(cur)[0]['objects'])
+            except ValueError:pass
+            else:raise AssertionError('unexpected partial scope permission')
+        edit['text']=after
+        edit['frame'].update(width=135,height=27)
+        out=save(cur,edit)
+        assert_tag_structure_preserved(src,out)
+        check_nesting(out)
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            ops=pikepdf.parse_content_stream(pdf.pages[0])
+            assert [int(a[1].MCID) for a,o in ops if str(o)=='BDC' and '/MCID' in a[1]]==ids
+            assert sum(str(o)=='f' for a,o in ops)==2
+        assert [m['text'] for m in models(out)[1]].count(after)==1
+        for index in (0,2):
+            assert crop(src,index)==crop(out,index)
+        for region in (fitz.Rect(0,72,240,86),fitz.Rect(0,134,240,149)):
+            assert pixels(src,clip=region)==pixels(out,clip=region)
+        cur=out
+    print('Shared MCID boundaries preserved rules and adjacent text twice', continued, ids)
+
+
+def formula_alternative():
+    for marker in (b'/S /Span << /ActualText (equation alternative) >> BDC',
+                   b'/Span << /ActualText (equation alternative) >> BDC'):
+        with pikepdf.open(io.BytesIO(fixture())) as pdf:
+            pg=pdf.pages[0].obj
+            shows=re.findall(rb'\[<.*?>\]TJ',pg.Contents.read_bytes())
+            pg.Contents=pdf.make_stream(b'\n'.join([
+                marker,b'BT /F 14 Tf 45 310 Td',shows[0],b'0 -62 Td',shows[1],b'ET EMC',
+                b'BT /F 14 Tf 45 186 Td',shows[2],b'ET']))
+            buf=io.BytesIO()
+            pdf.save(buf)
+            src=buf.getvalue()
+        info,choices=models(src)
+        assert not any(o.get('flowEditable') for o in info['objects'][:2])
+        assert [c['text'] for c in choices]==[LINES[2]]
+        edited=choices[0]
+        edited['text']='Later line'
+        out=save(src,edited)
+        assert all(crop(src,k)==crop(out,k) for k in (0,1))
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            data=pdf.pages[0].obj.Contents.read_bytes()
+            assert data.count(b'/ActualText')==1
+            assert len([1 for _,op in pikepdf.parse_content_stream(pdf.pages[0]) if str(op)=='Do'])==1
+    print('A shared equation alternative is preserved as metadata without typesetting it')
 
 
 def verify():
@@ -188,3 +322,9 @@ if __name__ == '__main__':
     long_run()
     embedded_alternative()
     continued_line()
+    continued_line(changes=True)
+    graphics_state_after_edit()
+    shared_boundaries()
+    shared_boundaries(continued=True)
+    shared_boundaries(continued=True, single=True)
+    formula_alternative()

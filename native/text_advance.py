@@ -136,7 +136,21 @@ def advances(page, stream):
     return out
 
 
-def text_line_site(stream, entries, scope, advances_by_show=None):
+def _keeps_text_font(page, args):
+    """An ExtGState may select a font without a Tf operator."""
+    if len(args) != 1 or not isinstance(args[0], str):
+        return False
+    value = page
+    for key in ('/Resources', '/ExtGState', args[0]):
+        if not isinstance(value, dict):
+            return False
+        value = value.get(key)
+        if hasattr(value, 'get_object'):
+            value = value.get_object()
+    return isinstance(value, dict) and '/Font' not in value
+
+
+def text_line_site(stream, entries, scope, advances_by_show=None, *, page=None):
     """Preserve unselected shows inside a long, optionally marked text object.
 
     Split the text object at both marks and the first selected show. Each
@@ -162,8 +176,9 @@ def text_line_site(stream, entries, scope, advances_by_show=None):
             return None
     ops = stream.operations
     # A split cannot close an enclosing marked sequence or a clipping text
-    # object. Keep graphics changes, quote operators and nested tags on the
-    # original whole-scope path.
+    # object. Keep quote operators and nested tags on the whole-scope path.
+    # A font-neutral gs remains in place through ET/BT. Never replay it.
+    neutral_gs = set()
     depth = 0
     for i in range(begin + 1, end):
         args, op = ops[i]
@@ -175,10 +190,12 @@ def text_line_site(stream, entries, scope, advances_by_show=None):
             if start < i < stop or depth <= 0:
                 return None
             depth -= 1
-        elif op == b'gs' and i < (start if begin < start else first):
-            # The existing state remains active through ET/BT. The graphics
-            # and text-mode checks in check_editable still apply to each run.
-            continue
+        elif op == b'gs':
+            if _keeps_text_font(page, args):
+                neutral_gs.add(i)
+                continue
+            if i >= (start if begin < start else first):
+                return None
         elif op not in (b'Tf', b'Tw', b'Tc', b'TL', b'Tm', b'Td', b'TD', b'T*', b'Tj', b'TJ',
                         b'Tz', b'Ts', b'i', b'g', b'G', b'rg', b'RG', b'k', b'K', b'cs', b'CS',
                         b'scn', b'SCN', b'sc', b'SC'):
@@ -192,17 +209,23 @@ def text_line_site(stream, entries, scope, advances_by_show=None):
         leading = None
         moved = []
         compatible = True
+        state = {}
+        changed = set()
         sequence = []
         for pos in range(begin + 1, cut):
             args, op = ops[pos]
             if op in (b'Tm', b'Td', b'TD', b'T*'):
                 moved.clear()
+                changed.clear()
                 compatible = True
-            elif moved and op in (b'Tf', b'Tz', b'gs'):
-                # Numeric TJ operands use the active font size, writing
-                # direction and horizontal scale. Do not reapply them after
-                # a face or scale change. Tc and Tw are already folded in.
-                compatible = False
+            elif op in (b'Tf',b'Tz'):
+                state[op]=args
+                if moved:changed.add(op)
+            elif op==b'gs' and pos not in neutral_gs:
+                # An ExtGState can select a font via /Font. Never replay
+                # unknown graphics-state effects to recover a string advance.
+                state.pop(b'Tf',None)
+                if moved:compatible=False
             if op == b'TL':
                 leading = float(args[0])
             elif op == b'Tm':
@@ -216,7 +239,7 @@ def text_line_site(stream, entries, scope, advances_by_show=None):
                 sequence.append(([FloatObject(0), FloatObject(-leading)], b'Td')
                                 if leading is not None else ([], op))
             elif op in (b'Tj', b'TJ'):
-                moved.append(pos)
+                moved.append((pos,state.copy()))
         if leading is not None and any(op == b'T*' for _, op in sequence):
             return None
         if len(sequence)>128:
@@ -240,11 +263,26 @@ def text_line_site(stream, entries, scope, advances_by_show=None):
                 if op in (b'Tj', b'TJ'):
                     if not compatible or not advances_by_show or len(moved)>256:
                         return None
-                    for pos in moved:
+                    # Numeric TJ operands use the font, size and horizontal
+                    # scale of their original show. Replay explicit switches
+                    # only, then restore the state inherited at the split.
+                    # Tc and Tw are already included in the numbers.
+                    applied=state.copy()
+                    def select(target):
+                        for key in sorted(changed):
+                            if key not in target:
+                                return False
+                            if applied.get(key)!=target[key]:
+                                sequence.append((target[key],key))
+                                applied[key]=target[key]
+                        return True
+                    for pos,previous in moved:
                         shifts = advances_by_show.get(pos)
-                        if not shifts or any(command != b'TJ' for _, command in shifts):
+                        if (not shifts or any(command != b'TJ' for _, command in shifts)
+                                or not select(previous)):
                             return None
                         sequence.extend(shifts)
+                    if not select(state):return None
                     break
         return sequence
 

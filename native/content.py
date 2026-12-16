@@ -75,7 +75,12 @@ def map_objects(page):
             state=gs.get(args[0],{});state=state.get_object() if hasattr(state,'get_object') else state
             graphics.update(state)
         if op in (b'BDC',b'BMC'):
-            properties=args[1] if op==b'BDC' and len(args)>1 else {}
+            # Some TeX generators emit an extra name before /Span.
+            # Readers still use the final dictionary and can return the
+            # whole equation's ActualText as the text of its first glyph.
+            # Never typeset that alternative as if it were one visible run.
+            irregular=op==b'BDC' and len(args)!=2
+            properties=args[-1] if op==b'BDC' and len(args)>1 else {}
             if isinstance(properties,NameObject):
                 table=res.get('/Properties',{});table=table.get_object() if hasattr(table,'get_object') else table
                 properties=table.get(properties,{})
@@ -84,10 +89,12 @@ def map_objects(page):
             if isinstance(value,ByteStringObject):
                 try:value=bytes(value).decode('utf-16')
                 except UnicodeError:value=None
-            flow_text=properties.get('/FolioText') if isinstance(properties,dict) and args[0]=='/FolioParagraph' else None
+            flow_text=properties.get('/FolioText') if not irregular and isinstance(properties,dict) and args and args[0]=='/FolioParagraph' else None
             from text_semantics import soft_break_offsets
             flow_soft=soft_break_offsets(flow_text,properties.get('/FolioSoftBreaks')) if isinstance(properties,dict) else None
             marks.append({'flowText':flow_text,'flowSoftBreaks':flow_soft,'text':value,'mcid':properties.get('/MCID') if isinstance(properties,dict) else None,'owned':bool(args and args[0]=='/FolioOwnedContent'),'insideOwned':any(m.get('owned') for m in marks),'objects':[],'at':i})
+            if isinstance(properties,dict) and ('/ActualText' in properties or '/Alt' in properties or '/E' in properties):
+                marks[-1]['keepAlternative']=irregular or not isinstance(value,str) or '/Alt' in properties or '/E' in properties
             if isinstance(properties,dict) and '/Lang' in properties:
                 language=properties['/Lang']
                 if isinstance(language,str):
@@ -97,6 +104,8 @@ def map_objects(page):
                 marks[-1]['layer']=args[1]
         elif op==b'EMC' and marks:
             mark=marks.pop()
+            if mark.get('keepAlternative'):
+                for obj in mark['objects']:obj['keepAlternative']=True
             if mark.get('form'):
                 for obj in mark['objects']:obj['formScope']=mark['at']
             if mark.get('layer'):
@@ -144,6 +153,9 @@ def map_objects(page):
             for mark in marks:mark['objects'].extend(objects[previous_count:])
             for obj in objects[previous_count:]:
                 obj['opacity']=float(graphics.get('/ca',1));obj['blendMode']=str(graphics.get('/BM','/Normal')).lstrip('/')
+    for mark in marks:
+        if 'keepAlternative' in mark:
+            for obj in mark['objects']:obj['keepAlternative']=True
     for obj in objects:
         obj['clipBounds']=clipping.get(obj['at'],())
         if obj['at'] in unresolved:obj['invalidTransform']=True
@@ -376,6 +388,10 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
         for position,(a,b) in enumerate(zip(mapped,descriptions)):
             if artwork_only and a['type']=='text':
                 b['flowEditable']=b['editable']=False
+                continue
+            if a.get('keepAlternative'):
+                b.update(editable=False,flowEditable=False,styleEditable=False,
+                         reason='替代文字与可见字形不一致，保留原语义')
                 continue
             if a['type']!='text' and a.get('semanticScopes'):
                 b['editable']=False;b['flowEditable']=False;b['reason']='此图形对象属于替代文字语义范围，保留原对象';continue
@@ -781,6 +797,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                         boundaries, split_site = scope['lineSite']
                         tag_boundaries.update(boundaries)
                         structured_position = split_site[0]
+                    elif 'inPlaceSite' in scope:
+                        structured_position=scope['inPlaceSite']
                     elif len(scopes)>1:
                         # All selected runs are complete and consecutive inside
                         # the same P/heading. Keep their tag-tree identities:

@@ -142,8 +142,9 @@ function savedParagraph(src) {
 function splitInterleavedRange(candidate, byIndex, order, h, barriers) {
   if (candidate.sources.length < 2) return [candidate];
   const items = candidate.sources.map(s => byIndex.get(s.index));
-  if (items[0].structureRange == null || items.some(o => o.flowGroup != null ||
-      o.structureRange !== items[0].structureRange || !order.has(o.index))) return [candidate];
+  const key = items[0].structureRange != null ? "structureRange" : "structureParagraph";
+  if (items[0][key] == null || items.some(o => o.flowGroup != null ||
+      o[key] !== items[0][key] || !order.has(o.index))) return [candidate];
   items.sort((a, b) => order.get(a.index) - order.get(b.index));
   const successive = (a, b) => order.get(a.index) + 1 === order.get(b.index);
   if (items.every((o, i) => !i || successive(items[i - 1], o))) return [candidate];
@@ -507,17 +508,45 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     groups.get(key).push(o);
   }
   const barriers = objects.filter((o) => o.type === "path");
-  let markedOrder;
-  let candidates = [...groups.values()].flatMap(clipGroups).flatMap((g) => {
-    const cs = paragraphCandidates(g, h, barriers);
-    if (g[0].structureRange != null && g[0].flowGroup == null) {
-      if (!markedOrder) {
-        markedOrder = new Map();
-        for (const o of objects) {
-          if (o.type === "text" && o.text?.trim()) markedOrder.set(o.index, markedOrder.size);
+  let ruleIndex;
+  function splitTaggedRules(group) {
+    if (group.length < 2 || !barriers.length || group[0].structureParagraph == null ||
+        group.some(o => o.flowGroup != null)) return [group];
+    // A tagged paragraph may span visually separate fields. A producer
+    // can paint the separating rule before the entire text object.
+    const parts = [[group[0]]];
+    for (let i = 1; i < group.length; i++) {
+      const a = group[i - 1], b = group[i];
+      const above = rowByIndex.get(a.index), below = rowByIndex.get(b.index);
+      const size = Math.max(a.size, b.size);
+      if (above && below && above !== below && a.matrix[5] - b.matrix[5] > 2 * size) {
+        const left = Math.max(above.u, below.u), right = Math.min(above.end, below.end);
+        const bottom = b.bounds[3] + size * .3, top = a.bounds[1] - size * .3;
+        if (right - left > size && top > bottom) {
+          ruleIndex ??= new PageSpatialIndex(barriers, o => o.bounds);
+          if (ruleIndex.search([left, bottom, right, top]).some(({bounds: [x,y,r,t]}) =>
+            r - x >= size * 3 && t - y <= size * .25 && y >= bottom && t <= top &&
+            x <= left + size * .4 && r >= right - size * .4)) parts.push([]);
         }
       }
-      return cs.flatMap(c => splitInterleavedRange(c, objectByIndex, markedOrder, h, barriers));
+      parts.at(-1).push(b);
+    }
+    return parts;
+  }
+  let markedOrder;
+  function contiguousMarkedRuns(c) {
+    if (!markedOrder) {
+      markedOrder = new Map();
+      for (const o of objects) {
+        if (o.type === "text" && o.text?.trim()) markedOrder.set(o.index, markedOrder.size);
+      }
+    }
+    return splitInterleavedRange(c, objectByIndex, markedOrder, h, barriers);
+  }
+  let candidates = [...groups.values()].flatMap(clipGroups).flatMap(splitTaggedRules).flatMap((g) => {
+    const cs = paragraphCandidates(g, h, barriers);
+    if (g[0].structureRange != null && g[0].flowGroup == null) {
+      return cs.flatMap(contiguousMarkedRuns);
     }
     if (!cs.length || cs.some(c => !sameReadingDirection(c, cs[0]))) return cs;
     // A tag can survive editing even when its physical lines have rewrapped.
@@ -546,7 +575,15 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     }
     return cs;
   });
-  candidates = candidates.flatMap(c => splitCrossingLabels(c, objectByIndex, indexForText, h, barriers));
+  // Tagged paragraphs can include a different language or a footnote
+  // between two runs in the same visual column. Keep the intervening text
+  // in place even when all three fragments share the same block owner.
+  candidates = candidates.flatMap(c => {
+    const first = objectByIndex.get(c.sources[0]?.index);
+    if (first?.structureParagraph != null && first.flowGroup == null)
+      return contiguousMarkedRuns(c);
+    return splitCrossingLabels(c, objectByIndex, indexForText, h, barriers);
+  });
   // Native deletion now preserves advances inside shared BT groups; never merge columns by BT identity.
   candidates = candidates.map((c, i) => {
     const cs = [c];

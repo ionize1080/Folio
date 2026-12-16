@@ -204,13 +204,34 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
     # Replacing a contiguous subset is safe when the replacement stays inside
     # the existing wrapper and contains exactly the selected source text. No
     # tag, ownership or neighbouring text is removed or relocated in this case.
-    partial=False
-    if len(scopes)==1 and model and descriptions:
-        scope=scopes[0];first=min(selected);last=max(selected)
+    partial=shared=False
+    matches=False
+    first=min(selected);last=max(selected)
+    if model and descriptions:
         compact=lambda text: ''.join(text.split())
         original=(model.get('originalLayout') or {}).get('text','')
         captured=''.join(descriptions[s['index']].get('text','') for s in sources)
         matches = bool(compact(original) and compact(original) == compact(captured))
+
+    def last_line_site(scope, selected_entries):
+        """Split only the final BT when it also contains a following line."""
+        from text_advance import text_line_site
+        tail = max(selected_entries, key=lambda e:e['at'])
+        last_run = [e for e in selected_entries if e.get('begin') == tail.get('begin')]
+        if len(last_run) != len(selected_entries):
+            if any(e.get('begin') is None or e.get('end') is None
+                   or not scope['at'] < e['begin'] < e['at'] < e['end'] < scope['end']
+                   or e.get('semanticScopes') or e.get('flowScope') for e in selected_entries):
+                return None
+            lo = min(e['at'] for e in selected_entries)
+            if any(e['at'] not in selected and not harmless(e) for e in raw_objects
+                   if lo < e['at'] < tail['at']):
+                return None
+        return text_line_site(stream, last_run, scope,
+                              page_cache.get('advances') if page_cache else None, page=page)
+
+    if len(scopes)==1:
+        scope=scopes[0]
         if matches and all(e.get('end') is not None for e in entries):
             inside = all(scope['at'] < e['end'] < scope['end'] for e in entries)
             def unselected(lo, hi):
@@ -221,22 +242,31 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
             if not partial and consecutive and any(
                     entry['at'] not in selected and not harmless(entry) for entry in raw_objects
                     if scope['at'] < entry['at'] < scope['end']):
-                from text_advance import text_line_site
-                site = text_line_site(stream, entries, scope,
-                                      page_cache.get('advances') if page_cache else None)
+                site = last_line_site(scope, entries)
                 if site:
                     scopes[0] = {**scope, 'lineSite': site}
                     partial = True
     for scope in scopes:
         members = [entry for entry in raw_objects if scope['at'] < entry['at'] < scope['end']]
-        if len(members) != scope['count'] or (not partial and any(entry['at'] not in selected and not harmless(entry) for entry in members)):
+        if len(members) != scope['count']:
             raise ValueError('带标签文字需选择完整 MCID 范围，草稿已保留')
+        if not partial and any(entry['at'] not in selected and not harmless(entry) for entry in members):
+            # Word can split an otherwise continuous paragraph at a rule,
+            # with both lines and that rule sharing one boundary MCID. The
+            # boundary must stay in place for the adjacent line. Only allow
+            # a contiguous run verified against the original layout, with a
+            # common verified block owner and an insertion site below.
+            if (len(scopes)<2 or not matches or scope not in (scopes[0],scopes[-1])
+                    or [e['at'] for e in entries]!=sorted(selected)):
+                raise ValueError('带标签文字需选择完整 MCID 范围，草稿已保留')
+            shared=True
     if len(scopes) == 1:
         return scopes, scopes[0]
     if any(a['end'] >= b['at'] for a, b in zip(scopes, scopes[1:])):
         raise ValueError('嵌套 MCID 范围需分别编辑，草稿已保留')
+    left,right=(first,last) if shared else (scopes[0]['at'],scopes[-1]['end'])
     if any(entry['at'] not in selected and not harmless(entry) for entry in raw_objects
-           if scopes[0]['at'] < entry['at'] < scopes[-1]['end']):
+           if left < entry['at'] < right):
         raise ValueError('MCID 范围之间含其他内容，需分别编辑，草稿已保留')
     languages = set()
     for scope in scopes:
@@ -253,6 +283,7 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
     # removed. They have no structure owner to transfer or invalidate; keep the
     # identifiers and wrappers, still requiring complete contiguous text.
     if '/StructTreeRoot' not in root and '/StructParents' not in page and not dereference(root.get('/MarkInfo', {})).get('/Marked'):
+        if shared:raise ValueError('标签 ParentTree 无法验证，草稿已保留')
         if len(languages) != 1:
             raise ValueError('不同语言标记范围需分别编辑，草稿已保留')
         return scopes, scopes[0]
@@ -280,4 +311,23 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
     direct = next((s for s in scopes if dereference(parents[s['mcid']]) is owners[0]), None)
     if direct is None and len(languages) != 1:
         raise ValueError('不同语言标记范围需分别编辑，草稿已保留')
+    if shared:
+        # Keep every BDC/EMC pair where it was. Insert after the original ET
+        # of a paragraph-owned run, without moving across another paint or
+        # losing the clipping, graphics or language state at that position.
+        for scope in reversed(scopes):
+            if direct and dereference(parents[scope['mcid']]) is not owners[0]:
+                continue
+            local = [e for e in entries if scope['at'] < e['at'] < scope['end']]
+            run=max(local,key=lambda e:e['at'])
+            site=run.get('end')
+            if site is None or not run['at'] < site < scope['end'] or stream.operations[site][1] != b'ET':
+                continue
+            if any(e['at'] not in selected and not harmless(e) for e in raw_objects if run['at'] < e['at'] < site):
+                split = last_line_site(scope, local)
+                if split:
+                    return scopes, {**scope, 'lineSite': split}
+                continue
+            return scopes,{**scope,'inPlaceSite':site}
+        raise ValueError('带标签文字需选择完整 MCID 范围，草稿已保留')
     return scopes, direct or scopes[0]
