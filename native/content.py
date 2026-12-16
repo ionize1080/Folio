@@ -647,7 +647,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
     bypage={};stream_cache={};width_cache={}
     for e in edits:bypage.setdefault(e['page'],{'edits':[],'blocks':[]})['edits'].append(e)
     # blocks can be an iterator read from a JSON-lines file. At most one page's result is held per fragment.
-    def form(page,blob,align_top=False,ocr_layer=False,slot=None):
+    ocr_fonts=None
+    def import_content(blob):
         from generated_cmaps import repair
         blob=repair(blob)
         source=PdfReader(io.BytesIO(blob));p=source.pages[0]
@@ -678,12 +679,23 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         intern(p['/Resources'])
         resources_clone=p['/Resources'].clone(writer)
         writer._id_translated.pop(id(source),None)
+        return p.get_contents().get_data(),resources_clone,float(p.mediabox.top)
+
+    def form(page,blob,align_top=False,ocr_layer=False,slot=None):
+        nonlocal ocr_fonts
+        if ocr_layer:
+            from ocr_text import SearchableText
+            if ocr_fonts is None:ocr_fonts=SearchableText(writer)
+            content,resources_clone=ocr_fonts.page(blob)
+        else:
+            content,resources_clone,source_top=import_content(blob)
         # A Form inherits the caller's text state, even across ET/BT. Our
         # layout already contains all spacing, rise and scale in page space.
         # Establish the same initial values as on the standalone preview page
         # inside the Form, leaving the caller's subsequent text untouched.
         reset=b'BT 0 Tc 0 Tw 100 Tz 0 TL 0 Tr 0 Ts ET\n' if align_top else b''
-        x=DecodedStreamObject();x.set_data(reset+p.get_contents().get_data())
+        x=DecodedStreamObject();x.set_data(reset+content)
+        if ocr_layer:x=x.flate_encode()
         x.update({NameObject('/Type'):NameObject('/XObject'),NameObject('/Subtype'):NameObject('/Form'),
           NameObject('/BBox'):ArrayObject([FloatObject(x) for x in page.mediabox]),
           NameObject('/Resources'):resources_clone})
@@ -691,7 +703,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             # Preserve intentional outside-page text in the form; the page itself remains the visible crop.
             x[NameObject('/BBox')]=ArrayObject([FloatObject(v) for v in [-14400,-14400,28800,28800]])
             left,_,_,top=visible_bounds(page)
-            x[NameObject('/Matrix')]=ArrayObject([FloatObject(v) for v in [1,0,0,1,left,top-float(p.mediabox.top)]])
+            x[NameObject('/Matrix')]=ArrayObject([FloatObject(v) for v in [1,0,0,1,left,top-source_top]])
         x[NameObject("/FolioLayerVersion")]=NumberObject(2)
         x[NameObject("/FolioLayerKind")]=NameObject("/OCR" if ocr_layer else "/Content")
         if ocr_layer:x[NameObject("/FolioOCRVersion")]=NumberObject(1)
@@ -998,7 +1010,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     # The fragment matrix already uses native page coordinates.
                     inv=_inverse_at(stream,position,page_cache)
                     patch={**d,**e,'index':None}
-                    blob=fragment(width,height,[patch],[])
+                    blob=fragment(width,height,[patch])
                     if m['type']=='text':
                         from clip_contract import validate_fragment
                         validate_fragment(blob,d.get('clipBounds',()))
@@ -1037,7 +1049,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             owned={name for name,ref in xs.items() if ref.get_object().get('/FolioOCRVersion')==1}
             slot=_ocr_slot(page,owned)
             if slot is not None:
-                form(page,fragment(width,height,[],bs),ocr_layer=True,slot=slot)
+                form(page,bs,ocr_layer=True,slot=slot)
                 bs=[]
             elif owned:
                 from clip_contract import source_content
@@ -1047,7 +1059,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 resources=DictionaryObject(dict(resources));xs=DictionaryObject(dict(xs));resources[NameObject('/XObject')]=xs;page[NameObject('/Resources')]=resources
                 for name in owned:del xs[name]
         if appended or bs or flow_blobs:
-            blobs=([(fragment(width,height,appended,[]),False,False,False)] if appended else [])+([(fragment(width,height,[],bs),False,False,True)] if bs else [])+flow_blobs
+            blobs=([(fragment(width,height,appended),False,False,False)] if appended else [])+([(bs,False,False,True)] if bs else [])+flow_blobs
             # Enclose original content so its leftover text/graphics state cannot leak into additions.
             before=ContentStream(None,writer);before.operations=[]
             end=ContentStream(None,writer);end.operations=[([],b'Q')]
@@ -1091,6 +1103,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         current=p;group.append({**b,'page':1})
     if current is not None:process(current,group)
     for number in sorted(list(bypage)):process(number,[])
+    if ocr_fonts is not None:ocr_fonts.finish()
     from pdf_features import ensure_version
     ensure_version(writer)
     from pdf_writer import remove_orphans

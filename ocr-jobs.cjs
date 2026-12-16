@@ -603,6 +603,12 @@ class OCRJobs {
         ),
       ),
     ]);
+    // Searchable OCR uses an invisible Unicode font. A symbol that has no
+    // local visible face can still be searched and copied from the scan.
+    // Keep in sync with native/ocr_text.py, including the review cases.
+    const encodable = n => n >= 32 && !(n >= 0x7f && n <= 0x9f) &&
+      !(n >= 0xd800 && n <= 0xf8ff) && !(n >= 0xfdd0 && n <= 0xfdef) &&
+      n < 0xf0000 && (n & 0xffff) < 0xfffe;
     const issues = [];
     let count = 0,
       cleaned = 0;
@@ -613,6 +619,7 @@ class OCRJobs {
           [...b.text].filter(
             (c) =>
               !allowed.has(c.codePointAt(0)) &&
+              !encodable(c.codePointAt(0)) &&
               !["\n", "\r", "\t", "\u200b", "\ufeff"].includes(c),
           ),
         ),

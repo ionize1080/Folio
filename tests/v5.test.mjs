@@ -48,6 +48,11 @@ test("font preflight blocks application, explicit exclusion does not mutate hist
   const store = await fs.mkdtemp(path.join(os.tmpdir(), "folio-v5-"));
   try {
     const jobs = new OCRJobs(path.resolve("native"), store);
+    const unicode = await jobs.collect({
+      base: [{id:"1:u",page:1,text:"星空 🌌 𠀋",confidence:1,quad:[]}],
+    });
+    assert.equal(unicode.count || 0, 0);
+    assert.equal(unicode.blocks[0].text, "星空 🌌 𠀋");
     const base = Object.freeze([
       Object.freeze({
         id: "1:0",

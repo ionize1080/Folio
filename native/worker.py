@@ -25,11 +25,12 @@ def supported():
  if FALLBACK is None:FALLBACK=set(json.loads((ROOT/"fonts/fallback-codepoints.json").read_text()))
  if ALL_SUPPORTED is None:ALL_SUPPORTED=SUPPORTED|FALLBACK
  return ALL_SUPPORTED
-def preflight(blocks):
+def preflight(blocks,*,searchable=False):
+ if searchable:from ocr_text import encodable
  allowed=supported();issues=[];count=0;normalized=0
  for i,b in enumerate(blocks):
   if b.get("excluded"):continue
-  t=str(b.get("text",""));normalized+=sum(c in IGNORABLE for c in t);missing=sorted({c for c in t if ord(c) not in allowed and c not in "\n\r\t"+IGNORABLE})
+  t=str(b.get("text",""));normalized+=sum(c in IGNORABLE for c in t);missing=sorted({c for c in t if ord(c) not in allowed and c not in "\n\r\t"+IGNORABLE and not (searchable and encodable(c))})
   if missing:
    count+=1
    if len(issues)<200:issues.append({"id":b.get("id",str(i)),"page":b.get("page",1),"text":t[:100],"characters":[{"text":c,"code":f"U+{ord(c):04X}"} for c in missing]})
@@ -138,7 +139,7 @@ def settext(r,obj,text):
  data=text.encode('utf-16-le')+b'\0\0';buf=(C.c_ushort*(len(data)//2)).from_buffer_copy(data)
  if not r.FPDFText_SetText(obj,buf):raise ValueError('无法写入文字')
 
-def render_fragment(pdf,r,edits,blocks):
+def render_fragment(pdf,r,edits):
  pages={};objects={};font=None;buffers=[];seen=set();font_cache={}
  pdf._folio_fonts=font_cache
  def page_for(p,inspect=True):
@@ -232,35 +233,6 @@ def render_fragment(pdf,r,edits,blocks):
     r.FPDFPage_InsertObject(page,obj)
     for q in tail:r.FPDFPage_InsertObject(page,q)
    else:r.FPDFPage_InsertObject(page,obj)
- last_ocr_page=None
- for b in sorted(blocks,key=lambda b:b['page']):
-  if last_ocr_page is not None and b['page']!=last_ocr_page and last_ocr_page in pages:
-   prev=pages.pop(last_ocr_page)
-   if not r.FPDFPage_GenerateContent(prev):raise ValueError('页面内容生成失败')
-   prev.close();objects.pop(last_ocr_page,None)
-  last_ocr_page=b['page']
-  if b.get('excluded'):continue
-  if b.get('needsReview') and not (b.get('corrected') or b.get('reviewAccepted') or b.get('reviewSkipped') is True):raise ValueError('OCR 疑点尚未确认，请校对、跳过全部待校对或排除后应用')
-  if not b.get('text'):continue
-  page=page_for(b['page'],inspect=False);quad=b['quad']
-  if len(quad)!=4:raise ValueError('OCR 四角坐标无效')
-  a,b2,c,d=[[number(x),number(y)] for x,y in quad];runs,total=text_objects(b['text'],10)
-  if not runs:continue
-  bounds=[]
-  for obj,x in runs:
-   bb=[C.c_float() for _ in range(4)];r.FPDFPageObj_GetBounds(obj,*map(C.byref,bb));bounds.append([bb[0].value+x,bb[1].value,bb[2].value+x,bb[3].value])
-  # Fit the typographic box, not the ink of this particular word. Punctuation
-  # and short Latin strings can have very little ink; using it as the vertical
-  # denominator creates enormous selectable em boxes in PDF viewers.
-  ascents=[];descents=[]
-  for obj,x in runs:
-   font=r.FPDFTextObj_GetFont(obj);asc,desc=C.c_float(),C.c_float()
-   if not r.FPDFFont_GetAscent(font,10,C.byref(asc)) or not r.FPDFFont_GetDescent(font,10,C.byref(desc)):raise ValueError('OCR 字体度量不可用')
-   ascents.append(asc.value);descents.append(desc.value)
-  l=0;bot=min(descents);top=max(ascents);w=max(.1,total);h=max(.1,top-bot);xx,xy=(c[0]-d[0])/w,(c[1]-d[1])/w;yx,yy=(a[0]-d[0])/h,(a[1]-d[1])/h
-  for obj,x in runs:
-   setmatrix(r,obj,[xx,xy,yx,yy,d[0]+xx*(x-l)-yx*bot,d[1]+xy*(x-l)-yy*bot]);r.FPDFTextObj_SetTextRenderMode(obj,3);r.FPDFPage_InsertObject(page,obj)
-
  for page in pages.values():
   if not r.FPDFPage_GenerateContent(page):raise ValueError('页面内容生成失败')
  for page in pages.values():page.close()
@@ -398,7 +370,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _p
   from qpdf_tools import process
   return process(args)
  if args.get('command')=='replace':return replace(args['source'],args['target'])
- if args.get('command')=='preflight':return preflight(read_blocks(args))
+ if args.get('command')=='preflight':return preflight(read_blocks(args),searchable=args.get('searchable') is True)
  if args.get('command') in ('font-scan','font-warm'):
   from font_warmup import scan,warm
   return scan(args) if args['command']=='font-scan' else warm(args)
@@ -637,7 +609,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _p
    return out
   if cmd=='apply':
    from content import compose
-   report=preflight(read_blocks(args));editreport=preflight([e for e in args.get('edits',[]) if e.get('type')=='text' and not e.get('delete')])
+   report=preflight(read_blocks(args),searchable=True);editreport=preflight([e for e in args.get('edits',[]) if e.get('type')=='text' and not e.get('delete')])
    if report['count'] or editreport['count']:
     bad=(report['issues']+editreport['issues'])[0];raise ValueError(f"第 {bad['page']} 页有字体未覆盖字符："+' '.join(c['code'] for c in bad['characters'])+'；请在 OCR 问题列表校对或排除此条')
    def inspect(number):
@@ -645,9 +617,9 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _p
     from original_layout import inspect as inspect_origins
     box=page.get_mediabox();inspect_origins(p.raw,page,tp,des,box[3]-box[1])
     tp.close();page.close();return des
-   def fragment(width,height,edits,bs):
+   def fragment(width,height,edits):
     d=p.PdfDocument.new();pg=d.new_page(width,height);pg.close()
-    try:return render_fragment(d,p.raw,[{**e,'page':1} for e in edits],bs)
+    try:return render_fragment(d,p.raw,[{**e,'page':1} for e in edits])
     finally:
      for font in getattr(d,"_folio_fonts",{}).values():p.raw.FPDFFont_Close(font)
      d.close()

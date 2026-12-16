@@ -58,6 +58,41 @@ def ink(raw):
 
 
 class PreserveOCR(unittest.TestCase):
+    def test_ocr_unicode_selection_and_shared_font(self):
+        with fitz.open() as doc:
+            for _ in range(5):doc.new_page(width=240,height=280)
+            raw=doc.tobytes()
+        lines=['星空 🌌 2026','中文扩展字 𠀋','Pi π 3.14','Café 123','東京 456']
+        blocks=[dict(page=i,text=text,quad=[[20,220],[220,220],[220,200],[20,200]],confidence=1)
+                for i,text in enumerate(lines,1)]
+        out=worker.run(dict(command='apply',bytes=base64.b64encode(raw).decode(),ocr=blocks))
+        saved=base64.b64decode(out['bytes'])
+        self.assertLess(len(saved)-len(raw),25000)
+        refs=set()
+        with p.open(io.BytesIO(saved))as pdf:
+            for page in pdf.pages:
+                layer=next(v for v in page.Resources.XObject.values() if v.get('/FolioOCRVersion')==1)
+                refs.add(layer.Resources.Font.OCR1.objgen)
+                self.assertIn(b'3 Tr',layer.read_bytes())
+        self.assertEqual(len(refs),1)
+        with fitz.open(stream=saved,filetype='pdf') as mu,pp.PdfDocument(saved) as pdf:
+            for i,text in enumerate(lines):
+                self.assertEqual(mu[i].get_text().strip(),text)
+                page=pdf[i]
+                tp=page.get_textpage()
+                self.assertEqual(tp.get_text_range(),text)
+                left,bottom,_,top=tp.get_charbox(0)
+                right=tp.get_charbox(tp.count_chars()-1)[2]
+                for actual,expected in zip((left,bottom,right,top),(20,200,220,220)):
+                    self.assertAlmostEqual(actual,expected,delta=.5)
+                tp.close()
+                page.close()
+        # A visible edit still needs a real face. Invalid Unicode must not
+        # quietly become a replacement glyph in either kind of text.
+        with self.assertRaisesRegex(ValueError,'字体未覆盖'):apply(raw,'🌌',insert=True)
+        for bad in ('\0','\ud800','\U0010ffff'):
+            with self.assertRaises(ValueError):apply(raw,bad)
+
     def test_nul_after_name_is_whitespace_and_binary_data_is_not_rewritten(self):
         raw=fixture()
         self.assertIn(b'/DeviceRGB 1',raw)
