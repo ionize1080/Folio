@@ -43,6 +43,7 @@ export async function nativeRequest(data) {
       "font-warm-document",
       "ocr",
       "layout",
+      "heading-styles",
       "apply",
       "flow-background",
       "table-render",

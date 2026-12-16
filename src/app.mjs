@@ -52,6 +52,8 @@ import { encodeProject, decodeProject } from "./project.mjs";
 import { copyRegionDialog } from "./copy-region-ui.mjs";
 import { installPagePicker, compactPages } from "./page-picker.mjs";
 import { extractLines } from "./text-lines.mjs";
+import { usesHeadingStyle } from "./heading-rules.mjs";
+import { sourceFields, formatFields, viewFields, syncStyleFields, pickHeadingStyle, stylePatch } from "./heading-controls.mjs";
 import { patchStyles, duplicatePlan } from "./bookmark-tools.mjs";
 import {installBookmarkQC} from "./bookmark-qc-ui.mjs";
 import { installBookmarkUI } from "./bookmark-ui.mjs";
@@ -1869,7 +1871,7 @@ function batchDialog(operation = null, requestedScope = null) {
       prefix: `<div class="form-grid"><label>前缀<input id="b-prefix"></label><label>后缀<input id="b-suffix"></label></div>`,
       number: `<div class="form-grid"><label>编号模板<input id="b-template" value="{n}. {title}"></label><label>起始编号<input id="b-start" type="number" value="1"></label></div><p class="hint">可用变量：{n}、{title}、{page}、{level}</p>`,
       trim: "<p>移除首尾空白，将连续空白压缩成一个空格。</p>",
-      case: '<label>转换方式<select id="b-case-mode"><option value="upper">全部大写</option><option value="lower">全部小写</option><option value="title">每词首字母大写</option><option value="sentence">首字母大写</option></select></label><p>仅修改标题文字；中文、页码和跳转动作保持原样。请检查专有名词与缩写。</p>',
+      case: '<label>转换方式<select id="b-case-mode"><option value="upper">全部大写</option><option value="lower">全部小写</option><option value="title">每词首字母大写</option><option value="sentence">首字母大写</option></select></label><label>保留的拼写<input id="b-exceptions" placeholder="PDF, iOS, and" spellcheck="false"></label>',
       zoom: '<label>跳转缩放<select id="b-zoom-mode"><option value="inherit">继承当前缩放</option><option value="fixed">固定比例</option><option value="Fit">适合页面</option><option value="FitH">适合宽度</option><option value="FitV">适合高度</option><option value="FitB">适合可见内容</option><option value="FitBH">适合可见宽度</option><option value="FitBV">适合可见高度</option></select></label><label id="b-zoom-percent-label" hidden>比例（%）<input id="b-zoom-percent" type="number" min="8.33" max="6400" value="100" step="any"></label><label class="check"><input id="b-convert" type="checkbox">允许将原始本地动作 / 命名目标转换为直接目标</label><p>保留页码与可复用的位置参数；外部动作跳过。转换原始目标会替换其动作链。</p>',
       offset:
         '<label>偏移量（可为负数）<input id="b-amount" type="number" value="0"></label><p class="hint">仅修改已转换为自定义目标的书签。原始动作不会被隐式替换。</p>',
@@ -1942,6 +1944,7 @@ function batchDialog(operation = null, requestedScope = null) {
         replacement: val("b-replacement"),
         caseSensitive: checked("b-case"),
         caseMode: val("b-case-mode"),
+        exceptions: val("b-exceptions"),
         zoomMode: val("b-zoom-mode"),
         zoomPercent: val("b-zoom-percent"),
         prefix: val("b-prefix"),
@@ -2082,7 +2085,7 @@ async function collectLines(from, to, onProgress, cancelled) {
     out.push(
       ...lines.map((l) => ({
         ...l,
-        size: Math.max(1, ...(l.segments || []).map((s) => s.bottom - s.top)),
+        size: Math.max(1, ...(l.segments || []).map((s) => s.size || s.bottom - s.top)),
       })),
     );
     if (out.length > 500000) throw Error("文本行过多，请缩小扫描范围");
@@ -3442,7 +3445,15 @@ const PATTERN_CHIPS = [
   ["1.1 编号", "^\\d+(\\.\\d+)+\\s+.+"], ["1. 数字", "^\\d+[.、]\\s*.+"],
   ["Chapter N", "^(Chapter|CHAPTER)\\s+\\d+.*"], ["附录", "^附录.*"],
 ];
+const EN_HEADING_PATTERNS = [
+  ["Chapter", "^(?:Chapter|CHAPTER|chapter)\\s+(?:[0-9]+|[IVXLCDM]+)\\b.*"],
+  ["Section", "^(?:Section|SECTION)\\s+\\d+.*"], ["Part", "^(?:Part|PART)\\s+\\S+.*"],
+  ["1.1", "^\\d+(?:\\.\\d+)+\\s+.+"], ["1.", "^\\d+[.)]\\s*.+"], ["(a)", "^\\([A-Za-z]\\)\\s*.+"],
+  ["Appendix", "^(?:Appendix|APPENDIX)\\b.*"],
+];
 function multiGenerateDialog() {
+  const english = getLanguage() === "en";
+  const chips = english ? EN_HEADING_PATTERNS : PATTERN_CHIPS;
   const draftKey = "folio-rule-draft-" + (S.fingerprint || S.name);
   let storedDraft = null;
   try {
@@ -3456,6 +3467,8 @@ function multiGenerateDialog() {
   const sourceDocument = S.bytes;
   let rules = clone(defaultRules).map((r) => ({
       ...r,
+      name: t(r.name),
+      ...(english ? { pattern: "^(?:Chapter|CHAPTER|Part|PART)\\s+\\S+.*" } : {}),
       offset: fromPoints(r.offset, preferredUnit()),
     })),
     generated = null,
@@ -3487,6 +3500,8 @@ function multiGenerateDialog() {
 <div class="form-grid"><label>文字来源<select id="multi-source"><option value="auto">自动（已校对 OCR 优先）</option><option value="pdf">PDF 文字层</option><option value="ocr">已应用的 OCR 结果</option></select></label><label>留白单位<select id="multi-unit"><option value="pt">pt</option><option value="mm">mm</option></select></label></div>
 <div class="form-grid"><label>多条规则同时命中<select id="multi-conflict"><option value="first">采用排在前面的层级</option><option value="skip">跳过并列入诊断</option></select></label><label>找不到上一级<select id="multi-orphan"><option value="skip">跳过并列入诊断</option><option value="promote">提升到最近的有效层级</option></select></label></div>
 <label class="check"><input id="multi-join" type="checkbox">合并相邻的跨行标题（最多 3 行）</label>
+<label class="check"><input id="multi-consecutive" type="checkbox">跨页跳过连续重复的同级标题</label>
+<label>排除的标题<textarea id="multi-omit" rows="2" placeholder="每行一个完整标题，忽略大小写和空白"></textarea></label>
 <details class="generation-advanced"><summary>文字区域与分行</summary>
 <div class="form-grid three"><label>排除页眉高度（pt）<input id="multi-header" type="number" min="0" value="0"></label><label>排除页脚高度（pt）<input id="multi-footer" type="number" min="0" value="0"></label><label>左边界（pt）<input id="multi-left" type="number" placeholder="不限"></label></div>
 <div class="form-grid three"><label>右边界（pt）<input id="multi-right" type="number" placeholder="全宽"></label><label>大间隔阈值（字高倍数）<input id="multi-gap" type="number" min="0.5" max="20" step="0.5" value="2"></label><label class="check"><input id="multi-columns" type="checkbox">按阅读栏分开</label></div>
@@ -3572,10 +3587,12 @@ function multiGenerateDialog() {
   $("#multi-run").title = "预览整个扫描范围";
   const footerOptions = document.createElement("div");
   footerOptions.className = "rg-footer-options";
-  footerOptions.innerHTML = `<label>插入到<select id="multi-merge"><option value="append">现有书签之后</option><option value="replace">替换所有书签</option><option value="before">所选书签之前</option><option value="after">所选书签之后</option><option value="child">所选书签内（首个子项）</option></select></label><label class="check" title="同一父级下、标题和页码都相同的匹配只保留一个（含现有书签）"><input id="multi-dedupe" type="checkbox" checked>跳过重复</label>`;
+  footerOptions.innerHTML = `<label>插入到<select id="multi-merge"><option value="append">现有书签之后</option><option value="prepend">现有书签之前</option><option value="replace">替换所有书签</option><option value="before">所选书签之前</option><option value="after">所选书签之后</option><option value="child">所选书签内（首个子项）</option></select></label><label class="check" title="同一父级下、标题和页码都相同的匹配只保留一个（含现有书签）"><input id="multi-dedupe" type="checkbox" checked>跳过重复</label>`;
   $("#modal-footer").prepend(footerOptions);
   $("#multi-cancel-task").hidden = true;
   $("#multi-target-close").onclick = () => {
+    targetRenderSeq++;
+    targetRenderTask?.cancel();
     $("#multi-target-wrap").hidden = true;
     $("#multi-target-preview").hidden = true;
     $("#multi-origin-detail")?.remove();
@@ -3592,14 +3609,19 @@ function multiGenerateDialog() {
     if (!box) return;
     const r = rules[activeRule];
     if (!r?.enabled) { box.hidden = true; return; }
-    const hit = generated?.find((n) => n.origin?.rule === r.name);
+    const hit = generated?.find((n) => n.origin?.ruleIndex === activeRule);
     if (!hit) { box.hidden = true; return; }
     box.hidden = false;
-    const groups = (hit.origin?.groups || []).slice(1, 5);
+    const groups = (hit.origin?.groups || []).slice(0, 4);
     box.innerHTML = `<span class="rg-sample-badge">命中示例 · p.${hit.target.page}</span><span class="rg-sample-title" translate="no">${esc(hit.title)}</span>${groups.length ? `<span class="rg-sample-groups" translate="no">${groups.map((g, idx) => `<code>$${idx + 1}=${esc(String(g ?? "").slice(0, 24))}</code>`).join("")}</span>` : ""}`;
   };
   const drawNav = () => {
     nav.replaceChildren();
+    const hits = new Map();
+    for (const n of generated || []) {
+      const index = n.origin?.ruleIndex;
+      hits.set(index, (hits.get(index) || 0) + 1);
+    }
     rules.forEach((r, i) => {
       const b = document.createElement("button");
       b.type = "button";
@@ -3608,7 +3630,7 @@ function multiGenerateDialog() {
       b.dataset.level = Math.min(i + 1, 6);
       b.dataset.enabled = String(!!r.enabled);
       b.setAttribute("aria-current", String(i === activeRule));
-      const count = generated?.filter((n) => n.origin?.rule === r.name).length;
+      const count = generated ? hits.get(i) || 0 : null;
       b.innerHTML = `<span class="rg-dot" aria-hidden="true"></span><span class="rg-name" translate="no"></span><span class="rg-count"></span><code class="rg-pattern" translate="no"></code>`;
       b.querySelector(".rg-name").textContent = r.name || t("未命名规则");
       b.querySelector(".rg-count").textContent = !r.enabled ? "已停用" : count == null ? "" : String(count);
@@ -3658,6 +3680,7 @@ function multiGenerateDialog() {
     generated = null;
     $("#multi-apply").disabled = true;
     $("#multi-summary").textContent = "预览待更新 · 正在编辑规则";
+    if (!$("#multi-target-wrap").hidden) $("#multi-target-close").click();
     $("#multi-preview").classList.add("stale-preview");
   };
   const render = () => {
@@ -3667,14 +3690,16 @@ function multiGenerateDialog() {
       .map(
         (r, i) =>
           `<div class="rule-card" data-rule="${i}" data-level="${Math.min(i + 1, 6)}"><div class="rule-toolbar"><input class="rg-level" data-field="level" type="number" min="1" value="${r.level}" readonly aria-label="层级" tabindex="-1"><input data-field="name" value="${esc(r.name)}" aria-label="层级名称"><label class="check rg-switch"><input data-field="enabled" type="checkbox" ${r.enabled ? "checked" : ""}>启用</label><span class="rule-actions"><button type="button" data-duplicate title="复制此层级" aria-label="复制此层级">${icon("copy")}</button><button type="button" data-move="-1" title="上移一级" aria-label="上移">${icon("up")}</button><button type="button" data-move="1" title="下移一级" aria-label="下移">${icon("down")}</button><button type="button" data-delete class="danger" title="删除此层级" aria-label="删除此层级">${icon("trash")}</button></span></div>
-<section class="rg-section"><h4>匹配哪些行</h4><input data-field="pattern" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off" aria-label="正则表达式" placeholder="正则表达式，例如 ^第.+章"><small class="rule-pattern-error" role="status"></small><div class="pattern-chips" role="group" aria-label="常用模式">${PATTERN_CHIPS.map(([label, pattern]) => `<button type="button" translate="no" data-pattern="${esc(pattern)}" title="${esc(pattern)}">${label}</button>`).join("")}</div><div class="rg-live-sample" hidden></div></section>
-<section class="rg-section"><h4>书签标题</h4><div class="form-grid"><label>标题取自<select data-field="titleMode"><option value="template" ${!r.titleMode || r.titleMode === "template" ? "selected" : ""}>模板</option><option value="line" ${r.titleMode === "line" ? "selected" : ""}>整行文字</option><option value="match" ${r.titleMode === "match" ? "selected" : ""}>匹配部分</option></select></label><label>模板<input data-field="template" value="${esc(r.template)}" spellcheck="false" title="$0 整个匹配，$1 / $2 捕获组，{page} 页码"></label></div><div class="rg-token-chips" role="group" aria-label="插入模板变量">${[["$0", "完整匹配"], ["$1", "第 1 组"], ["$2", "第 2 组"], ["{page}", "页码"]].map(([tok, tip]) => `<button type="button" data-token="${tok}" title="插入 ${tip}">${tok}</button>`).join("")}</div><label class="check"><input data-field="requireGroups" type="checkbox" ${r.requireGroups !== false ? "checked" : ""}>模板用到的捕获组为空时跳过</label></section>
-<section class="rg-section"><h4>跳转位置</h4><div class="form-grid"><label>标题上方留白<span class="rg-input-unit"><input data-field="offset" type="number" step="any" value="${Number.isFinite(Number(r.offset)) ? Number(r.offset) : 16}"><span class="rg-unit">${unitLabel()}</span></span></label><label>定位到捕获组<input data-field="targetGroup" type="number" min="0" value="${Math.max(0, Math.floor(Number(r.targetGroup) || 0))}" title="0 表示匹配开头"></label></div></section>
+<section class="rg-section"><h4>匹配哪些行</h4><input data-field="pattern" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off" aria-label="正则表达式" placeholder="正则表达式，例如 ^第.+章"><small class="rule-pattern-error" role="status"></small><div class="pattern-chips" role="group" aria-label="常用模式">${chips.map(([label, pattern]) => `<button type="button" translate="no" data-pattern="${esc(pattern)}" title="${esc(pattern)}">${label}</button>`).join("")}</div>${sourceFields(r, esc)}<div class="rg-live-sample" hidden></div></section>
+<section class="rg-section"><h4>书签标题</h4><div class="form-grid"><label>标题取自<select data-field="titleMode"><option value="template" ${!r.titleMode || r.titleMode === "template" ? "selected" : ""}>模板</option><option value="line" ${r.titleMode === "line" ? "selected" : ""}>整行文字</option><option value="match" ${r.titleMode === "match" ? "selected" : ""}>匹配部分</option></select></label><label>模板<input data-field="template" value="${esc(r.template)}" spellcheck="false" title="$0 整个匹配，$1 / $2 捕获组，{page} 页码"></label></div><div class="rg-token-chips" role="group" aria-label="插入模板变量">${[["$0", "完整匹配"], ["$1", "第 1 组"], ["$2", "第 2 组"], ["{page}", "页码"]].map(([tok, tip]) => `<button type="button" data-token="${tok}" title="插入 ${tip}">${tok}</button>`).join("")}</div><label class="check"><input data-field="requireGroups" type="checkbox" ${r.requireGroups !== false ? "checked" : ""}>模板用到的捕获组为空时跳过</label>${formatFields(r, esc)}</section>
+<section class="rg-section"><h4>跳转位置</h4><div class="form-grid"><label>标题上方留白<span class="rg-input-unit"><input data-field="offset" type="number" step="any" value="${Number((Number.isFinite(Number(r.offset)) ? Number(r.offset) : 16).toFixed(unitLabel() === "mm" ? 2 : 3))}"><span class="rg-unit">${unitLabel()}</span></span></label><label>定位到捕获组<input data-field="targetGroup" type="number" min="0" value="${Math.max(0, Math.floor(Number(r.targetGroup) || 0))}" title="0 表示匹配开头"></label></div>${viewFields(r)}</section>
 <section class="rg-section"><h4>书签样式</h4><div class="property-row rg-style"><label class="rg-toggle" title="粗体"><input data-field="bold" type="checkbox" ${r.bold ? "checked" : ""}><b>B</b></label><label class="rg-toggle" title="斜体"><input data-field="italic" type="checkbox" ${r.italic ? "checked" : ""}><i>I</i></label><label class="rg-color" title="颜色"><input data-field="color" type="color" value="${/^#[0-9a-f]{6}$/i.test(r.color || "") ? r.color : "#263449"}"></label></div></section></div>`,
       )
       .join("");
+    $("#rule-list").querySelectorAll("[data-rule]").forEach((card, i) => syncStyleFields(card, rules[i]));
     activeRule = Math.max(0, Math.min(activeRule, rules.length - 1));
     drawNav();
+    if (!restoringDraft) schedulePreview();
   };
   $("#rule-list").oninput = (e) => {
     const card = e.target.closest("[data-rule]"),
@@ -3686,10 +3711,17 @@ function multiGenerateDialog() {
         : e.target.type === "number"
           ? Number(e.target.value)
           : e.target.value;
+    const current = rules[+card.dataset.rule];
+    if (f === "matchColor") {
+      current.matchInk = true;
+      card.querySelector('[data-field="matchInk"]').checked = true;
+    }
+    if (f === "joinHyphens" && current.joinHyphens) $("#multi-join").checked = true;
+    syncStyleFields(card, current);
     if (!composingRule) {
       const note = card.querySelector(".rule-pattern-error");
       try {
-        new RegExp(rules[+card.dataset.rule].pattern);
+        new RegExp(current.pattern, current.ignoreCase ? "iu" : "u");
         note.textContent = "";
       } catch (err) {
         note.textContent = "正则尚未完整：" + err.message;
@@ -3717,6 +3749,29 @@ function multiGenerateDialog() {
     const card = e.target.closest("[data-rule]");
     if (!card) return;
     const i = +card.dataset.rule;
+    if (e.target.closest("[data-get-styles]")) {
+      void pickHeadingStyle(card, async () => {
+        const [runs, page] = await Promise.all([stylePages([S.page]), S.pdf.getPage(S.page)]);
+        return { runs, scale: page.userUnit || 1 };
+      }, esc);
+      return;
+    }
+    if (e.target.closest("[data-hide-styles]")) {
+      card.querySelector(".rg-sample-picker").hidden = true;
+      card.querySelector("[data-get-styles]").focus();
+      return;
+    }
+    const sample = e.target.closest("[data-sample]");
+    if (sample || e.target.closest("[data-clear-styles]")) {
+      rememberRules();
+      Object.assign(rules[i], stylePatch(card, sample));
+      render();
+      const current = $("#rule-list").querySelector(`[data-rule="${i}"]`);
+      current.querySelector(".rg-match-style").open = !!sample;
+      current.querySelector(".rg-match-style summary").focus({preventScroll:true});
+      current.querySelector(".rg-match-style").scrollIntoView({block:"nearest"});
+      return;
+    }
     const chip = e.target.closest("[data-pattern]"),
       tok = e.target.closest("[data-token]"),
       move = e.target.closest("[data-move]");
@@ -3736,7 +3791,7 @@ function multiGenerateDialog() {
     } else if (e.target.closest("[data-duplicate]")) {
       rememberRules();
       const copy = clone(rules[i]);
-      copy.name = (copy.name || `第 ${i + 1} 层`) + " 副本";
+      copy.name = (copy.name || t("第 {0} 层", [i + 1])) + " " + t("副本");
       rules.splice(i + 1, 0, copy);
       activeRule = i + 1;
       render();
@@ -3759,9 +3814,9 @@ function multiGenerateDialog() {
     rules.push({
       ...clone(defaultRules[0]),
       offset: fromPoints(defaultRules[0].offset, $("#multi-unit").value),
-      name: `第 ${rules.length + 1} 层`,
+      name: t("第 {0} 层", [rules.length + 1]),
       level: rules.length + 1,
-      pattern: "^标题",
+      pattern: english ? "^Heading" : "^标题",
       template: "$0",
     });
     activeRule = rules.length - 1;
@@ -3772,18 +3827,18 @@ function multiGenerateDialog() {
     rules = [
       {
         ...clone(defaultRules[0]),
-        name: "章",
+        name: t("章"),
         level: 1,
-        pattern: "^第[一二三四五六七八九十百0-9]+章.+",
+        pattern: english ? EN_HEADING_PATTERNS[0][1] : "^第[一二三四五六七八九十百0-9]+章.+",
         template: "$0",
         offset: fromPoints(16, $("#multi-unit").value),
         enabled: true,
       },
       {
         ...clone(defaultRules[0]),
-        name: "节",
+        name: t("节"),
         level: 2,
-        pattern: "^第[一二三四五六七八九十百0-9]+节.+",
+        pattern: english ? EN_HEADING_PATTERNS[1][1] : "^第[一二三四五六七八九十百0-9]+节.+",
         template: "$0",
         offset: fromPoints(16, $("#multi-unit").value),
         enabled: true,
@@ -3797,6 +3852,8 @@ function multiGenerateDialog() {
     orphan: $("#multi-orphan").value,
     source: $("#multi-source").value,
     joinLines: $("#multi-join").checked,
+    skipConsecutive: $("#multi-consecutive").checked,
+    ignoreTitles: $("#multi-omit").value,
     visualRows: !$("#multi-columns").checked,
     gapFactor: +$("#multi-gap").value,
     lineMode: $("#multi-line-mode").value,
@@ -3821,6 +3878,8 @@ function multiGenerateDialog() {
     $("#multi-orphan").value = v.orphan || "skip";
     $("#multi-source").value = v.source || "auto";
     $("#multi-join").checked = !!v.joinLines;
+    $("#multi-consecutive").checked = !!v.skipConsecutive;
+    $("#multi-omit").value = v.ignoreTitles || "";
     $("#multi-columns").checked = v.visualRows === false;
     $("#multi-gap").value = v.gapFactor || 2;
     $("#multi-line-mode").value = v.lineMode || "auto";
@@ -3868,9 +3927,26 @@ function multiGenerateDialog() {
   // Text lines depend only on the page and extraction options, never on the rules, so
   // editing a pattern re-runs matching without re-reading page text.
   const lineCache = new Map();
+  const runCache = new Map();
+  async function stylePages(pages) {
+    const first = pages[0];
+    if (!runCache.has(first)) {
+      const missing = pages.filter(p => !runCache.has(p));
+      const task = nativeRequest({ command: "heading-styles", bytes: sourceDocument, pages: missing });
+      for (const page of missing) runCache.set(page, task);
+      task.catch(() => {
+        for (const page of missing) if (runCache.get(page) === task) runCache.delete(page);
+      });
+      while (runCache.size > 64) runCache.delete(runCache.keys().next().value);
+    }
+    const result = await runCache.get(first);
+    if (!Array.isArray(result.pages?.[first])) throw Error("无法读取标题样式");
+    return result.pages[first];
+  }
+  const needsStyles = c => c.source !== "ocr" && c.rules.some(r => r.enabled && usesHeadingStyle(r));
   let lineCacheOCR = S.ocr;
   const extractionKey = (c) =>
-    JSON.stringify([c.source, c.right, c.left, c.visualRows, c.gapFactor, c.lineMode, c.lineTolerance, c.joinLines]);
+    JSON.stringify([c.source, c.right, c.left, c.visualRows, c.gapFactor, c.lineMode, c.lineTolerance, c.joinLines, needsStyles(c)]);
   const cachedPages = (pages, key) =>
     S.ocr === lineCacheOCR && pages.every((p) => lineCache.has(p + "|" + surface.rotation(p) + "|" + key));
   // Preview the whole chosen range automatically when that is cheap; otherwise the current page.
@@ -3882,21 +3958,24 @@ function multiGenerateDialog() {
     const whole = pages.length > 0 && (pages.length <= 150 || cachedPages(pages, extractionKey(config())));
     return run(!whole);
   };
+  const schedulePreview = () => {
+    clearTimeout(autoTimer);
+    pendingPreview = true;
+    if (!composingRule)
+      autoTimer = setTimeout(() => {
+        if (!cancelled && !running) {
+          pendingPreview = false;
+          guarded(autoPreview);
+        }
+      }, 350);
+  };
   const inputListener = (e) => {
     if (
-      !e.target.closest("#multi-preview,#multi-results-nav") &&
+      !e.target.closest("#multi-preview,#multi-results-nav,.rg-sample-picker") &&
       e.target.id !== "multi-merge"
     ) {
       invalidate();
-      clearTimeout(autoTimer);
-      pendingPreview = true;
-      if (!composingRule)
-        autoTimer = setTimeout(() => {
-          if (!cancelled && !running) {
-            pendingPreview = false;
-            guarded(autoPreview);
-          }
-        }, 350);
+      schedulePreview();
     }
   };
   const compositionStart = () => {
@@ -3925,6 +4004,12 @@ function multiGenerateDialog() {
     $("#multi-prev-results").hidden = $("#multi-next-results").hidden = total <= 1;
     $("#multi-prev-results").disabled = !previewPage;
     $("#multi-next-results").disabled = previewPage >= total - 1;
+    if (!matches.length) {
+      $("#multi-preview").innerHTML = query
+        ? '<div class="rg-empty">没有符合筛选条件的书签</div>'
+        : '<div class="rg-empty"><p>选择一个标题样例，按字体、字号和颜色查找相似标题。</p><button type="button" data-empty-sample>从当前页取样</button></div>';
+      return;
+    }
     $("#multi-preview").innerHTML = matches
       .slice(previewPage * 100, (previewPage + 1) * 100)
       .map(({ n, i }) => {
@@ -3947,6 +4032,10 @@ function multiGenerateDialog() {
   };
   let targetRenderTask = null, targetRenderSeq = 0;
   $("#multi-preview").onclick = (e) => {
+    if (e.target.closest("[data-empty-sample]")) {
+      $("#rule-list .rule-card:not([hidden]) [data-get-styles]")?.click();
+      return;
+    }
     const el = e.target.closest("[data-preview]");
     if (!el) return;
     $("#multi-preview .preview-item.active")?.classList.remove("active");
@@ -3962,10 +4051,7 @@ function multiGenerateDialog() {
           scale: 1.2,
           rotation: surface.rotation(n.target.page),
         }),
-        point = vp.convertToViewportPoint(
-          n.target.args[0],
-          n.target.args[1],
-        ),
+        point = vp.convertToViewportPoint(...(n.origin?.anchor || n.target.args)),
         canvas = $("#multi-target-preview");
       if (!canvas) return;
       $("#multi-target-wrap").hidden = false;
@@ -4051,6 +4137,7 @@ function multiGenerateDialog() {
     const c = config(),
       dedupe = $("#multi-dedupe").checked;
     c.rules = c.rules
+      .map((r, ruleIndex) => ({ ...r, ruleIndex }))
       .filter((r) => r.enabled)
       .map((r, i) => ({ ...r, level: i + 1 }));
     if (
@@ -4067,13 +4154,14 @@ function multiGenerateDialog() {
     $("#multi-run").disabled = $("#multi-current").disabled = true;
     try {
       const lines = [],
-        key = extractionKey(c);
+        key = extractionKey(c),
+        styled = needsStyles(c);
       if (S.ocr !== lineCacheOCR) {
         lineCache.clear();
         lineCacheOCR = S.ocr;
       }
       let yielded = performance.now();
-      for (const page of pages) {
+      for (const [pos, page] of pages.entries()) {
         if (cancelled || taskCancelled || rev !== revision) return;
         const cacheKey = page + "|" + surface.rotation(page) + "|" + key;
         let pageLines = lineCache.get(cacheKey);
@@ -4082,6 +4170,7 @@ function multiGenerateDialog() {
             `正在读取第 ${page} 页文字 · 已得 ${lines.length} 行`;
           pageLines = await extractLines(S.pdf, page, surface.rotation(page), {
             ocr: S.ocr,
+            styledRuns: styled ? await stylePages(pages.slice(pos, pos + 8)) : null,
             source: c.source,
             right: c.right,
             left: c.left,
@@ -4094,7 +4183,10 @@ function multiGenerateDialog() {
           if (lineCache.size > 4000) lineCache.delete(lineCache.keys().next().value);
           lineCache.set(cacheKey, pageLines);
         }
-        for (const line of pageLines) lines.push(line);
+        for (const line of pageLines) {
+          line.label = S.labels?.[page - 1] || String(page);
+          lines.push(line);
+        }
         if (lines.length > 500000) throw Error("文字行过多，请缩小范围");
         // Yield to input every ~30 ms instead of after every page.
         if (performance.now() - yielded > 30) {
@@ -4129,9 +4221,10 @@ function multiGenerateDialog() {
         (!generated.length && result.ignored ? `<span>${esc(`${result.ignored} 行未匹配，展开下方“未生成的行与原因”查看`)}</span>` : "");
       $("#multi-results-nav").hidden = !generated.length;
       drawResults();
-      const diagCount = result.diagnostics?.length || 0;
+      const omitted = result.diagnostics.filter(d => !d.title);
+      const diagCount = omitted.length;
       $("#multi-diag-count").textContent = diagCount ? `${diagCount}` : "";
-      $("#multi-diagnostics").innerHTML = result.diagnostics
+      $("#multi-diagnostics").innerHTML = omitted
         .slice(0, 3000)
         .map(
           (d) =>
@@ -4170,6 +4263,8 @@ function multiGenerateDialog() {
   modalCleanup = () => {
     disposePicker();
     cancelled = true;
+    targetRenderSeq++;
+    targetRenderTask?.cancel();
     clearTimeout(autoTimer);
     cancelWorker?.();
     w?.terminate();
@@ -4202,10 +4297,15 @@ function multiGenerateDialog() {
     $("#multi-unit").value,
     $("#multi-unit").value,
   );
+  let previousUnit = unitLabel();
   $("#multi-unit").addEventListener("change", () => {
     document
       .querySelectorAll('[data-field="offset"]')
-      .forEach((e, i) => (rules[i].offset = Number(e.value)));
+      .forEach((e, i) => {
+        rules[i].offset = fromPoints(toPoints(rules[i].offset, previousUnit), unitLabel());
+        e.value = Number(rules[i].offset.toFixed(unitLabel() === "mm" ? 2 : 3));
+      });
+    previousUnit = unitLabel();
     for (const el of document.querySelectorAll("#rule-list .rg-unit")) el.textContent = unitLabel();
     invalidate();
   });

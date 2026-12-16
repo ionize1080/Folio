@@ -215,6 +215,7 @@ class NativeBridge {
         "fit-ink",
         "ocr",
         "layout",
+        "heading-styles",
         "flow-background",
         "font-catalog",
         "font-select",

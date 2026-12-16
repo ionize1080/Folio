@@ -149,14 +149,16 @@
     "src/changes.mjs",
     "src/flow-ui.mjs",
     "src/font-label.mjs",
-    "src/index.html"
+    "src/index.html",
+    "src/heading-controls.mjs"
   ],
   "斜体": [
     "src/app.mjs",
     "src/changes.mjs",
     "src/flow-ui.mjs",
     "src/font-label.mjs",
-    "src/index.html"
+    "src/index.html",
+    "src/heading-controls.mjs"
   ],
   "颜色": [
     "src/app.mjs",
@@ -306,7 +308,8 @@
   ],
   "替换为": [
     "src/app.mjs",
-    "src/bookmark-split-ui.mjs"
+    "src/bookmark-split-ui.mjs",
+    "src/heading-controls.mjs"
   ],
   "区分大小写": [
     "src/app.mjs",
@@ -319,10 +322,12 @@
     "src/app.mjs"
   ],
   "前缀": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/heading-controls.mjs"
   ],
   "后缀": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/heading-controls.mjs"
   ],
   "编号模板": [
     "src/app.mjs"
@@ -1413,7 +1418,8 @@
     "src/app.mjs",
     "src/large-workspace.mjs",
     "src/shortcuts.mjs",
-    "src/index.html"
+    "src/index.html",
+    "src/heading-controls.mjs"
   ],
   "适合页面": [
     "src/app.mjs",
@@ -2544,7 +2550,8 @@
   ],
   "文字颜色": [
     "src/flow-ui.mjs",
-    "src/object-selection-ui.mjs"
+    "src/object-selection-ui.mjs",
+    "src/heading-controls.mjs"
   ],
   "对齐": [
     "src/flow-ui.mjs"
@@ -4026,7 +4033,8 @@
   ],
   "字号（pt）": [
     "src/native-ui.mjs",
-    "src/object-selection-ui.mjs"
+    "src/object-selection-ui.mjs",
+    "src/heading-controls.mjs"
   ],
   "使用内置字体，保留未修改内容。复杂文字组保持只读。": [
     "src/native-ui.mjs"
@@ -5174,7 +5182,8 @@
     "flow-validation.cjs"
   ],
   "文字颜色无效": [
-    "flow-validation.cjs"
+    "flow-validation.cjs",
+    "src/heading-rules.mjs"
   ],
   "字体无效": [
     "flow-validation.cjs"
@@ -7019,10 +7028,12 @@
     "src/document-utilities-ui.mjs"
   ],
   "是": [
-    "src/document-utilities-ui.mjs"
+    "src/document-utilities-ui.mjs",
+    "src/heading-controls.mjs"
   ],
   "否": [
-    "src/document-utilities-ui.mjs"
+    "src/document-utilities-ui.mjs",
+    "src/heading-controls.mjs"
   ],
   "常用": [
     "src/ribbon.mjs"
@@ -7116,5 +7127,168 @@
   ],
   "点击“添加文字”创建文本框": [
     "src/flow-ui.mjs"
+  ],
+  "不限": [
+    "src/heading-controls.mjs"
+  ],
+  "忽略大小写": [
+    "src/heading-controls.mjs"
+  ],
+  "从当前页取样": [
+    "src/heading-controls.mjs"
+  ],
+  "字体与颜色": [
+    "src/heading-controls.mjs"
+  ],
+  "保留当前正则表达式": [
+    "src/heading-controls.mjs"
+  ],
+  "收起样例": [
+    "src/heading-controls.mjs"
+  ],
+  "当前页样式": [
+    "src/heading-controls.mjs"
+  ],
+  "字体名称": [
+    "src/heading-controls.mjs"
+  ],
+  "不限，可用分号分隔多个字体": [
+    "src/heading-controls.mjs"
+  ],
+  "字号容差（±pt）": [
+    "src/heading-controls.mjs"
+  ],
+  "匹配的文字颜色": [
+    "src/heading-controls.mjs"
+  ],
+  "匹配范围": [
+    "src/heading-controls.mjs"
+  ],
+  "开头片段": [
+    "src/heading-controls.mjs"
+  ],
+  "任一片段": [
+    "src/heading-controls.mjs"
+  ],
+  "全部片段": [
+    "src/heading-controls.mjs"
+  ],
+  "样式取自 PDF 文字层": [
+    "src/heading-controls.mjs"
+  ],
+  "清除样式条件": [
+    "src/heading-controls.mjs"
+  ],
+  "整理标题与替换文字": [
+    "src/heading-controls.mjs"
+  ],
+  "去掉开头的章节编号": [
+    "src/heading-controls.mjs"
+  ],
+  "连接跨行断词并去掉连字符": [
+    "src/heading-controls.mjs"
+  ],
+  "保留连续空格": [
+    "src/heading-controls.mjs"
+  ],
+  "查找文字": [
+    "src/heading-controls.mjs"
+  ],
+  "用正则表达式替换": [
+    "src/heading-controls.mjs"
+  ],
+  "大小写": [
+    "src/heading-controls.mjs"
+  ],
+  "保持原样": [
+    "src/heading-controls.mjs"
+  ],
+  "全部大写": [
+    "src/heading-controls.mjs"
+  ],
+  "全部小写": [
+    "src/heading-controls.mjs"
+  ],
+  "每词首字母大写": [
+    "src/heading-controls.mjs"
+  ],
+  "首字母大写": [
+    "src/heading-controls.mjs"
+  ],
+  "保留的拼写": [
+    "src/heading-controls.mjs",
+    "src/app.mjs"
+  ],
+  "{n} 同级序号 · {page} 物理页码 · {label} 页码标签": [
+    "src/heading-controls.mjs"
+  ],
+  "标题字数上限": [
+    "src/heading-controls.mjs"
+  ],
+  "打开时的缩放": [
+    "src/heading-controls.mjs"
+  ],
+  "保持当前缩放": [
+    "src/heading-controls.mjs"
+  ],
+  "适合整页": [
+    "src/heading-controls.mjs"
+  ],
+  "指定比例": [
+    "src/heading-controls.mjs"
+  ],
+  "缩放比例（%）": [
+    "src/heading-controls.mjs"
+  ],
+  "展开子书签": [
+    "src/heading-controls.mjs"
+  ],
+  "正在读取当前页样式…": [
+    "src/heading-controls.mjs"
+  ],
+  "当前页没有可取样的 PDF 文字": [
+    "src/heading-controls.mjs"
+  ],
+  "跨页跳过连续重复的同级标题": [
+    "src/app.mjs"
+  ],
+  "排除的标题": [
+    "src/app.mjs"
+  ],
+  "每行一个完整标题，忽略大小写和空白": [
+    "src/app.mjs"
+  ],
+  "现有书签之前": [
+    "src/app.mjs"
+  ],
+  "没有符合筛选条件的书签": [
+    "src/app.mjs"
+  ],
+  "选择一个标题样例，按字体、字号和颜色查找相似标题。": [
+    "src/app.mjs"
+  ],
+  "无法读取标题样式": [
+    "src/app.mjs"
+  ],
+  "字号或字号容差无效": [
+    "src/heading-rules.mjs"
+  ],
+  "标题字数上限无效": [
+    "src/heading-rules.mjs"
+  ],
+  "标题样式不匹配": [
+    "src/heading-rules.mjs"
+  ],
+  "已排除的标题": [
+    "src/heading-rules.mjs"
+  ],
+  "标题为空": [
+    "src/heading-rules.mjs"
+  ],
+  "连续重复标题": [
+    "src/heading-rules.mjs"
+  ],
+  "同页重复标题": [
+    "src/heading-rules.mjs"
   ]
 }

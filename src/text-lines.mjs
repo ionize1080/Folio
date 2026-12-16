@@ -1,6 +1,19 @@
 import { groupRows, columnCuts, appendLine } from "./line-geometry.mjs";
 import { ocrPage } from "./ocr-data.mjs";
 import { normalizeTitle } from "./bookmark-tools.mjs";
+
+// Resolve line adjacency in the writing direction, then map segments back
+// to the view for the preview and to PDF coordinates for the destination.
+function alongBaseline(f) {
+  const { left, top, right, bottom, angle } = f;
+  const project = (l, t, r, b) => ({
+    left: l, right: r, top: t, bottom: b, baseline: b, angle, original: f,
+  });
+  if (angle === 90) return project(top, -right, bottom, -left);
+  if (angle === -90) return project(-bottom, left, -top, right);
+  if (Math.abs(angle) === 180) return project(-right, -bottom, -left, -top);
+  return f;
+}
 // Geometry-aware extraction shared by generation and target calibration.
 export async function extractLines(
   pdf,
@@ -16,6 +29,7 @@ export async function extractLines(
     gapFactor = 2,
     lineMode = "auto",
     lineTolerance = 0.4,
+    styledRuns = null,
   } = {},
 ) {
   const p = await pdf.getPage(page),
@@ -37,7 +51,7 @@ export async function extractLines(
       };
     });
   } else {
-    const t = await p.getTextContent();
+    const t = styledRuns ? { items: styledRuns } : await p.getTextContent();
     fragments = t.items
       .filter((i) => i.str?.trim())
       .map((i) => {
@@ -61,6 +75,8 @@ export async function extractLines(
           next = vp.convertToViewportPoint(tr[4] + dx, tr[5] + dy);
         return {
           text: i.str,
+          size: h * (p.userUnit || 1),
+          ...(styledRuns ? { font: i.font, color: i.color, bold: i.bold, italic: i.italic, vertical: i.vertical } : {}),
           left: Math.min(...pts.map((p) => p[0])),
           right: Math.max(...pts.map((p) => p[0])),
           top: Math.min(...pts.map((p) => p[1])),
@@ -130,12 +146,14 @@ export async function extractLines(
     seen.set(key, bucket);
     unique.push(f);
   }
-  const rows = groupRows(unique, { mode: lineMode, tolerance: lineTolerance });
-  const cuts = columnCuts(unique, vp.width);
+  const projected = unique.map(alongBaseline).sort((a, b) => a.top - b.top || a.left - b.left);
+  const rows = groupRows(projected, { mode: lineMode, tolerance: lineTolerance });
+  const cuts = columnCuts(projected.filter(f => !f.original), vp.width);
   const lines = [];
-  const emit = (group) => {
+  const emit = (ordered) => {
+    const group = ordered.map(f => f.original || f);
     const f = group[0],
-      x = f.left,
+      x = Math.min(...group.map(f => f.left)),
       y = Math.min(...group.map((f) => f.top)),
       q = vp.convertToPdfPoint(x, y),
       up = vp.convertToPdfPoint(x, y - 1);
@@ -143,19 +161,19 @@ export async function extractLines(
     const segments = [];
     for (let i = 0; i < group.length; i++) {
       const fragment = group[i],
-        prev = group[i - 1],
-        gap = prev ? fragment.left - prev.right : 0;
+        prev = ordered[i - 1],
+        gap = prev ? ordered[i].left - prev.right : 0,
+        extent = ordered[i].bottom - ordered[i].top;
       const threshold = Math.max(
         24,
-        (fragment.bottom - fragment.top) *
-          Math.max(0.5, Number(gapFactor) || 2),
+        extent * Math.max(0.5, Number(gapFactor) || 2),
       );
       const sep =
         !i || /\s$/u.test(text) || /^\s/u.test(fragment.text)
           ? ""
           : gap > threshold
             ? "  "
-            : gap > Math.max(1, (fragment.bottom - fragment.top) * 0.18)
+            : gap > Math.max(1, extent * 0.18)
               ? " "
               : "";
       text += sep;
@@ -192,7 +210,7 @@ export async function extractLines(
         !visualRows &&
         prev &&
         (f.left - prev.right > Math.max(24, (f.bottom - f.top) * 2) ||
-          cuts.some((c) => prev.right < c && f.left > c))
+          (!f.original && cuts.some((c) => prev.right < c && f.left > c)))
       ) {
         emit(group);
         group = [];
@@ -202,11 +220,13 @@ export async function extractLines(
     if (group.length) emit(group);
   }
   lines.sort((a, b) => a.top - b.top || a.left - b.left);
+  const vertical = lines.length > 0 && lines.every(l => l.segments[0].vertical && l.segments[0].angle === 90);
+  if (vertical) lines.sort((a,b) => b.right - a.right || a.top - b.top);
   // Split two clearly separated columns, read each from top to bottom.
   const middle = vp.width / 2,
     left = lines.filter((l) => l.right < middle + 8),
     rightCol = lines.filter((l) => l.left > middle - 8);
-  if (!visualRows && left.length >= 3 && rightCol.length >= 3) {
+  if (!vertical && !visualRows && left.length >= 3 && rightCol.length >= 3) {
     const wide = lines.filter(
       (l) => !left.includes(l) && !rightCol.includes(l),
     );
@@ -230,9 +250,10 @@ export async function extractLines(
       let j = i;
       while (j + 1 < lines.length && j - i < 2) {
         const n = lines[j + 1],
-          h = l.bottom - l.top;
+          h = lines[j].bottom - lines[j].top;
         if (
           Math.abs(n.left - l.left) > 12 ||
+          (styledRuns && Math.abs(n.bottom - n.top - h) > Math.max(0.5, h * 0.15)) ||
           n.top - l.bottom > Math.max(8, h * 0.7) ||
           n.top < l.top
         )

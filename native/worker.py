@@ -419,6 +419,9 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _p
  if args.get('command')=='layout':
   from story import analyze
   return analyze(Path(args['input']),args.get('page',1))
+ if args.get('command')=='heading-styles':
+  from heading_styles import collect
+  return collect(args)
  if args.get('command')=='document-utilities':
   from document_utilities import process
   return process(args)

@@ -108,6 +108,7 @@ export function appendLine(a, b) {
   return {
     ...a,
     text: a.text + " " + b.text,
+    breaks: [...(a.breaks || []), shift - 1, ...(b.breaks || []).map(i => i + shift)],
     bottom: Math.max(a.bottom, b.bottom),
     right: Math.max(a.right, b.right),
     segments: [

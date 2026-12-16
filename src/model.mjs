@@ -1,5 +1,6 @@
 import { EditAssets } from "./edit-assets.mjs";
 import { parsePageLabel } from "./page-labels.mjs";
+import { caseFormatter } from "./title-case.mjs";
 // Flat preorder outline model. Parent references avoid recursive traversal limits.
 export const MODES = {
   XYZ: 3,
@@ -139,6 +140,7 @@ export function move(nodes, ids, targetId, where) {
 }
 export function applyBatch(nodes, ids, rule, pageCount) {
   const out = clone(nodes);
+  const changeCase = rule.op === "case" && caseFormatter(rule.caseMode, rule.exceptions);
   let re;
   if (rule.op === "replace")
     re = new RegExp(rule.find, rule.caseSensitive ? "gu" : "giu");
@@ -178,20 +180,7 @@ export function applyBatch(nodes, ids, rule, pageCount) {
         n.title = n.title.trim().replace(/\s+/g, " ");
         break;
       case "case": {
-        const modes = {
-          upper: (s) => s.toUpperCase(),
-          lower: (s) => s.toLowerCase(),
-          title: (s) =>
-            s
-              .toLowerCase()
-              .replace(/\p{L}[\p{L}\p{M}\p{N}'’]*/gu, (word) =>
-                word.replace(/^\p{L}/u, (c) => c.toUpperCase()),
-              ),
-          sentence: (s) =>
-            s.toLowerCase().replace(/\p{L}/u, (c) => c.toUpperCase()),
-        };
-        if (!Object.hasOwn(modes, rule.caseMode)) throw Error("大小写模式无效");
-        n.title = modes[rule.caseMode](n.title);
+        n.title = changeCase(n.title);
         break;
       }
       case "zoom": {

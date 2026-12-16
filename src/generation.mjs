@@ -1,5 +1,6 @@
 import { normalizeTitle, duplicatePlan } from "./bookmark-tools.mjs";
 import { makeNode, validate, clone } from "./model.mjs";
+import { prepareHeadingRule, headingTarget } from "./heading-rules.mjs";
 export function pageRange(text, count, parity = "all") {
   const pages = new Set();
   for (const part of text.split(/[,，]/)) {
@@ -69,6 +70,8 @@ export function generateRules({
   footer = 0,
   unit = "pt",
   dedupe = true,
+  skipConsecutive = false,
+  ignoreTitles = "",
   conflict = "first",
   orphan = "skip",
 }) {
@@ -76,17 +79,19 @@ export function generateRules({
     throw Error("请至少添加一个层级（资源上限 10,000 条规则）");
   const active = rules
     .filter((r) => r.enabled)
-    .map((r, activeIndex) => {
+    .map((r) => {
       if (!Number.isInteger(+r.level) || r.level < 1 || r.level > 10000)
         throw Error("层级必须为正整数（上限 10,000）");
       if (!Number.isFinite(+r.offset) || Math.abs(+r.offset) > 1000)
         throw Error("留白超出范围");
-      return { ...r, re: new RegExp(r.pattern, "du") };
+      return prepareHeadingRule(r);
     });
   const nodes = [],
     parents = [],
     diagnostics = [],
-    seen = new Map();
+    seen = new Map(),
+    siblings = new Map(),
+    omitted = new Set(String(ignoreTitles).split(/\r?\n/).map(s => normalizeTitle(s).toLowerCase()).filter(Boolean));
   let ignored = 0,
     conflicts = 0,
     orphans = 0;
@@ -101,18 +106,26 @@ export function generateRules({
         });
       continue;
     }
-    const matches = active
-      .map((r) => ({ r, m: r.re.exec(l.text) }))
-      .filter((x) => x.m);
+    let wrongStyle = false;
+    const matches = [];
+    for (const r of active) {
+      const m = r.re.exec(l.text);
+      if (!m) continue;
+      if (r.style && !r.style(l, m)) {
+        wrongStyle = true;
+        continue;
+      }
+      matches.push({ r, m });
+    }
     if (!matches.length) {
       ignored++;
       if (diagnostics.length < 1000)
-        diagnostics.push({ page: l.page, text: l.text, reason: "未命中规则" });
+        diagnostics.push({ page: l.page, text: l.text, reason: wrongStyle ? "标题样式不匹配" : "未命中规则" });
       continue;
     }
     if (matches.length > 1) {
       conflicts++;
-      diagnostics.push({
+      if (diagnostics.length < 3000) diagnostics.push({
         page: l.page,
         text: l.text,
         reason: "多规则冲突：" + matches.map((x) => x.r.name).join(" / "),
@@ -120,10 +133,11 @@ export function generateRules({
       if (conflict === "skip") continue;
     }
     const { r, m } = matches[0];
+    const { needed } = r;
     let level = +r.level;
     if (level > 1 && !parents[level - 2]) {
       orphans++;
-      diagnostics.push({
+      if (diagnostics.length < 3000) diagnostics.push({
         page: l.page,
         text: l.text,
         reason: `缺少第 ${level - 1} 级父项（已跳过）`,
@@ -132,9 +146,6 @@ export function generateRules({
       if (orphan === "skip") continue;
       level = Math.min(level, parents.length + 1);
     }
-    const needed = [...(r.template || "$0").matchAll(/\$(\d+)/g)].map(
-      (x) => +x[1],
-    );
     const absent =
       r.titleMode !== "line" &&
       r.titleMode !== "match" &&
@@ -151,42 +162,40 @@ export function generateRules({
         });
       continue;
     }
-    let title = (
-      r.titleMode === "line"
-        ? l.text
-        : r.titleMode === "match"
-          ? m[0]
-          : (r.template || "$0")
-              .replace(/\$(\d+)/g, (_, i) => m[+i] || "")
-              .replaceAll("{page}", String(l.page))
-    )
-      .replace(/\s+/gu, " ")
-      .trim();
-    if (!title) {
+    const parent = level > 1 ? parents[level - 2] : null;
+    const ordinal = (siblings.get(parent) || 0) + 1;
+    const title = r.format(l, m, ordinal);
+    const normalized = normalizeTitle(title);
+    if (!title || omitted.has(normalized.toLowerCase())) {
       ignored++;
+      if (diagnostics.length < 3000)
+        diagnostics.push({ page: l.page, text: l.text, reason: title ? "已排除的标题" : "标题为空" });
       continue;
     }
     const targetIndex = m.indices?.[+r.targetGroup || 0]?.[0] ?? m.index ?? 0;
     const at = l.segments?.find((s) => s.end > targetIndex);
     const point = at?.point || [l.x, l.y];
-    const n = makeNode(title, l.page, level > 1 ? parents[level - 2] : null),
+    const n = makeNode(title, l.page, parent),
       offset = +r.offset * (unit === "mm" ? 72 / 25.4 : 1);
     // dx/dy is the native PDF vector pointing towards the top of the displayed page.
-    n.target.args = [
+    const anchor = [
       point[0] + (l.upX || 0) * offset,
       point[1] + (l.upY ?? 1) * offset,
-      null,
     ];
+    Object.assign(n.target, headingTarget(r, l, anchor));
     Object.assign(n, {
+      open: r.open !== false,
       bold: !!r.bold,
       italic: !!r.italic,
       color: r.color || "#263449",
     });
     n.origin = {
+      anchor,
       page: l.page,
       text: l.text,
       source: l.source || "PDF",
       rule: r.name,
+      ruleIndex: r.ruleIndex,
       groups: m.slice(1),
       segments: l.segments || [],
       titleSegments: (l.segments || []).filter((s) => {
@@ -203,16 +212,21 @@ export function generateRules({
     };
     const key = JSON.stringify([
       n.parent,
-      normalizeTitle(n.title),
+      normalized,
       n.target.page,
     ]);
-    if (dedupe && seen.has(key)) {
+    const last = nodes.at(-1);
+    const same = skipConsecutive && last && last.parent === n.parent && normalizeTitle(last.title) === normalized;
+    if (same || (dedupe && seen.has(key))) {
       ignored++;
       parents.length = level - 1;
-      parents[level - 1] = seen.get(key);
+      parents[level - 1] = same ? last.id : seen.get(key);
+      if (diagnostics.length < 3000)
+        diagnostics.push({ page: l.page, text: l.text, reason: same ? "连续重复标题" : "同页重复标题" });
       continue;
     }
     seen.set(key, n.id);
+    siblings.set(parent, ordinal);
     parents.length = level - 1;
     parents[level - 1] = n.id;
     nodes.push(n);
@@ -224,8 +238,8 @@ export function generateRules({
         groups: m.slice(1),
         title,
         level,
-        x: n.target.args[0],
-        y: n.target.args[1],
+        x: anchor[0],
+        y: anchor[1],
       });
   }
   return {
@@ -241,6 +255,7 @@ export function insertGenerated(existing, generated, where, selectedId) {
   const nodes = clone(existing),
     chunk = clone(generated),
     ref = nodes.find((n) => n.id === selectedId);
+  if (where === "prepend") return validate([...chunk, ...nodes]);
   if (!ref || where === "append") return validate([...nodes, ...chunk]);
   let at = nodes.indexOf(ref);
   if (where === "child") at++;
