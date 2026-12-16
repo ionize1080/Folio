@@ -95,6 +95,13 @@ def describe(r,obj,i,tp):
  if typ==1:
   width=C.c_float();r.FPDFPageObj_GetStrokeWidth(obj,C.byref(width));out['strokeWidth']=width.value*math.hypot(m.a,m.b)
   font=r.FPDFTextObj_GetFont(obj);flags=r.FPDFFont_GetFlags(font) if font else 0;weight=r.FPDFFont_GetWeight(font) if font else 0
+  # Source evidence for distinguishing small math subscripts and table
+  # headers from independent pinyin, including during a headless save.
+  word=out['text'].strip()
+  if font and 1<=len(word)<=4 and word.isascii() and word.isalpha():
+   name=C.create_string_buffer(256)
+   if 0<r.FPDFFont_GetBaseFontName(font,name,len(name))<=len(name):
+    out['labelFont']=name.value.decode('utf-8',errors='replace')
   out['fontBold']=weight>=600;out['fontItalic']=bool(flags & 64);out['bold']=out['fontBold'] or out['renderMode']==2
   out['syntheticItalic']=abs(m.a*m.c+m.b*m.d)>0.03*max(.00001,math.hypot(m.a,m.b)*math.hypot(m.c,m.d));out['italic']=out['fontItalic'] or out['syntheticItalic']
  if typ==2:

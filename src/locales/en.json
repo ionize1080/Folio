@@ -3794,5 +3794,8 @@
   "无法完整核对损坏文档的页面，已保留原文件": "Unable to verify all pages of the damaged document. The original was preserved.",
   "修复前后的文档信息或页面内容不一致，已保留原文件": "Document details or page contents changed during recovery. The original was preserved.",
   "修复副本必须另存到其他位置": "Choose a different location for the recovered copy.",
-  "字符待核对 · 查看": "Check inferred text"
+  "字符待核对 · 查看": "Check inferred text",
+  "确认注音位置": "Check pronunciation labels",
+  "“{0}”的注音是独立文字，无法确定新位置。可先保留注音原位，再单独编辑注音，也可以取消并调整正文。": "The pronunciation labels for “{0}” are separate text. Their new positions are unclear. Keep the labels in place to edit them separately, or cancel to adjust the paragraph.",
+  "保留注音原位": "Keep labels in place"
 }

@@ -716,7 +716,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 # Hiding the old paragraph is a display-only editor operation.
                 # This trusted flag is never read from the public edit payload.
                 if not (preview and (flow.get('model') or {}).get('text')==''):
-                    validate_ruby(page,desc,indices,flow,page_cache=page_cache)
+                    replace.extend(validate_ruby(page,desc,indices,flow,page_cache=page_cache,edits=es))
                 if sources and (flow.get('model') or {}).get('verticalSource'):
                     from vertical_text import patch_column
                     order=sorted(indices)

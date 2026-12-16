@@ -8,6 +8,29 @@ from story import layout
 from generated_cmaps import repair
 import fitz
 import worker
+from ruby_anchors import anchors
+
+def verify_label_rows():
+    body=dict(index=3,type='text',text='割',bounds=[222,642,235,655],
+              glyphs=[dict(text='割',originX=222,baseline=93.2,x=222.5,y=81.6,w=12.5,h=13)])
+    label=dict(index=4,type='text',text='k',size=9,labelFont='ABCDEF+CMMI9',bounds=[224,655.7,234,664.2])
+    var=dict(index=5,type='text',text='x',size=13,bounds=[216,659,223,669])
+    def hit(*labels):
+        return bool(anchors([body,*labels],{3},737))
+    assert not hit(label,var)
+    assert hit(dict(label,labelFont='Arial'),var)
+    assert hit(label,dict(var,bounds=[200,659,214,669]))
+    assert hit(label,dict(var,text='天'))
+    assert hit(dict(label,text='kǎ'),var)
+    row=[dict(label,index=i+4,text=t,size=10,labelFont='Header',bounds=[194+i*30,655.7,204+i*30,664.2])
+         for i,t in enumerate(['HEX','C','J','K','V'])]
+    assert not hit(*row)
+    assert hit(*row[1:]) and hit(*row[:3])
+    assert hit(dict(row[0],labelFont='Caption'),*row[1:])
+    assert hit(dict(row[0],bounds=[194,652,204,660]),*row[1:])
+    assert hit(row[0],dict(row[1],text='c'),*row[2:])
+
+verify_label_rows()
 
 d = fitz.open()
 p = d.new_page(width=400,height=220)
@@ -41,6 +64,48 @@ for text,reflow,blocked in [('春天来到了山天。',False,False),('春来到
     except ValueError as error:
         assert blocked and '注音' in str(error),str(error)
     checks.append({'text':text,'blocked':blocked,'uiNativeAgree':True})
+
+def decision(text):
+    m=edit(text,True);r=layout(m)
+    entry=dict(page=1,type='flow',sources=m['sources'],model=m,fragment=r['fragment'],ink=r['glyphs'])
+    code="""import{rubyResolution}from'./src/ruby-anchors.mjs';
+let s='';for await(const c of process.stdin)s+=c;
+const v=JSON.parse(s);console.log(JSON.stringify(rubyResolution(v.entry,v.objects,v.models.map(model=>({model})),[])));"""
+    entry['ruby']=json.loads(subprocess.check_output(['node','--input-type=module','-e',code],cwd=ROOT,
+        input=json.dumps(dict(entry=entry,objects=inspection['objects'],models=candidates)).encode()))
+    return entry
+
+def commit(entry):
+    return base64.b64decode(worker.run(dict(command='apply',bytes=base64.b64encode(raw).decode(),
+                                           edits=[entry]))['bytes'])
+
+def label_x(data):
+    with fitz.open(stream=data,filetype='pdf') as document:
+        found=document[0].search_for('lai')
+        assert len(found)==1
+        return found[0].x0
+
+following=decision('春来到了山野。')
+action=following['ruby']['labels'][0]
+assert action['action']=='follow', action
+translated=commit(following)
+assert abs(label_x(translated)-label_x(raw)-action['dx'])<.25
+assert pixels(raw,1)==pixels(translated,1)
+for bad in [dict(action,signature='stale'),dict(action,dx=2000),dict(action,base='春')]:
+    try:
+        commit({**following,'ruby':{**following['ruby'],'labels':[bad]}})
+        raise AssertionError('wrong target accepted')
+    except ValueError as error:
+        assert '注音' in str(error)
+holding=decision('春天到了山野。')
+assert holding['ruby']['labels'][0]['action']=='keep'
+assert abs(label_x(commit(holding))-label_x(raw))<.01
+try:
+    commit({**holding,'ruby':{**holding['ruby'],'text':'previous text'}})
+    raise AssertionError('a stale decision was applied')
+except ValueError as error:
+    assert '注音' in str(error)
+checks.append(dict(sameLineFollows=True,deletedBaseRequiresDecision=True,rejectStale=True))
 
 # Opening the UI hides the source paragraph in a temporary background. That
 # internal operation must work, while identical public save data still rejects.

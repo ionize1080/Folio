@@ -3,6 +3,8 @@ import { pdfLoadingOptions } from './pdf-loading.mjs';
 import { constrainedDelta, nudgeDelta } from "./object-movement.mjs";
 import { editWarnings } from "./edit-warnings.mjs";
 import { fitClippedEdit } from "./fit-ink.mjs";
+import { rubyResolution, movedRubyCandidate, rubyBackdrop } from "./ruby-anchors.mjs";
+import { t } from "./i18n.mjs";
 import {
   FastFonts,
   fastLayout,
@@ -881,7 +883,8 @@ export function installFlowUI(ctx) {
                 model?.sources.some((a) => a.index === s.index),
             ),
         )
-        .forEach((c) => {
+        .forEach((candidate) => {
+          const c = movedRubyCandidate(candidate, edits);
           const m = positioned(c.model, rows);
           add(
             c.original,
@@ -1302,6 +1305,8 @@ export function installFlowUI(ctx) {
         // Removing source text for a display-only backdrop uses its object
         // signatures. The native writer consumes a fragment only for nonempty text.
         const edits = (S.nativeEdits || []).filter((e) => e.id !== targetId);
+        const prior = S.nativeEdits?.find(e=>e.id===targetId && e.page===page);
+        if (!rendered) edits.push(...rubyBackdrop(prior,result.objects,edits));
         edits.push({
           id: targetId,
           page,
@@ -3608,7 +3613,7 @@ export function installFlowUI(ctx) {
           const commitSource = S.bytes;
           await arrangedEdits(edits);
           const sameDraft=()=>!closed && id===activeId && S.bytes===commitSource;
-          let fitted=false, layerAccepted=false;
+          let fitted=false, layerAccepted=false, rubyAccepted=false;
           while(sameDraft()) {
             try {
               await refreshNative(edits, S.ocr || [], S.ocrReference, saving);
@@ -3621,7 +3626,28 @@ export function installFlowUI(ctx) {
                 if(!sameDraft())return;
                 if(!replacement)throw error;
                 fitted=true;
-                edits=edits.map(e=>e===item?replacement:e);
+                edits=edits.map(e=>e===item?{...replacement,ruby:undefined}:e);
+                continue;
+              }
+              if (!rubyAccepted && item && error.message.includes("上方有独立注音")) {
+                const ruby=rubyResolution(item,result.objects,candidates,edits,S.nativeEdits?.[at]);
+                if (!ruby) throw error;
+                const keep=ruby.labels.filter(a=>a.action==="keep");
+                if (keep.length) {
+                  if (!ctx.confirmDialog) throw error;
+                  const bases=[...new Set(keep.map(a=>a.base))].join("、");
+                  const allow=await ctx.confirmDialog(
+                    "确认注音位置",
+                    t("“{0}”的注音是独立文字，无法确定新位置。可先保留注音原位，再单独编辑注音，也可以取消并调整正文。",[bases]),
+                    "保留注音原位",
+                  );
+                  if (!sameDraft()) return;
+                  if (!allow) throw Error("已保留草稿，可调整文字位置后再保存");
+                  rubyAccepted=keep.length===ruby.labels.length;
+                }
+                const preflight=keep.length ? item.preflight :
+                  editWarnings(item.model,preview,lastConflicts.filter(c=>c.kind!=="annotation"));
+                edits=edits.map(e=>e===item?{...e,ruby,preflight}:e);
                 continue;
               }
               if (layerAccepted || !error.message.includes("原文与其他绘制对象交错重叠") || !ctx.confirmDialog)

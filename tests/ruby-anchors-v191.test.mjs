@@ -36,3 +36,26 @@ test('pinyin with descenders uses text em size rather than the shorter Han ink h
     {type:'text',index:25,text:'chRng',bounds:[264.903,386.195,289.063,397.065]}];
   assert.equal(rubyAnchors(o,new Set([24]),737.008)[0].glyph.text,'丞');
 });
+
+test('a formula subscript needs both a math face and a nearby base',()=>{
+  const label={...objects[1],size:9,text:'k',labelFont:'ABCDEF+CMMI9'};
+  const variable={type:'text',index:5,size:13,text:'x',bounds:[216,659,223,669]};
+  const count=(index,v)=>rubyAnchors([objects[0],index,v],new Set([3]),737).length;
+  assert.equal(count(label,variable),0);
+  assert.equal(count({...label,labelFont:'Arial'},variable),1);
+  assert.equal(count(label,{...variable,bounds:[200,659,214,669]}),1);
+  assert.equal(count(label,{...variable,text:'天'}),1);
+  assert.equal(count({...label,text:'kǎ'},variable),1);
+});
+
+test('uppercase headers need evidence of a complete aligned row',()=>{
+  const labels=['HEX','C','J','K','V'].map((text,i)=>({...objects[1],text,index:4+i,
+    bounds:[194+30*i,655.7,204+30*i,664.2],labelFont:'Header',size:10}));
+  const count=a=>rubyAnchors([objects[0],...a],new Set([3]),737).length;
+  assert.equal(count(labels),0);
+  assert.equal(count(labels.slice(1)),1);
+  assert.equal(count(labels.slice(0,3)),1);
+  assert.equal(count(labels.map((o,i)=>i?o:{...o,labelFont:'Caption'})),1);
+  assert.equal(count(labels.map((o,i)=>i?o:{...o,bounds:[194,652,204,660]})),1);
+  assert.equal(count(labels.map((o,i)=>i===1?{...o,text:'c'}:o)),1);
+});
