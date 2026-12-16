@@ -250,12 +250,14 @@
           <div id="tree-rows"></div>
           <div id="tree-empty">
             <i data-icon="bookmark"></i>
-            <p>把长文档变得有条理</p>
+            <p>书签</p>
             <small>打开 PDF 后，创建或生成书签</small>
-            <div class="tree-empty-actions">
-              <button type="button" data-action="generate" data-doc class="primary"><i data-icon="bookmark-plus"></i>自动生成书签</button>
+            <div class="tree-empty-actions" hidden>
+              <button type="button" data-action="add-selection" data-doc class="primary"><i data-icon="bookmark-plus"></i>添加当前视图</button>
+              <button type="button" data-action="generate" data-doc><i data-icon="auto-bookmark"></i>自动生成书签</button>
               <button type="button" data-action="smart-toc" data-doc><i data-icon="contents"></i>智能目录识别</button>
             </div>
+            <button id="tree-clear-filter" hidden>清空筛选</button>
           </div>
         </div>
         <div class="outline-bottom">

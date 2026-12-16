@@ -1452,4 +1452,8 @@ body .sidebar-mode-tabs button:focus-visible {
 .viewer-toolbar .nav-forward svg { transform: scaleX(-1); }
 .tree-empty-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; width: min(220px, 100%); }
 .tree-empty-actions button { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: 34px; }
-#tree-empty .tree-empty-actions svg { width: 16px; height: 16px; }
+#tree-empty .tree-empty-actions svg { width: 16px; height: 16px; color: currentColor; }
+#tree-empty .tree-empty-actions { margin-inline: auto; }
+#tree-empty small { display: block; font-size: 12px; text-wrap: balance; }
+#tree-empty p { margin-block: 8px 4px; }
+#tree-clear-filter { margin-top: 12px; }

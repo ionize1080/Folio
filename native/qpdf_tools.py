@@ -41,7 +41,16 @@ def _open_document(source,password):
         return doc
 
 
-def _check_repair_source(pdf, signed, *, rebuilding=False):
+def _known_filters(obj):
+    import pikepdf
+    filters=obj.get('/Filter')
+    names=list(filters) if isinstance(filters,pikepdf.Array) else [filters] if filters is not None else []
+    return all(name in ('/ASCIIHexDecode','/ASCII85Decode','/LZWDecode',
+                 '/FlateDecode','/RunLengthDecode','/CCITTFaxDecode','/JBIG2Decode',
+                 '/DCTDecode','/JPXDecode') for name in names)
+
+
+def _check_repair_source(pdf, signed, *, rebuilding=False, review_streams=()):
     import pikepdf
     if pdf.is_encrypted or signed or '/Perms' in pdf.Root:
         raise ValueError('无法修复有签名或已加密的 PDF，请从来源处获取完整副本')
@@ -52,11 +61,7 @@ def _check_repair_source(pdf, signed, *, rebuilding=False):
             # Check the resulting reachable graph again without this exception.
             if rebuilding and obj.get('/Type')=='/XRef':
                 continue
-            filters=obj.get('/Filter')
-            names=list(filters) if isinstance(filters,pikepdf.Array) else [filters] if filters is not None else []
-            if any(str(name) not in ('/ASCIIHexDecode','/ASCII85Decode','/LZWDecode',
-                   '/FlateDecode','/RunLengthDecode','/CCITTFaxDecode','/JBIG2Decode',
-                   '/DCTDecode','/JPXDecode') for name in names):
+            if obj.objgen not in review_streams and not _known_filters(obj):
                 raise ValueError('文档含不支持的流过滤器，无法保证内容完整，已停止修复')
         if isinstance(obj,pikepdf.Dictionary) and (
                 obj.get('/Type') in ('/Sig','/DocTimeStamp') or '/ByteRange' in obj):
@@ -231,7 +236,14 @@ def process(args):
         info = {'needsPassword': False, 'encrypted': pdf.is_encrypted, 'signed': signed,
                 'pages': len(pdf.pages), 'engine': 'libqpdf', 'engineVersion': pikepdf.__libqpdf_version__}
         if args['command'] == 'qpdf-repair':
-            repair_copy(pdf,args,info)
+            try:
+                repair_copy(pdf,args,info)
+            except ValueError:
+                if args.get('allowReview') is not True or signed or pdf.is_encrypted:
+                    raise
+                from review_recovery import recover_review
+                if not recover_review(args, info):
+                    raise
         elif args['command'] == 'qpdf-decrypt':
             # Save rewrites object structure only, without rasterizing or flattening.
             pdf.save(args['output'], encryption=False)

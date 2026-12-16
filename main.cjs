@@ -520,6 +520,7 @@ else app.whenReady().then(async () => {
       command: data.command,
       bytes: data.bytes,
       password: data.password,
+      allowReview: data.command === "qpdf-repair" && data.allowReview === true,
     });
   });
   ipc("qpdf-cancel", () => editorWorker("qpdf").cancel());

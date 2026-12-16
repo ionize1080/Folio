@@ -11,7 +11,15 @@ export async function preparePDFOpen(bytes, { parse, unlock, repair }) {
           result.needsPassword || !result.bytes?.length)
         throw Error('未能验证修复结果，原文档保持不变');
       const copy = new Uint8Array(result.bytes);
-      return { ...(await parse(copy)), bytes: copy, openedEncrypted: false, repaired: true };
+      const parsed = await parse(copy);
+      if (result.reviewKind && (!["objects", "content"].includes(result.reviewKind) ||
+          parsed.info?.pageCount !== result.pages || parsed.pdf?.numPages !== result.pages)) {
+        parsed.temp?.terminate();
+        await parsed.pdf?.destroy?.();
+        throw Error("修复后页面结构发生变化，已停止打开");
+      }
+      return { ...parsed, bytes: copy, openedEncrypted: false, repaired: true,
+        ...(result.reviewKind ? { reviewKind: result.reviewKind } : {}) };
     }
     if (error.code !== 'PDF_ENCRYPTED') throw error;
   }

@@ -243,7 +243,15 @@ toast.pending = function (text) {
 function status(text) {
   $("#status").textContent = text;
 }
+function recoveryNotice(info) {
+  if (info?.reviewKind === "objects")
+    return t("部分对象无法解码。副本保留了可显示的页面，原有书签、字体或表单可能不完整。请对照原件核查。");
+  if (info?.reviewKind === "content")
+    return t("部分页面内容无法解码，可能显示为空白。副本保留了原始数据，可以新增书签和批注。");
+  return "";
+}
 function updatePreflight() {
+  const recovery = recoveryNotice(S.info);
   const notices = (S.nativeEdits || []).filter(
     (e) => e.preflight?.messages?.length,
   );
@@ -258,18 +266,14 @@ function updatePreflight() {
       const items = (S.nativeEdits || []).filter(
         (e) => e.preflight?.messages?.length,
       );
-      toast(
-        items
-          .map((e) => `第 ${e.page} 页：${e.preflight.messages.join("；")}`)
-          .join("\n"),
-      );
+      toast([recoveryNotice(S.info), ...items.map(e => `第 ${e.page} 页：${e.preflight.messages.join("；")}`)]
+        .filter(Boolean).join("\n"));
     };
   }
-  button.hidden = !notices.length;
-  button.textContent = `${notices.length} 项编辑提示`;
-  button.title = notices
-    .map((e) => `第 ${e.page} 页：${e.preflight.messages.join("；")}`)
-    .join("\n");
+  button.hidden = !notices.length && !recovery;
+  button.textContent = recovery ? "部分恢复" : `${notices.length} 项编辑提示`;
+  button.title = [recovery, ...notices.map(e => `第 ${e.page} 页：${e.preflight.messages.join("；")}`)]
+    .filter(Boolean).join("\n");
 }
 function setDirty(value = true) {
   updatePreflight();
@@ -712,11 +716,11 @@ async function loadPDF(
         setBusy(false);
         if (!(await confirmDialog(
           "尝试修复 PDF？",
-          "文件中有无法解析的对象。可以在本机生成一份临时副本，原文件会保留。部分标签、链接或表单可能无法恢复，请在另存前核对内容。",
+          "文件中有无法解析的对象。可以在本机生成一份副本，原件会保留。若只能恢复可读部分，页面、书签或表单可能不完整，请在另存前核对。",
           "修复并打开副本",
         )) || requestEpoch !== loadEpoch) return null;
         setBusy(true, "正在修复并检查页面…");
-        return window.desktop.qpdf({command: "qpdf-repair", bytes: data});
+        return window.desktop.qpdf({command: "qpdf-repair", bytes: data, allowReview: true});
       } : undefined,
       unlock: (data) =>
         decryptForOpen({
@@ -732,6 +736,7 @@ async function loadPDF(
     const { temp, info, openedEncrypted, pdf } = prepared;
     if (prepared.repaired) {
       info.repaired = true;
+      if (prepared.reviewKind) info.reviewKind = prepared.reviewKind;
       handle = null;
       name = name.replace(/\.pdf$/i, "") + "-recovered.pdf";
     }
@@ -926,7 +931,10 @@ async function loadPDF(
         "已解密打开，首次保存将另存为无密码副本" +
           (prepared.signed ? "；重写后的文档需重新签署" : ""),
       );
-    else if (info.repaired) toast("已打开修复副本。请检查内容并另存为新文件。");
+    else if (info.reviewKind) {
+      updatePreflight();
+      toast(recoveryNotice(info));
+    } else if (info.repaired) toast("已打开修复副本。请检查内容并另存为新文件。");
     else if (info.misplacedIndex) toast("文件索引位置异常。可以继续编辑，首次保存将另存为副本。");
     else if (info.warnings.length) toast(info.warnings.join("；"));
     return true;
@@ -1243,9 +1251,11 @@ function rebuild() {
   }
   updateTreeLayout();
   $("#tree-empty").hidden = !!visible.length;
-  $("#tree-empty .tree-empty-actions").hidden = !!S.nodes.length;
-  $("#tree-empty p").textContent = q ? "没有匹配的书签" : "把长文档变得有条理";
-  $("#tree-empty small").textContent = q ? "试试其他关键词或清空筛选" : "打开 PDF 后，创建或生成书签";
+  $("#tree-empty .tree-empty-actions").hidden = q || !S.pdf || !!S.nodes.length;
+  $("#tree-clear-filter").hidden = !q || !filterReady();
+  $("#tree-empty p").textContent = q ? "没有匹配的书签" : S.pdf ? "此文档还没有书签" : "书签";
+  $("#tree-empty small").textContent = q ? "试试其他关键词或清空筛选"
+    : S.pdf ? "保存当前位置，或从文档标题生成书签" : "打开 PDF 后，创建或生成书签";
   $("#node-count").textContent = S.nodes.length.toLocaleString();
   $("#selection-count").textContent = S.selected.size
     ? `已选 ${S.selected.size.toLocaleString()} 项`
@@ -4554,6 +4564,10 @@ $("#clear-filter").onclick = () => {
   $("#filter").value = "";
   $("#filter-page").value = "";
   updateFilter();
+};
+$("#tree-clear-filter").onclick = () => {
+  $("#clear-filter").click();
+  $("#filter").focus();
 };
 $("#filter-select").onclick = () => {
   if (!filterReady()) return;

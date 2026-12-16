@@ -39,6 +39,30 @@ def damage(raw, i):
     return raw[:start]+b'/BadxxDecode'+raw[start+12:]
 
 
+def legacy_stream(payload=b'opaque-literal-payload', *, objects=False):
+    with pikepdf.new() as doc:
+        page=doc.add_blank_page(page_size=(200,240))
+        stream=doc.make_stream(payload)
+        stream.Filter=pikepdf.Name('/Unsupported')
+        if objects:
+            page.Contents=doc.make_stream(b'0 .5 .7 rg 10 30 115 65 re f\n')
+            doc.Root.Hidden=stream
+            stream.Type=pikepdf.Name.ObjStm
+            stream.N=1
+            stream.First=4
+        else:
+            page.Contents=stream
+        out=io.BytesIO()
+        doc.save(out,compress_streams=False)
+        raw=out.getvalue()
+    if objects:
+        return re.sub(rb'/Hidden \d+ 0 R',lambda m:b' '*len(m[0]),raw)
+    header=b'<< /Filter /Unsupported /Length %d >>'%len(payload)
+    malformed=b'<< /Length 99 /Filter /Unsupported >'
+    assert header in raw and len(malformed)<=len(header)
+    return raw.replace(header,malformed.ljust(len(header)),1)
+
+
 class Recovery(unittest.TestCase):
     def setUp(self):
         tmp=tempfile.TemporaryDirectory()
@@ -121,9 +145,44 @@ class Recovery(unittest.TestCase):
         guarded=re.sub(rb'startxref\s+[0-9]+\s+%%EOF',b'startxref\n1\n%%EOF',protected.getvalue())
         with self.assertRaises(ValueError):indexed_edit_source(guarded)
 
+    def test_review_is_opt_in_preserves_opaque_payload_and_reports_lost_objects(self):
+        for objects in (False,True):
+            raw=legacy_stream(objects=objects)
+            self.source.write_bytes(raw)
+            with self.assertRaises(ValueError):
+                process(dict(self.options))
+            info=process(dict(self.options,allowReview=True))
+            self.assertTrue(info['repaired'] and info['verified'])
+            self.assertEqual(info['reviewKind'],'objects' if objects else 'content')
+            self.assertEqual(self.source.read_bytes(),raw)
+            with pikepdf.open(self.output,attempt_recovery=False) as copy:
+                if not objects:
+                    page=copy.pages[0]
+                    self.assertEqual(page.Contents.read_raw_bytes(),b'opaque-literal-payload')
+                    self.assertEqual(page.Contents.Filter,'/Unsupported')
+                    self.assertEqual(len(self.output.read_bytes()),len(raw))
+                else:
+                    self.assertEqual(copy.check_pdf_syntax(),[])
+            self.output.unlink()
+
+    def test_no_ambiguous_boundary_or_signature_or_changed_ink_in_review_mode(self):
+        from unittest.mock import patch
+        for payload in (b'first-endstream-second',b'123/Byte#52ange 456789'):
+            self.source.write_bytes(legacy_stream(payload))
+            with self.assertRaises(ValueError):
+                process(dict(self.options,allowReview=True))
+            self.assertFalse(self.output.exists())
+        self.source.write_bytes(legacy_stream(objects=True))
+        with patch('review_recovery._inventory',side_effect=[('page',b'a'),('page',b'b')]):
+            with self.assertRaises(ValueError):
+                process(dict(self.options,allowReview=True))
+        self.assertFalse(self.output.exists())
+
 
 if __name__=='__main__':
-    if len(sys.argv)==3 and sys.argv[1]=='--fixture':
+    if len(sys.argv)==3 and sys.argv[1]=='--partial':
+        Path(sys.argv[2]).write_bytes(legacy_stream())
+    elif len(sys.argv)==3 and sys.argv[1]=='--fixture':
         Path(sys.argv[2]).write_bytes(damage(fixture(),0))
     else:
         unittest.main()
