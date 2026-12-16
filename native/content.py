@@ -548,7 +548,7 @@ def _inverse_at(stream,position,cache):
     if abs(det)<1e-12:raise ValueError('页面变换不可逆')
     return [d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
 
-def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False):
+def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False,column_ids=None):
     from pdf_writer import clone_document
     reader=PdfReader(io.BytesIO(data))
     writer, source_page = None, None
@@ -660,7 +660,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             # source, and table growth and object edits request their own map.
             desc,mapped=source_description() if any(f.get('sources') for f in flows) else ([],[])
             fonts_checked=False
-            candidates={};reserved=set();font_maps={};clipped=set()
+            candidates={};reserved=set();font_maps={};clipped=set();columns={}
             for flow in flows:
                 sources=flow.get('sources',[]);indices={e.get('index') for e in sources}
                 if len(indices)!=len(sources) or indices & reserved:raise ValueError('文本流包含重复原对象')
@@ -679,6 +679,14 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 # This trusted flag is never read from the public edit payload.
                 if not (preview and (flow.get('model') or {}).get('text')==''):
                     validate_ruby(page,desc,indices,flow,page_cache=page_cache)
+                if sources and (flow.get('model') or {}).get('verticalSource'):
+                    from vertical_text import patch_column
+                    order=sorted(indices)
+                    changes=patch_column(page,source_stream()[0],[mapped[i] for i in order],
+                                         [desc[i] for i in order],flow['model'])
+                    if changes:
+                        columns[id(flow)]=changes
+                        continue
                 if len(sources)==1:
                     from original_patch import correction
                     original_stream,_=source_stream()
@@ -698,6 +706,12 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     bounds=patch_bounds(page,original_stream,len(desc),by_show,clipped)
             for flow in flows:
                 sources=flow.get('sources',[]);indices={e['index'] for e in sources}
+                if id(flow) in columns:
+                    original_patches.update(columns[id(flow)])
+                    if column_ids is not None and isinstance(flow.get('id'),str):
+                        column_ids.add(flow['id'])
+                    flow_indices.update(indices)
+                    continue
                 idx=sources[0]['index'] if len(sources)==1 else None
                 patch=candidates.get(idx)
                 if idx in clipped:

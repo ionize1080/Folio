@@ -194,7 +194,39 @@ function splitCrossingLabels(candidate, byIndex, indexForText, h, barriers) {
   return runs.flatMap(run => paragraphCandidates(run, h, barriers));
 }
 
-export function pageCandidates(objects, w, h, regions = [], tables = []) {
+// A scan of engineering paper can carry thousands of short vector strokes
+// on top of the image. Do not create a tab stop for every background square.
+// The explicit table tool can still access the complete original detection.
+function automaticTables(objects, w, h, tables) {
+  if (!tables.some(t => t.rows >= 20 && t.columns >= 20)) return tables;
+  let paths = 0, labels = 0, scan = false;
+  for (const o of objects) {
+    if (o.type === "path") paths++;
+    if (o.type === "text" && o.text?.trim()) labels++;
+    if (o.type === "image") {
+      const [l,b,r,t] = o.bounds;
+      const width = Math.max(0,Math.min(w,r)-Math.max(0,l));
+      const height = Math.max(0,Math.min(h,t)-Math.max(0,b));
+      if (width*height >= w*h*.8) scan = true;
+    }
+  }
+  if (!scan) return tables;
+  return tables.filter(t => {
+    if (!(t.rows>=20 && t.columns>=20) || t.cells.length<400 ||
+        paths < t.cells.length*3 || labels > t.cells.length*.05 || !t.bounds) return true;
+    const [x,y,r,b] = t.bounds, pitch = (r-x)/t.columns;
+    if (r-x<w*.8 || b-y<h*.8 || pitch<=0 ||
+        Math.abs((b-y)/t.rows-pitch)>pitch*.08) return true;
+    let squares=0;
+    for (const {bounds:[l,u,a,d]} of t.cells) {
+      if (Math.abs(a-l-pitch)<pitch*.12 && Math.abs(d-u-pitch)<pitch*.12) squares++;
+    }
+    return squares < t.cells.length*.85;
+  });
+}
+
+export function pageCandidates(objects, w, h, regions = [], tables = [], {includeGrids=false} = {}) {
+  if (!includeGrids) tables = automaticTables(objects,w,h,tables);
   const bitmapRows = bitmapTextRows(objects, w, h);
   // PDF font size is in text space; Office PDFs often use 280pt with a 0.05 CTM.
   // Baseline / grouping thresholds must use its effective page-space size.
@@ -205,7 +237,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     // before grouping. The native source and its signature stay unchanged.
     const negative = o.size < 0, matrix = o.matrix.slice();
     if (negative) for (let k = 0; k < 4; k++) matrix[k] = -matrix[k];
-    if (o.glyphs?.length && !matrix[1] && !matrix[2]) {
+    if (!o.verticalMetrics && o.glyphs?.length && !matrix[1] && !matrix[2]) {
       matrix[4] = o.glyphs[0].originX;
       matrix[5] = h - o.glyphs[0].baseline;
     }
@@ -392,6 +424,12 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
       x = (b[0] + b[2]) / 2,
       y = (b[1] + b[3]) / 2;
     const cell = cellIndex.search([x,y,x,y])[0];
+    // A predefined vertical CMap already defines its own pen and advances.
+    // Adjacent columns may use different W2 metrics or paint patterns.
+    if (o.verticalMetrics && o.flowGroup == null && o.structureParagraph == null) {
+      groups.set("vertical:" + o.index, [o]);
+      continue;
+    }
     if (cell && allowedCells.has(cell.id) && !crossCell.has(o.flowGroup)) {
       if (!cellObjects.has(cell.id)) cellObjects.set(cell.id, []);
       cellObjects.get(cell.id).push(o);
@@ -636,6 +674,26 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
         ...c.frame,
         width: Math.max(1, m.size * 2, c.frame.width),
         height: Math.max(1, m.size * 2, c.frame.height),
+      };
+    }
+    if (src.length && src.every(o=>o.verticalMetrics) &&
+        src.every(o=>Math.abs(o.matrix[4]-src[0].matrix[4])<.01 && Math.abs(o.size-m.size)<.01)) {
+      const ordered = [...src].sort((a,b)=>a.index-b.index);
+      const left = Math.min(...src.map(o=>o.bounds[0]));
+      const top = h-Math.max(...src.map(o=>o.bounds[3]));
+      const end = h-Math.min(...src.map(o=>o.bounds[1]));
+      const margin = Math.max(1, ...src.map(o=>(o.strokeWidth || 0)/2));
+      m.frame = {
+        x:left-margin, y:top-margin,
+        width:Math.max(...src.map(o=>o.bounds[2]))-left+2*margin,
+        height:end-top+2*margin,
+      };
+      Object.assign(original,m.frame);
+      m.firstIndent = 0;
+      m.verticalSource = {
+        x:ordered[0].matrix[4], y:h-ordered[0].matrix[5],
+        values:Object.assign({},...ordered.map(o=>o.verticalMetrics.values)),
+        default:ordered[0].verticalMetrics.default,
       };
     }
     sourceStyles(m, src);

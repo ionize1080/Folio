@@ -859,6 +859,7 @@ export function installFlowUI(ctx) {
             h,
             ai.regions || [],
             result.tables || [],
+            {includeGrids:layer.classList.contains("show-table-cells")},
           )
         : candidates;
       [
@@ -1241,12 +1242,43 @@ export function installFlowUI(ctx) {
       }
       return stage.task;
     }
-    async function prepareBackground(rendered = null, quiet = false, stage = null) {
+    // Keep the clean background ready for the next keystroke. Once typing
+    // pauses, display the actual composed PDF for vertical CMaps: a browser
+    // fallback font cannot reproduce pattern ink or vertical alternates.
+    let columnProof = null, columnTimer, columnGeneration = 0;
+    function clearColumnProof() {
+      clearTimeout(columnTimer);
+      columnGeneration++;
+      if (!columnProof) return;
+      columnProof.remove();
+      columnProof.width = columnProof.height = 0;
+      columnProof = null;
+    }
+    function scheduleColumnProof() {
+      if (!model?.verticalSource || !model.text || !model.fastLayout ||
+          !model.writingMode?.startsWith("vertical")) return;
+      const proof = ++columnGeneration, currentId = id, rev = revision;
+      const stale = () => closed || !model || id !== currentId || revision !== rev ||
+        proof !== columnGeneration || composing || activeFinishes;
+      clearTimeout(columnTimer);
+      columnTimer = setTimeout(async () => {
+        if (stale()) return;
+        try {
+          const rendered = await window.desktop.flowLayout(clone(model));
+          if (!stale() && rendered.mappingComplete && !rendered.overflow)
+            await prepareBackground(rendered,true,null,proof);
+        } catch {
+          if (!stale()) status("暂时显示快速预览，保存前会重新检查排版",true);
+        }
+      }, 260);
+    }
+    async function prepareBackground(rendered = null, quiet = false, stage = null, proof = 0) {
       const target = rendered ? clone(model) : snapshotModel(model),
         targetId = id,
         targetRevision = revision;
       const stale = () =>
         closed || !model || id !== targetId ||
+        (proof && (proof !== columnGeneration || composing || activeFinishes)) ||
         (stage ? firstBackground !== stage : revision !== targetRevision);
       if (!quiet) {
         busy = true;
@@ -1286,6 +1318,34 @@ export function installFlowUI(ctx) {
           await nextBackground.destroy();
           return;
         }
+        if (proof) {
+          try {
+            const p = await nextBackground.getPage(1);
+            if (stale()) return;
+            const canvas = document.createElement("canvas");
+            const v = backgroundViewport(p);
+            canvas.width = Math.max(1,Math.floor(v.width));
+            canvas.height = Math.max(1,Math.floor(v.height));
+            await p.render({canvasContext:canvas.getContext("2d"),viewport:v}).promise;
+            if (stale()) {
+              canvas.width = canvas.height = 0;
+              return;
+            }
+            canvas.className = "page-edit-background page-edit-column-proof";
+            if (r.preservedColumns?.includes(targetId)) {
+              canvas.dataset.preserved = "true";
+              bar.querySelector("#pe-fallback").hidden = true;
+            }
+            columnProof?.remove();
+            columnProof = canvas;
+            base.after(canvas);
+            fastInk.hidden = true;
+            selection();
+          } finally {
+            await nextBackground.destroy();
+          }
+          return;
+        }
         backgroundTask?.cancel();
         await background?.destroy();
         background = nextBackground;
@@ -1304,12 +1364,7 @@ export function installFlowUI(ctx) {
         }
       }
     }
-    async function paintBackground() {
-      if (!background || closed) return;
-      const serial = ++backgroundSerial;
-      backgroundTask?.cancel();
-      const p = await background.getPage(1);
-      if (closed || serial !== backgroundSerial) return;
+    function backgroundViewport(p) {
       const natural = p.getViewport({ scale: 1, rotation: 0 });
       // scale() already includes /UserUnit through the displayed page width.
       // PDF.js applies it inside getViewport as well.
@@ -1317,8 +1372,16 @@ export function installFlowUI(ctx) {
           natural.width,
           natural.height,
           (scale() / (p.userUnit || 1)) * Math.min(devicePixelRatio || 1, 3),
-        ),
-        v = p.getViewport({ scale: z, rotation: 0 });
+        );
+      return p.getViewport({ scale: z, rotation: 0 });
+    }
+    async function paintBackground() {
+      if (!background || closed) return;
+      const serial = ++backgroundSerial;
+      backgroundTask?.cancel();
+      const p = await background.getPage(1);
+      if (closed || serial !== backgroundSerial) return;
+      const v = backgroundViewport(p);
       const canvas = document.createElement("canvas");
       canvas.width = Math.max(1, Math.floor(v.width));
       canvas.height = Math.max(1, Math.floor(v.height));
@@ -1414,6 +1477,7 @@ export function installFlowUI(ctx) {
       future = [];
     }
     function queue() {
+      clearColumnProof();
       if (model) model.allowOverflow = true;
       revision++;
       validRevision = -1;
@@ -1490,11 +1554,13 @@ export function installFlowUI(ctx) {
           model.allowOverflow ? null : model.frame,
         );
         fastInk.hidden = untouched;
+        if (!untouched) scheduleColumnProof();
         ink.hidden = true;
         base.hidden = untouched;
         selection();
         positionFrame();
-        bar.querySelector("#pe-fallback").hidden = !res.fallbackCount;
+        bar.querySelector("#pe-fallback").hidden =
+          !res.fallbackCount || !!(untouched && model.verticalSource);
         bar.querySelector("#pe-fallback").textContent =
           `${res.fallbackCount} 字替代 · 查看`;
         updateWarnings(res, lastConflicts);
@@ -2024,8 +2090,10 @@ export function installFlowUI(ctx) {
             unresolved: "原字体未解析",
           };
           const badge = bar.querySelector("#pe-font-source");
-          badge.textContent = origin[r.fontResolution] || "所选字体";
-          badge.title =
+          const preserved = model.verticalSource && (columnProof?.dataset.preserved ||
+            (!S.flowDraftDirty && model.originalLayout?.text === model.text));
+          badge.textContent = preserved ? "保留原竖排" : origin[r.fontResolution] || "所选字体";
+          badge.title = preserved ? "预览使用原 PDF 的字体资源与竖排字距" :
             r.fontFallback || r.fontOriginalName || r.fontName || "";
           const selected = a === b ? [] : (model.runs || []).filter((r) => r.end > a && r.start < b);
           const names = new Set(selected.map((r) => r.fontName || model.fontName));
@@ -3303,8 +3371,12 @@ export function installFlowUI(ctx) {
       cancelDraft();
     });
     listen(bar.querySelector("#pe-tables"), "click", () => {
-      const found = candidates.filter((c) => c.model.cell);
-      layer.classList.toggle("show-table-cells");
+      const show = layer.classList.toggle("show-table-cells");
+      if (result.tables?.some(t=>t.rows>=20 && t.columns>=20)) {
+        candidates = pageCandidates(result.objects,w,h,ai.regions || [],result.tables,{includeGrids:show});
+        candidateButtons();
+      }
+      const found = new Set(candidates.filter(c=>c.model.cell).map(c=>c.model.cell.tableId));
       bar
         .querySelector("#pe-tables")
         .setAttribute(
@@ -3312,8 +3384,8 @@ export function installFlowUI(ctx) {
           layer.classList.contains("show-table-cells"),
         );
       status(
-        found.length
-          ? `已识别 ${result.tables.length} 个表格，点击单元格直接编辑；Tab / Shift+Tab 切换`
+        !show ? "已隐藏单元格边框" : found.size
+          ? `已识别 ${found.size} 个表格，点击单元格直接编辑，Tab / Shift+Tab 切换`
           : "当前页未检测到可编辑的有线表格",
       );
     });
@@ -3321,6 +3393,7 @@ export function installFlowUI(ctx) {
       guarded(() => finish(true)),
     );
     function cancelDraft(redraw = true) {
+      clearColumnProof();
       drag = null;
       pendingEdit = null;
       paintedSelection = null;
@@ -3517,6 +3590,7 @@ export function installFlowUI(ctx) {
       else mount();
     }
     function destroy() {
+      clearColumnProof();
       firstBackground = null;
       closed = true;
       fastFonts.dispose();

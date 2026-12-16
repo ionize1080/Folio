@@ -80,7 +80,7 @@ def simple_ocg(form):
     return ref if isinstance(group, dict) and group.get('/Type')=='/OCG' and '/Name' in group else None
 
 
-def balanced(ops, foreign=False, orphan_mcids=False, optional_resources=None):
+def balanced(ops, foreign=False, orphan_mcids=False, optional_resources=None, *, allow_open_tail=False):
     depth = text = marked = 0
     for args, op in ops:
         if op == b'q': depth += 1
@@ -108,7 +108,7 @@ def balanced(ops, foreign=False, orphan_mcids=False, optional_resources=None):
             if marked < 0: return False
         elif op in (b'Tj', b'TJ', b"'", b'"') and not text: return False
         elif op == b'INLINE IMAGE' and foreign: return False  # Inline CS names need a separate parser.
-    return not (depth or text or marked)
+    return not text and (not (depth or marked) or (allow_open_tail and not foreign))
 
 
 def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
@@ -117,7 +117,14 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
     from content import raw_strings
     resources = page.get('/Resources', DictionaryObject()).get_object()
     original = source_content(page.get('/Contents'), page.pdf)
-    if len(original.operations) > MAX_OPERATIONS or not balanced(original.operations): return False
+    if len(original.operations) > MAX_OPERATIONS: return False
+    if not balanced(original.operations):
+        # Some readers accept a final unclosed q or marked-content sequence.
+        # Expanding our own balanced, isolated edit in situ leaves those exact
+        # enclosing states untouched. Do not infer missing Q/EMC operators,
+        # admit a stray closer, or expand foreign artwork on such a page.
+        if not edit_view or not balanced(original.operations,allow_open_tail=True): return False
+        foreign=False
     # Many TeX-produced papers wrap the body in a Form, then add just a
     # folio or copyright line on the page. Leave graphic-only Forms intact.
     untagged = foreign and '/StructTreeRoot' not in page.pdf.root_object and not any(k in page for k in ('/StructParents', '/StructParent'))
@@ -152,7 +159,7 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
             identity = (ref.idnum, ref.generation) if hasattr(ref, 'idnum') else id(form)
             # Generated one-cell edits can number in the thousands on a
             # single tax form. Leave the foreign Form limit independent.
-            if (not (owned or external) or text or depth >= MAX_DEPTH or identity in ancestors
+            if (not (owned or external) or text or path or depth >= MAX_DEPTH or identity in ancestors
                     or (serial-outside >= MAX_EDIT_INSTANCES if owned else outside >= MAX_INSTANCES)):
                 out.append((args, op)); continue
             matrix = list(form.get('/Matrix', [1,0,0,1,0,0])); box = list(form.get('/BBox', []))

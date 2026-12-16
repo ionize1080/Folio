@@ -150,6 +150,36 @@ def dense_forms():
 
 
 class EditorResources(unittest.TestCase):
+    def test_editor_layers_survive_open_tail_without_repairing_foreign_content(self):
+        from form_compat import balanced, reopen
+        for prefix,suffix,can_expand in (
+            (b'q',b'',True),(b'/P << /MCID 12 >> BDC',b'',True),
+            (b'Q',b'',False),(b'EMC',b'',False),(b'BT',b'',False),
+            (b'10 10 m',b'50 50 l S',False)):
+            with self.subTest(prefix=prefix),p.open(io.BytesIO(dense_forms())) as doc:
+                page=doc.pages[0]
+                layer=page.Resources.XObject.FolioEdit0
+                foreign=doc.make_stream(b'BT /F 11 Tf (Keep) Tj ET')
+                foreign.Type=p.Name.XObject
+                foreign.Subtype=p.Name.Form
+                foreign.BBox=layer.BBox
+                foreign.Resources=layer.Resources
+                page.obj.Resources.XObject=p.Dictionary(Original=foreign,FolioEdit0=layer)
+                page.obj.Contents=doc.make_stream(prefix+b' /FolioEdit0 Do '+suffix+b' /Original Do')
+                raw=save_bytes(doc)
+                view=reopen(raw,[1],edit_view=True)
+                ops=PdfReader(io.BytesIO(view)).pages[0].get_contents().operations
+                forms=[str(a[0]) for a,op in ops if op==b'Do']
+                self.assertEqual('/FolioEdit0' not in forms,can_expand)
+                # After S the path has ended. A subsequent independent
+                # foreign Form is eligible on that otherwise balanced page.
+                if not suffix:
+                    self.assertIn('/Original',forms)
+                if can_expand:
+                    self.assertFalse(balanced(ops))
+                    self.assertTrue(balanced(ops,allow_open_tail=True))
+                    self.assertEqual(reopen(raw,[1]),raw)
+
     def test_rotated_shows_keep_scale_rise_and_neighbours_after_three_saves(self):
         # One BT contains several independently positioned, overlapping
         # labels. The final label leaves a different rise, width and spacing.

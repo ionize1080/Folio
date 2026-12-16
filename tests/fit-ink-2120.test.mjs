@@ -92,6 +92,23 @@ function label(index,text,x,y,w,extra={}) {
     matrix:[1,0,0,1,x,y],bounds:[x,y-2,x+w,y+8],...extra};
 }
 
+test("scanned graph paper is quiet in text mode and still available to the table tool", () => {
+  const cells=Array.from({length:400},(_,i)=>{
+    const row=Math.floor(i/20), column=i%20, x=column*15, y=row*15;
+    return {id:String(i),row,column,bounds:[x,y,x+15,y+15]};
+  });
+  const tables=[{id:"t",rows:20,columns:20,cells,bounds:[0,0,300,300]}];
+  const strokes=Array.from({length:1600},(_,index)=>({type:"path",bounds:[1,1,3,3],index}));
+  const objects=[...strokes,{type:"image",bounds:[0,0,300,300],index:1600}];
+  const count=(oo,options)=>pageCandidates(oo,300,300,[],tables,options).filter(c=>c.model.cell).length;
+  assert.equal(count(objects),0);
+  assert.equal(count(objects,{includeGrids:true}),400);
+  assert.equal(count(strokes),400);
+  assert.equal(count(objects.slice(-10)),400);
+  const labels=Array.from({length:31},(_,i)=>label(1700+i,"A",2+i%20*15,289-Math.floor(i/20)*15,6));
+  assert.ok(count([...objects,...labels])>320);
+});
+
 test("blank cells inherit text insets and baseline without claiming a neighbour's glyphs", () => {
   const left = label(0,"ABC",40,500,25,{size:12,fill:[28,51,79,255],fontResolution:"standard"});
   const columns = [{id:"a",bounds:[30,66,200,132],row:0,column:0},

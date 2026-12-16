@@ -41,6 +41,7 @@ export async function tableDialog(ctx) {
     ...result.size,
     [],
     result.tables,
+    {includeGrids:true},
   );
   modal(
     "表格结构编辑",

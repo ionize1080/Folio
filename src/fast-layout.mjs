@@ -229,6 +229,13 @@ export function fastLayout(m, measure) {
       (k) => Math.abs(f[k] - m.originalLayout.frame[k]) < 0.01,
     ) &&
     stylesKeepGeometry;
+  const column = vertical && !angle && m.verticalSource && m.originalLayout &&
+    m.layoutMode !== "reflow" && !/[\r\n\t]/.test(m.text) &&
+    ["x","y","width","height"].every(k=>Math.abs(f[k]-m.originalLayout.frame[k])<.01) &&
+    !m.charSpacing && !m.wordSpacing && !m.firstIndent &&
+    m.size === m.originalLayout.settings?.size &&
+    runs.every(r=>(r.size ?? m.size)===m.size && !r.wordSpacing && !r.charSpacing)
+      ? m.verticalSource : null;
   let ligatureMetrics = new Map();
   let splitLigature = false;
   if (geometrySame) {
@@ -285,7 +292,7 @@ export function fastLayout(m, measure) {
           ? m.originalBaseline - (m.originalLayout?.frame.y ?? f.y)
           : m.size * 0.85)) +
       (m.paragraphBefore || 0),
-    pen = vertical ? f.y : x;
+    pen = column ? column.y : vertical ? f.y : x;
   let col = rl ? f.x + f.width - m.size : f.x,
     step = m.size * (m.lineHeight || 1.4),
     lineStart = 0,
@@ -370,8 +377,9 @@ export function fastLayout(m, measure) {
           : ligatureMetrics.get(offset) || measure(ch, style);
     const scale = (style.horizontalScale || 100) / 100,
       width = measured.width * scale;
+    const metrics = column && (column.values[ch] || column.default);
     const advance =
-      ch === "\n"
+      metrics ? size * metrics[0] / 1000 : ch === "\n"
         ? width
         : measured.clusterAdvance != null
         ? measured.clusterAdvance * scale + (measured.clusterEnd ? style.charSpacing || 0 : 0)
@@ -379,7 +387,7 @@ export function fastLayout(m, measure) {
           (style.charSpacing || 0) +
           (ch === " " ? style.wordSpacing || 0 : 0);
     if (
-      ch !== "\n" && !measured.continuation &&
+      !column && ch !== "\n" && !measured.continuation &&
       pen + (vertical ? size : width) >
         (vertical ? f.y + f.height : f.x + f.width) + 0.25 &&
       pen > (vertical ? f.y : f.x) + 0.25 &&
@@ -425,6 +433,10 @@ export function fastLayout(m, measure) {
     if (preserve) {
       ox = old.originX;
       by = old.baseline;
+    }
+    if (metrics) {
+      ox = column.x - size * metrics[1] / 1000;
+      by = pen + size * metrics[2] / 1000;
     }
     const g = {
       text: ch,
@@ -480,6 +492,7 @@ export function fastLayout(m, measure) {
       g.w = old.w;
       g.h = old.h;
     }
+    if (metrics) Object.assign(g,{x:ox,y:pen,w:size,h:size});
     if (g.bold && !g.fontBold && !(preserve && old.style?.syntheticBold && old.text === ch)) {
       const radius = (g.strokeWidth || size * 0.025) / 2;
       g.x -= radius;
@@ -493,7 +506,7 @@ export function fastLayout(m, measure) {
     }
     gs.push(g);
     anchors[offset] = {
-      x: sideways ? ox - size * 0.85 : vertical ? col : ox,
+      x: metrics ? ox : sideways ? ox - size * 0.85 : vertical ? col : ox,
       y: sideways ? by - (size + width) / 2 : vertical ? pen : by - size * 0.85,
       h: size,
       w: vertical ? size : 1,
@@ -532,8 +545,9 @@ export function fastLayout(m, measure) {
       w: vertical ? last.size : 1,
       vertical: !!vertical,
     };
-  const localLine = !geometrySame && !splitLigature && preserveLine(m, gs, anchors);
+  const localLine = !column && !geometrySame && !splitLigature && preserveLine(m, gs, anchors);
   if (
+    !column &&
     !geometrySame &&
     !localLine &&
     m.layoutMode !== "reflow" &&
@@ -560,7 +574,7 @@ export function fastLayout(m, measure) {
     mappingComplete: true,
     fallbackCount: details.length,
     fallbackDetails: details,
-    layoutMode: geometrySame
+    layoutMode: geometrySame || column
       ? "原始字位"
       : localLine
         ? "局部行重排"

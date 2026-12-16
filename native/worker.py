@@ -382,7 +382,7 @@ def recognize(pdf,r,args):
   if bmp is not None:bmp.close()
   page.close()
 
-def run(args, *, _preview=False, _tagged_preview_page=None):
+def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None):
  global CACHED_PDF,CACHED_PATH
  if args.get('command') in ('large-info','large-save','large-page','large-text'):
   from large_pdf import process
@@ -501,9 +501,10 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
      edit['_previewLimit']=1200
      edit['_previewImage']=args['imagePreviews'].get(str(edit.get('index')))
   blocks=[{**b,'page':target} for b in read_blocks(args) if b['page']==number]
-  data=run({'command':'apply','page':target,'bytes':base64.b64encode(page_data).decode(),'edits':edits,'blocks':blocks,'ocr':blocks,'resolvedForms':True},_preview=True,_tagged_preview_page=target if tagged else None)['bytes']
+  column_ids=set()
+  data=run({'command':'apply','page':target,'bytes':base64.b64encode(page_data).decode(),'edits':edits,'blocks':blocks,'ocr':blocks,'resolvedForms':True},_preview=True,_tagged_preview_page=target if tagged else None,_column_ids=column_ids)['bytes']
   if args.get('imagePreviews') is not None:data=compact_preview(data)
-  return {'pdf':data}
+  return {'pdf':data,**({'preservedColumns':sorted(column_ids)} if column_ids else {})}
  import pypdfium2 as p
  # Keep a document open across requests only for OCR jobs (stable input path,
  # worker killed when the job ends). One-off OCR inputs are per-request temp or
@@ -635,7 +636,7 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
    def progress(number):
     if args.get('progress'):emit({'progress':{'page':number,'stage':'write'}})
    data=compose(data,args.get('edits',[]),read_blocks(args),inspect,fragment,progress,preview=_preview,
-                tagged_preview_page=_tagged_preview_page,targeted=not args.get('ocrFile') and not args.get('ocr'))
+                tagged_preview_page=_tagged_preview_page,targeted=not args.get('ocrFile') and not args.get('ocr'),column_ids=_column_ids)
    if 'output' in args:Path(args['output']).write_bytes(data);return {'bytes':len(data)}
    return {'bytes':base64.b64encode(data).decode()}
   if cmd=='ocr':return recognize(pdf,p.raw,args)

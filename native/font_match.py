@@ -381,8 +381,9 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                     # Numbered masks (/a0, /a1, …) are glyph IDs, not Latin text.
                     procs=f.get('/CharProcs',{}).get_object()
                     bitmap=bool(procs) and all(k=='/.notdef' or re.fullmatch(r'/[a-zA-Z]*\d+',str(k)) for k in procs)
+            from vertical_text import vertical_font
             meta={'fontKey':key,'fontName':name.split('+')[-1],'fontFallback':reason,'fontSubset':bool(re.match(r'^[A-Z]{6}\+',name)),
-                  'writingMode':'vertical-rl' if f.get('/Encoding')=='/Identity-V' else 'horizontal-tb', 'fontOriginalName':name, 'fontResolution':'embedded' if key else 'unresolved',
+                  'writingMode':'vertical-rl' if vertical_font(f) else 'horizontal-tb', 'fontOriginalName':name, 'fontResolution':'embedded' if key else 'unresolved',
                   'fontEmbedded':bool(embedded),'fontBrowserReady':bool(key)}
             # Only missing streams permit name resolution. Broken embedded cmap is
             # a different failure and must not be silently relabelled as unembedded.
@@ -413,7 +414,8 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
             if key and intrinsic_style is not None and intrinsic_style.get('italic'):
                 meta['fontItalic']=True
             available[str(resource)]=meta
-    state={'font':None,'charSpacing':0,'wordSpacing':0,'horizontalScale':100};stack=[];states={}
+    state={'font':None,'charSpacing':0,'wordSpacing':0,'horizontalScale':100,'rise':0};stack=[];states={}
+    vertical_cache={}
     for i,(args,op) in enumerate(stream.operations):
         if op==b'q':stack.append(state.copy())
         elif op==b'Q':state=stack.pop() if stack else state
@@ -421,6 +423,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
         elif op==b'Tc':state['charSpacing']=float(args[0])
         elif op==b'Tw':state['wordSpacing']=float(args[0])
         elif op==b'Tz':state['horizontalScale']=float(args[0])
+        elif op==b'Ts':state['rise']=float(args[0])
         if op in (b'Tj',b'TJ',b"'",b'"'):
             if op==b'"':state.update(wordSpacing=float(args[0]),charSpacing=float(args[1]))
             states[i]=state.copy()
@@ -429,6 +432,9 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
         st=states.get(m['at'],{});meta=available.get(st.get('font'),{})
         factor=math.hypot(o['matrix'][0],o['matrix'][1])
         o.update(meta)
+        if meta.get('writingMode')=='vertical-rl':
+            from vertical_text import inspect_column
+            inspect_column(fonts[st['font']],o,m,stream,st,page_height,vertical_cache)
         if st.get('font') in delimiters:
             from type1_restore import suggest_delimiter
             suggest_delimiter(o,m,stream.operations[m['at']],delimiters[st['font']])
