@@ -85,7 +85,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   q("header p").textContent=S.name;
   const history=new Map();
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
-  const inventory=()=>names??=rpc("destinations",{});
+  const inventory=()=>names??=rpc("destinations",{includeAliases:true});
   const current=id=>!closed && rev===id;
   const status=s=>{message.textContent=s;message.title=s;};
   const note=s=>{q(".bp-note").hidden=!s;q(".bp-note").textContent=s;};

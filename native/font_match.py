@@ -209,7 +209,7 @@ def descriptor_program(font):
     if not data:return None,None
     return ext,data
 
-def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
+def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page_height=None):
     import fitz
     from pypdf import PdfReader
     try:from pypdf._cmap import _parse_to_unicode as parse_unicode
@@ -230,7 +230,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
     page=source_page if source_page is not None else PdfReader(io.BytesIO(data)).pages[page_number-1]
     fonts=page['/Resources'].get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     available={};CACHE.mkdir(parents=True,exist_ok=True)
-    type3_groups={};restored_type3={};inferred={}
+    type3_groups={};restored_type3={};inferred={};delimiters={};cid_labels={}
     variants={};variant_budget=[32*1024*1024, 32]
     def type3_identity(f):
         descriptor=f.get('/FontDescriptor',{});descriptor=descriptor.get_object() if hasattr(descriptor,'get_object') else descriptor
@@ -274,7 +274,12 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
                         program=descriptor.get('/FontFile')
                         program=program.get_object() if program else {}
                         segments=tuple(int(program.get(k,-1)) for k in ('/Length1','/Length2','/Length3'))
-                        blob,coverage=restore_type1(blob,cmap,name,segments,f.get('/Encoding'),code_gids=simple_gids)
+                        hints={}
+                        blob,coverage=restore_type1(blob,cmap,name,segments,f.get('/Encoding'),
+                                                    code_gids=simple_gids,code_hints=hints)
+                        if hints:
+                            cmap={**{chr(i):s for i,s in hints.items()},**cmap}
+                            delimiters[str(resource)]=hints
                         if cmap and simple_gids:
                             from ligatures import mapped_scalar
                             # TeX extension fonts can contain several sizes of
@@ -314,6 +319,11 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
                             predefined=fitz.mupdf.pdf_load_system_cmap(f'Adobe-{ordering}-UCS2')
                             cmap={chr(code):chr(cp) for code in cids if code<=65535
                                 for cp in [fitz.mupdf.pdf_lookup_cmap(predefined,code)] if 0<cp<=0x10ffff and not 0xd800<=cp<=0xdfff}
+                        elif registry=='Adobe' and ordering=='Identity':
+                            from cid_outline_text import recover
+                            labels=recover(f,blob,name)
+                            if labels:
+                                cmap=cid_labels[str(resource)]=labels
                     from ligatures import mapped_scalar
                     codes=cmap
                     if (cids is None and gid_map=='/Identity' and f.get('/FolioGIDEncoding')=='/Identity'
@@ -419,16 +429,22 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
         st=states.get(m['at'],{});meta=available.get(st.get('font'),{})
         factor=math.hypot(o['matrix'][0],o['matrix'][1])
         o.update(meta)
+        if st.get('font') in delimiters:
+            from type1_restore import suggest_delimiter
+            suggest_delimiter(o,m,stream.operations[m['at']],delimiters[st['font']])
+        if st.get('font') in cid_labels:
+            from cid_outline_text import suggest
+            suggest(o,m,stream.operations[m['at']],cid_labels[st['font']])
         if st.get('font') in variants:
             try:
                 variants[st['font']].assign(o,stream.operations[m['at']],variant_budget)
             except (OSError,ValueError,TypeError,KeyError,IndexError,RuntimeError,UnicodeError):
                 o['fontVariantWarning']=True
-        if st.get('font') in inferred:
-            from symbolic_text import suggest
-            suggest(o,m,stream.operations[m['at']],inferred[st['font']])
         if 'fontBold' in meta:o['bold']=meta['fontBold'] or o.get('renderMode')==2
         if 'fontItalic' in meta:o['italic']=meta['fontItalic'] or o.get('syntheticItalic',False)
+        if st.get('font') in inferred:
+            from symbolic_text import suggest
+            suggest(o,m,stream.operations[m['at']],inferred[st['font']],page_height)
         o['charSpacing']=st.get('charSpacing',0)*factor;o['wordSpacing']=st.get('wordSpacing',0)*factor
         o['horizontalScale']=st.get('horizontalScale',100)
     return available

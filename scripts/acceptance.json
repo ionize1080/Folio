@@ -31,6 +31,20 @@
   ],
   "native": [
     {
+      "capability": "shared text objects retain independent line and glyph positions",
+      "runtime": "python",
+      "args": [
+        "tests/shared-line-site-284.py"
+      ]
+    },
+    {
+      "capability": "repeat edits in shared forms preserve adjacent text and image clips",
+      "runtime": "python",
+      "args": [
+        "tests/editor-yearbook.py"
+      ]
+    },
+    {
       "capability": "native-font corrections preserve exact word boundaries",
       "runtime": "python",
       "args": [

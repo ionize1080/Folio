@@ -22,14 +22,48 @@ def _code_maps(font):
     return step,widths,default,mapping,reverse
 
 
+def _owned_show(stream, mapped, old):
+    """Only our complete single-show wrapper may be exchanged with a patch."""
+    scopes=mapped.get('semanticScopes',())
+    at=mapped['at']
+    if (at<1 or at+1>=len(stream.operations) or len(scopes)!=1 or
+            scopes[0]!={'at':at-1,'end':at+1,'count':1,'text':old} or
+            mapped.get('flowGroup')!=at-1 or mapped.get('flowText')!=old or
+            mapped.get('actualText')!=old or stream.operations[at+1][1]!=b'EMC'):
+        return False
+    args,op=stream.operations[at-1]
+    return (op==b'BDC' and len(args)==2 and args[0]=='/FolioParagraph'
+            and isinstance(args[1],dict) and
+            set(args[1])=={'/FolioText','/FolioSoftBreaks','/ActualText'})
+
+
+def _unadjusted_widths(page, stream, at, font):
+    """Recognise the font restored immediately after an aliased single show.
+
+    A previous narrower correction may give a code a wider logical width
+    throughout this invocation. It still paints the original glyph. Compare
+    the actual face, encoding and font program before using its base widths.
+    """
+    if at<2 or at+2>=len(stream.operations):return None
+    before,op=stream.operations[at-2]
+    after,restore=stream.operations[at+2]
+    if (op!=b'Tf' or restore!=b'Tf' or not str(before[0]).startswith('/FolioPatch')
+            or before[1]!=after[1]):return None
+    base=page['/Resources']['/Font'][after[0]].get_object()
+    def face(d):
+        return {k:v for k,v in d.items() if k not in ('/FirstChar','/LastChar','/Widths')}
+    if face(base)!=face(font):return None
+    return font_metrics(base)[1]
+
+
 def correction(page, stream, mapped, description, flow, cache=None):
     try:
-        # Existing ActualText is removed by the semantic-aware replacement path.
-        if mapped.get('semanticScopes'):return None
         model=flow.get('model') or {}; original=model.get('originalLayout') or {}
         if model.get('fittedInk'):return None
         old=original.get('text'); new=model.get('text')
         if not old or not new or old==new or len(old)!=len(new): return None
+        owned=bool(mapped.get('semanticScopes'))
+        if owned and not _owned_show(stream,mapped,old):return None
         if old!=description.get('text') or len(flow.get('sources',[]))!=1:return None
         if model.get('layoutMode')=='reflow' or model.get('frames') or model.get('cell') or model.get('columns',1)!=1:return None
         if any(model.get(k)!=v for k,v in original.get('settings',{}).items()):return None
@@ -88,9 +122,15 @@ def correction(page, stream, mapped, description, flow, cache=None):
                 original_codes.extend(int.from_bytes(raw[j:j+step],'big') for j in range(0,len(raw),step))
         if ''.join(mapping.get(c,'\ufffd') for c in original_codes)!=old:return None
         adjusted={}
+        base_widths=_unadjusted_widths(page,stream,at,font) if owned and step==1 else None
         for before,char in zip(original_codes,new):
             after=reverse[char][0];wa=widths.get(after,default);wb=widths.get(before,default)
-            if wa is None or wb is None or wa>wb+.01:return None
+            if wa is None or wb is None:return None
+            # Compare painted widths, but compensate using the actual resource
+            # metrics below so all pre-existing TJ displacements stay intact.
+            if base_widths and before in base_widths and after in base_widths:
+                if base_widths[after]>base_widths[before]+.01:return None
+            elif wa>wb+.01:return None
             if after!=before and wb>wa+.01:adjusted[after]=max(adjusted.get(after,wa),wb)
         result=[];cursor=0
         for value in values:

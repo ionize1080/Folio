@@ -550,7 +550,11 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
     annotate(p.raw,page,out['objects'])
     from original_layout import inspect as inspect_origins
     inspect_origins(p.raw,page,tp,out['objects'],out['size'][1])
-   tp.close();page.close()
+   tp.close()
+   if not artwork:
+    from original_layout import restore_owned_origins
+    restore_owned_origins(p.raw,page,out['objects'],out['size'][1])
+   page.close()
    from content import check_editable,map_objects
    from pypdf import PdfReader
    pg=PdfReader(io.BytesIO(data)).pages[page_no-1]
@@ -568,7 +572,8 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
     out['objects']=[o for o in out['objects'] if o['type'] in kinds]
    else:
     from font_match import inspect_fonts
-    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0],source_page=pg) if parsed else {}
+    out['fonts']=inspect_fonts(data,page_no,out['objects'],mapped,parsed[0],source_page=pg,
+                               page_height=out['size'][1]) if parsed else {}
     from table_geometry import inspect_tables
     out['tables']=inspect_tables(data,page_no)
    # PDFium object coordinates are in PDF user space; the visible editor uses

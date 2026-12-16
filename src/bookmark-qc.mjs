@@ -16,7 +16,7 @@ export function auditBookmarks(nodes,pageCount,{ignoreCase=true}={}){
     if(t.page!=null){if(!Number.isInteger(t.page)||t.page<1||t.page>pageCount)add(n,'page','目标页码超出文档范围');else pages.add(t.page);}
     if(t.kind==='dest'){
       if(t.page==null)add(n,'page','缺少目标页码');
-      if(!(t.mode in MODES)||!Array.isArray(t.args)||t.args.length!==MODES[t.mode]||t.args.some(v=>v!==null&&!Number.isFinite(v)))add(n,'coordinates','跳转坐标无效',true);
+      if(typeof t.mode!=='string'||!Object.hasOwn(MODES,t.mode)||!Array.isArray(t.args)||t.args.length!==MODES[t.mode]||t.args.some(v=>v!==null&&!Number.isFinite(v)))add(n,'coordinates','跳转坐标无效',true);
       else if(t.mode==='FitR'&&(t.args.some(v=>v===null)||t.args[2]<=t.args[0]||t.args[3]<=t.args[1]))add(n,'coordinates','跳转矩形无效',true);
       else if(t.mode==='XYZ'&&t.args[2]<0)add(n,'coordinates','缩放比例为负数',true);
     }else if(t.kind==='preserve'){

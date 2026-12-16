@@ -221,8 +221,9 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
             if not partial and consecutive and any(
                     entry['at'] not in selected and not harmless(entry) for entry in raw_objects
                     if scope['at'] < entry['at'] < scope['end']):
-                from text_advance import tagged_line_site
-                site = tagged_line_site(stream, entries, scope)
+                from text_advance import text_line_site
+                site = text_line_site(stream, entries, scope,
+                                      page_cache.get('advances') if page_cache else None)
                 if site:
                     scopes[0] = {**scope, 'lineSite': site}
                     partial = True

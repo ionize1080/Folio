@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import sys
 import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'native'))
-from text_advance import shared_line_site
+from text_advance import earlier_paint_site, shared_line_site
 
 
 class SharedLineSite(unittest.TestCase):
@@ -26,6 +26,20 @@ class SharedLineSite(unittest.TestCase):
         self.assertIsNone(self.site((3, 7)))
         self.assertIsNone(self.site((10,)))
         self.assertIsNone(self.site(extra={'structureScopes': [{'mcid': 1}]}))
+
+    def test_earlier_show_preserves_relative_lines_and_respects_tags_and_clipping(self):
+        self.ops[6] = ([0.2,0.3,0.4], b'rg')
+        def site(**opts):
+            entries = [dict(at=5,begin=0,end=11,**opts)]
+            return earlier_paint_site(SimpleNamespace(operations=self.ops), entries, {})
+        anchor, commands, reset = site()
+        self.assertEqual(anchor, 4)
+        self.assertEqual(commands, [([10,90], b'Td'),([0,-12], b'Td')])
+        self.assertIn(([100], b'Tz'), reset)
+        self.assertIsNone(site(semanticScopes=[{}]))
+        self.assertIsNone(site(structureScopes=[{}]))
+        self.ops[6] = ([4], b'Tr')
+        self.assertIsNone(site())
     def test_clipping_and_ambiguous_cursor_are_left_alone(self):
         self.ops[1] = ([7], b'Tr')
         self.assertIsNone(self.site())

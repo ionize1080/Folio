@@ -139,3 +139,89 @@ test("bookmark creation preserves view offsets, style and explicit zoom choices"
     assert.equal(n.color,settings.bookmarkColor);assert.ok(n.bold&&!n.italic);
   }
 });
+
+async function withTargets(pdf,entries) {
+  const c=pdf.context, root=c.obj({Type:"Outlines",Count:entries.length}), parent=c.register(root);
+  const refs=entries.map((entry,i)=>c.register(c.obj({Title:PDFString.of("Item "+i),Parent:parent,...entry})));
+  refs.forEach((ref,i)=>{
+    if(i) c.lookup(ref).set(N("Prev"),refs[i-1]);
+    if(i+1<refs.length) c.lookup(ref).set(N("Next"),refs[i+1]);
+  });
+  root.set(N("First"),refs[0]);
+  root.set(N("Last"),refs.at(-1));
+  pdf.catalog.set(N("Outlines"),parent);
+  return pdf.save();
+}
+
+test("structure destinations search page content in order, prefer valid SD and fall back to D", async()=>{
+  const pdf=await PDFDocument.create(), c=pdf.context;
+  const [p1,p2,p3]=[pdf.addPage(),pdf.addPage(),pdf.addPage()];
+  const empty=c.register(c.obj({Type:"StructElem",S:"P",K:[]}));
+  const cycle=c.register(c.obj({Type:"StructElem",S:"P"}));
+  c.lookup(cycle).set(N("K"),c.obj([cycle,empty]));
+  const leaf=c.register(c.obj({Type:"StructElem",S:"H1",Pg:p3.ref,K:0}));
+  const group=c.register(c.obj({Type:"StructElem",S:"Sect",Pg:p1.ref,K:[cycle,empty,leaf]}));
+  const obj=c.register(c.obj({Type:"Annot",P:p2.ref}));
+  const linked=c.register(c.obj({Type:"StructElem",S:"Link",K:{Type:"OBJR",Obj:obj}}));
+  const mark=c.register(c.obj({Type:"StructElem",S:"P",Pg:p1.ref,K:[{Type:"MCR",Pg:p2.ref,MCID:9}]}));
+  const D=[p1.ref,N("Fit")], SD=[group,N("FitH"),208];
+  pdf.catalog.set(N("Dests"),c.obj({Chap:{D,SD}}));
+  const input=await withTargets(pdf,[
+    {Dest:SD},{A:{S:"GoTo",D,SD}},{Dest:N("Chap")},
+    {Dest:[linked,N("Fit")]},{Dest:[mark,N("Fit")]},{Dest:[cycle,N("Fit")]},
+    {A:{S:"GoTo",D:[p2.ref,N("Fit")],SD:[p3.ref,N("Fit")]}},
+    {A:{S:"GoToR",F:PDFString.of("other.pdf"),D:[0,N("Fit")],SD:[PDFString.of("ID"),N("Fit")]}}
+  ]);
+  const engine=new PdfEngine(), {nodes}=await engine.open(input);
+  assert.deepEqual(nodes.map(n=>n.target.page),[3,3,3,2,2,1,2,undefined]);
+  assert.equal(nodes[2].target.named,"Chap");
+  assert.deepEqual(nodes[1].target.args,[208]);
+  assert(nodes[7].target.external);
+  nodes[1].title="Edited heading";
+  const saved=new PdfEngine(), reread=await saved.open(await engine.save({nodes}));
+  assert.deepEqual(reread.nodes.map(n=>n.target.page),nodes.map(n=>n.target.page));
+  for(const i of [1,6,7])assert(saved.sources.get(reread.nodes[i].sourceRef).lookup(N("A")).has(N("SD")));
+});
+
+test("a name and two byte strings with identical display names retain three independent destinations",async()=>{
+  const pdf=await PDFDocument.create(), c=pdf.context;
+  const [p1,p2,p3]=[pdf.addPage(),pdf.addPage(),pdf.addPage()];
+  const plain=PDFString.of("A"),unicode=PDFHexString.fromText("A");
+  pdf.catalog.set(N("Dests"),c.obj({A:[p1.ref,N("Fit")]}));
+  pdf.catalog.set(N("Names"),c.obj({Dests:{Names:[plain,[p2.ref,N("Fit")],unicode,[p3.ref,N("Fit")]]}}));
+  const raw=await withTargets(pdf,[{Dest:N("A")},{Dest:PDFHexString.of("41")},{Dest:unicode}]);
+  const engine=new PdfEngine(),{nodes}=await engine.open(raw);
+  assert.deepEqual(nodes.map(n=>n.target.page),[1,2,3]);
+  const list=fromDestinations(engine.destinations({includeAliases:true}),3);
+  assert.deepEqual(list.map(n=>n.target.page),[1,2,3]);
+  const extra=makeNode("Bookmark",2);extra.target.named="New";
+  const check=new PdfEngine(),reread=await check.open(await engine.save({nodes:[...nodes,extra]}));
+  assert.deepEqual(reread.nodes.map(n=>n.target.page),[1,2,3,2]);
+  assert.deepEqual(destinationNames(check).entries.map(e=>[...e.bytes]),[[65],[78,101,119],[254,255,0,65]]);
+});
+
+test("bad local destinations are preserved on title edits and can be explicitly cleared",async()=>{
+  const pdf=await PDFDocument.create(),c=pdf.context,pg=pdf.addPage();
+  const dest=(mode,...args)=>({Dest:[pg.ref,N(mode),...args]});
+  pdf.catalog.set(N("Dests"),c.obj({Circle:N("Circle")}));
+  const raw=await withTargets(pdf,[
+    {Dest:N("Unresolved")},{Dest:N("Circle")},dest("constructor"),dest("toString"),dest("FitR",0,0,1,PDFNull),
+    dest("FitR",1,2,0,1),dest("XYZ",10,20,-1),dest("FitH",PDFString.of("30")),
+    dest("XYZ",PDFNull,8,0),{}
+  ]);
+  const e=new PdfEngine(),{nodes}=await e.open(raw);
+  assert(nodes.slice(0,8).every(n=>n.target.kind==="preserve" && n.target.page==null));
+  assert.equal(nodes[8].target.page,1);
+  assert.equal(nodes[9].target.kind,"none");
+  nodes[0].title="Still unresolved";
+  const next=new PdfEngine(), reread=await next.open(await e.save({nodes}));
+  assert.equal(next.sources.get(reread.nodes[0].sourceRef).get(N("Dest")).decodeText(),"Unresolved");
+  const plan=targetPlan(reread.nodes,[...reread.nodes.slice(0,8),reread.nodes[9]],"clear");
+  assert.equal(plan.skipped,1);
+  const output=await new PdfEngine().open(await next.save({nodes:plan.apply()}));
+  assert(output.nodes.slice(0,8).every(n=>n.target.kind==="none"));
+  assert.equal(output.nodes[8].target.page,1);
+  const invalid=makeNode("Invalid",1);
+  invalid.target={kind:"dest",page:1,mode:["Fit"],args:[]};
+  assert.throws(()=>validate([invalid],1),/跳转模式/);
+});

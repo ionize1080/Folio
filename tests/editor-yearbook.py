@@ -3,7 +3,8 @@ No user document content is included in these fixtures or published artifacts.
 """
 import io,sys,json,base64,copy
 from pathlib import Path
-from p8_helpers import inspect,models,save,pixels,dump,OUT,ROOT
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from p8_helpers import inspect,models,save,pixels,dump,OUT,ROOT,layout
 import fitz,pypdfium2 as pdfium,worker
 from PIL import Image
 from pypdf import PdfReader,PdfWriter
@@ -37,7 +38,13 @@ outer=p['/Resources']['/XObject']['/Outer'];leaf=outer['/Resources']['/XObject']
 current=raw
 for year in ['2025','2024','2023']:
  _,ms=models(current);assert len(ms)==2
- m=next(m for m in ms if m['frame']['x']<250);m['text']=m['text'][:-4]+year;current=save(current,m)
+ m=next(m for m in ms if m['frame']['x']<250)
+ origins=[g['originX'] for g in m['originalLayout']['glyphs']]
+ assert len(origins)==13 and all(a<b for a,b in zip(origins,origins[1:])),origins
+ m['text']=m['text'][:-4]+year
+ result=layout(m)
+ assert result['layoutMode']=='原始字位' and not result['frameOverset'] and not result['overflow']
+ current=save(current,m,result=result)
  assert pixels(raw,1)==pixels(current,1)
  assert pixels(raw,0,fitz.Rect(260,0,520,200))==pixels(current,0,fitz.Rect(260,0,520,200))
  _,ms=models(current);assert {m['text'].strip() for m in ms}=={'Yearbook '+year,'Yearbook 2026'}
@@ -66,7 +73,6 @@ d=fitz.open();p=d.new_page(width=240,height=160);p.insert_font(fontname='F',font
 p.insert_text((20,50),'2024 report\n2024 report',fontname='F',fontsize=14)
 for xref in p.get_contents():d.update_stream(xref,d.xref_stream(xref).replace(b'BT',b'BT -.5 Tc'))
 current=d.tobytes();(OUT/'yearbook-tracked-text.pdf').write_bytes(current);_,ms=models(current);m=next(m for m in ms if '\n' in m['text']);m['text']=m['text'].replace('2024','2023')
-from story import layout
 result=layout(m);assert result['layoutMode']=='原始字位',result['layoutMode'];edited=save(current,m,result=result)
 with fitz.open(stream=edited,filetype='pdf') as doc:assert doc[0].get_text().splitlines()==['2023 report','2023 report']
 checks.append('Negative tracking: numeric correction preserves original two-line layout and extracted repeated characters')
@@ -90,7 +96,31 @@ for options in [{'curves':[[0,0],[128,170],[255,255]]},{'contrast':20},{'brightn
  for rect in [fitz.Rect(0,0,240,49),fitz.Rect(0,201,240,240),fitz.Rect(0,0,34,240),fitz.Rect(196,0,240,240)]:assert pixels(raw,0,rect)==pixels(current,0,rect)
 assert pixels(raw)!=pixels(current)
 checks.append('Partially rectangle-clipped photo: editable curves, identity exact, three saved edits keep crop, outside pixels and shared sibling')
+def image_mask(data, engine):
+ if engine=='pdfium':
+  with pdfium.PdfDocument(data) as doc:
+   page=doc[0];bitmap=page.render(scale=2)
+   try:rgb=bitmap.to_pil().convert('RGB')
+   finally:bitmap.close();page.close()
+ else:
+  with fitz.open(stream=data,filetype='pdf') as doc:
+   pix=doc[0].get_pixmap(matrix=fitz.Matrix(2,2))
+   rgb=Image.frombytes('RGB',(pix.width,pix.height),pix.samples)
+ return rgb.convert('L').point(lambda v:255 if v==255 else 0).tobytes()
+
+# Mapped image invocations are now editable inside the existing clip.
+# Require identical pixels on a no-op and preserve the actual clipped
+# silhouette and the shared sibling page after a visible colour change.
 for clip in [b'20 20 m 220 20 l 120 220 l h W n ',b'20 20 m 30 220 200 220 220 20 c h W n ']:
- pg[N('/Contents')]=stream(w,b'q '+clip+original+b' Q');r=inspect(dump(w));assert not next(o for o in r['objects'] if o['type']=='image')['editable']
-checks.append('Nonrectangular and curved image clips remain protected; existing text-clip tests run separately')
+ pg[N('/Contents')]=stream(w,b'q '+clip+original+b' Q')
+ before=dump(w)
+ obj=next(o for o in inspect(before)['objects'] if o['type']=='image')
+ assert obj['editable']
+ same(before,apply(before,obj))
+ after=apply(before,obj,adjustments={'brightness':-15})
+ assert pixels(before)!=pixels(after) and pixels(before,1)==pixels(after,1)
+ for engine in ('pdfium','mupdf'):
+  mask=image_mask(before,engine)
+  assert min(mask)==0 and max(mask)==255 and mask==image_mask(after,engine)
+checks.append('Polygon and curved image clips preserve their masks and shared sibling in two renderers')
 (OUT/'yearbook-native-report.json').write_text(json.dumps({'platform':sys.platform,'checks':checks,'errors':[]},indent=2));print(json.dumps({'checks':checks,'errors':[]}))

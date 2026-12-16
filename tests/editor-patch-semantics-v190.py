@@ -46,6 +46,14 @@ last=save(first,again)
 inspection,ms=models(last)
 assert any(m['text']==again['text'] and m['softBreaks']==[] for m in ms)
 with fitz.open(stream=last,filetype='pdf')as pdf:assert pdf[0].get_text().splitlines()==[again['text'],'Untouched neighbor']
+with pdfium.PdfDocument(last)as pdf:
+    page=pdf[0];tp=page.get_textpage()
+    assert tp.get_text_range().splitlines()==[again['text'],'Untouched neighbor']
+    tp.close();page.close()
+contents=PdfReader(io.BytesIO(last)).pages[0].get_contents().get_data()
+assert contents.count(b'/FolioParagraph')==contents.count(b'/ActualText')==1
+assert model['text'].encode() not in contents
+assert pixels(first,clip=fitz.Rect(0,0,140,90))==pixels(last,clip=fitz.Rect(0,0,140,90))
 assert pixels(raw,1)==pixels(last,1)
 assert pixels(raw,clip=fitz.Rect(0,100,300,200))==pixels(last,clip=fitz.Rect(0,100,300,200))
 assert pdfium_pixels(raw,1)==pdfium_pixels(last,1)

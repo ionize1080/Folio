@@ -3,7 +3,7 @@ import { clone, depths, descendants, makeNode, MODES } from "./model.mjs";
 export function localTarget(t,count=Infinity) {
   return t && !t.external && (!t.actionType || t.actionType==="GoTo") &&
     Number.isSafeInteger(t.page) && t.page>0 && t.page<=count &&
-    Object.hasOwn(MODES,t.mode) && Array.isArray(t.args) && t.args.length===MODES[t.mode]
+    typeof t.mode==="string" && Object.hasOwn(MODES,t.mode) && Array.isArray(t.args) && t.args.length===MODES[t.mode]
     && t.args.every(v=>v===null || Number.isFinite(v))
     && (t.mode!=="FitR" || (t.args.every(Number.isFinite) && t.args[2]>t.args[0] && t.args[3]>t.args[1]))
     && (t.mode!=="XYZ" || t.args[2]===null || t.args[2]>=0);
@@ -105,7 +105,9 @@ export function targetPlan(nodes,chosen,operation,inventory=[],prefix="") {
     const t=n.target;
     let target;
     if(operation==="clear") {
-      if(t.kind==="none"||(!t.actionType&&!t.page&&!t.named)) { skipped++; continue; }
+      // An unresolved /Dest or /A still exists in the source dictionary.
+      // Explicitly clearing it is useful even when there is no page to show.
+      if(t.kind==="none") { skipped++; continue; }
       target={kind:"none"};
     } else {
       if (!localTarget(t) || t.hasNext || (operation==="name" && t.named)
@@ -115,7 +117,7 @@ export function targetPlan(nodes,chosen,operation,inventory=[],prefix="") {
       if(operation==="name") target.named=allocate(prefix+n.title,used,next);
     }
     changes.set(n.id,target);
-    rows.push({id:n.id,title:n.title,page:t.page,before:t.named||t.actionType||t.mode,after:target.named||target.mode||"—"});
+    rows.push({id:n.id,title:n.title,page:t.page,before:t.named||t.actionType||t.mode||t.label||"—",after:target.named||target.mode||"—"});
   }
   return {rows,skipped,apply:()=>nodes.map(n=>changes.has(n.id)?{...n,target:changes.get(n.id)}:n)};
 }

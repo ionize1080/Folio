@@ -67,6 +67,59 @@ def inspect(r,page,tp,objects,height):
         o.setdefault('glyphs',[]).append(glyph)
         pending=(i,o,cp,glyph) if 0xd800<=cp<=0xdbff else None
 
+def restore_owned_origins(r, page, objects, height):
+    """Read real anchors hidden by a previously saved paragraph's ActualText.
+
+    Called only on the disposable inspection page, after recording raw object
+    signatures and closing its first text page. The source bytes and the
+    logical text used by save validation never change.
+    """
+    remove = getattr(r, 'FPDFPageObjMark_RemoveParam', None)
+    if remove is None:
+        return
+    retry = []
+    for obj in objects:
+        gs = obj.get('glyphs')
+        if not gs or len(gs) < 2 or not any(
+                abs(a['originX']-b['originX']) < .001 and abs(a['baseline']-b['baseline']) < .001
+                and abs(a['x']-b['x']) > .01 for a,b in zip(gs,gs[1:])):
+            continue
+        text = ''.join(g['text'] for g in gs)
+        # A distant neighbour can add an unpainted trailing separator to
+        # GetText. Both marked parameters must still equal the glyphs exactly.
+        if (len(text) > 32768 or not text.strip() or
+                text.rstrip(' ') != obj.get('text', '').rstrip(' ')):
+            continue
+        item = r.FPDFPage_GetObject(page, obj['index'])
+        expected = (text + '\0').encode('utf-16-le')
+        name = 'FolioParagraph\0'.encode('utf-16-le')
+        buf = (C.c_ushort * (max(len(name),len(expected)) // 2))()
+        length = C.c_ulong()
+        for i in range(r.FPDFPageObj_CountMarks(item)):
+            mark = r.FPDFPageObj_GetMark(item, i)
+            if (not mark or not r.FPDFPageObjMark_GetName(mark, buf, len(name), C.byref(length))
+                    or length.value != len(name) or C.string_at(buf,len(name)) != name):
+                continue
+            if not all(r.FPDFPageObjMark_GetParamStringValue(mark,key,buf,len(expected),C.byref(length))
+                       and length.value == len(expected) and C.string_at(buf,len(expected)) == expected
+                       for key in (b'FolioText',b'ActualText')):
+                continue
+            if remove(item,mark,b'ActualText'):
+                retry.append(dict(index=obj['index'],type='text',text=text))
+            break
+    if not retry:
+        return
+    tp = page.get_textpage()
+    try:
+        inspect(r,page,tp,retry,height)
+    finally:
+        tp.close()
+    for candidate in retry:
+        glyphs = candidate.get('glyphs', ())
+        if ''.join(g['text'] for g in glyphs) == candidate['text']:
+            objects[candidate['index']]['glyphs'] = glyphs
+
+
 def _edit_mapping(old, text):
     """Map unchanged Unicode scalars and return the affected source interval.
 
@@ -450,6 +503,7 @@ def render(m):
     from glyph_writer import GlyphWriter
     writer=GlyphWriter(page)
     painted=0
+    estimated=set()
     for i,t in enumerate(tokens):
         t['originX'],t['baseline']=placement[i]
     source_ink={(g['text'],g['style'].get('fontKey'),g['style'].get('size'),g['style'].get('horizontalScale',100)):g for g in gs}
@@ -475,7 +529,9 @@ def render(m):
             # subsets; that box can be twice as wide as this glyph's advance.
             ref=None if t['fallbackFont'] else source_ink.get((t['text'],t['fontKey'],t['size'],t['scale']*100))
             if ref:box={'x':x+ref['x']-ref['originX'],'y':y+ref['y']-ref['baseline'],'w':ref['w'],'h':ref['h']}
-            else:box={'x':x,'y':y-t['size']*.85,'w':t['width'],'h':t['size']}
+            else:
+                estimated.add(i)
+                box={'x':x,'y':y-t['size']*.85,'w':t['width'],'h':t['size']}
         mapped.append({**box,'start':t['start'],'end':t['end'],'originX':x,'baseline':y,'line':round(y,3),'size':t['size']})
     writer.finish()
     from text_semantics import expand_preview
@@ -488,6 +544,19 @@ def render(m):
     # PDFium can give an invisible trailing space an advance beyond the ink
     # bounds. It remains a caret position, but must not make an unchanged (or
     # same-width corrected) paragraph report overflow and demand reflow.
-    f=m['frame'];overflow=any((g['x']+g['w']>f['x']+f['width']+.5 or g['y']+g['h']>f['y']+f['height']+.5)
-                             for g,t in zip(mapped,tokens) if not t['text'].isspace())
+    f=m['frame']
+    right,bottom=f['x']+f['width']+.5,f['y']+f['height']+.5
+    def outside(g):
+        return g['x']+g['w']>right or g['y']+g['h']>bottom
+    overflow=any(outside(g) for g,t in zip(mapped,tokens) if not t['text'].isspace())
+    if (overflow and exact and mode=='原始字位' and estimated and
+            not any(i not in estimated and not t['text'].isspace() and outside(g)
+                    for i,(g,t) in enumerate(zip(mapped,tokens)))):
+        # The source frame ends at the painted outline. For a new character
+        # without reference ink we only know its advance, including the right
+        # side bearing. Confirm a possible overflow on the actual PDF fragment.
+        from fit_ink import ink
+        bounds=ink(blob)
+        if bounds is not None:
+            overflow=bounds[2]>right or m['pageHeight']-bounds[1]>bottom
     return {'engine':'Folio anchored layout / MuPDF','layoutMode':mode,'engineVersion':fitz.VersionBind,'fragment':base64.b64encode(blob).decode(),'svg':svg,'previewBounds':preview_bounds,'glyphs':mapped,'positions':[], 'anchors':[], 'frames':[[f['x'],f['y'],f['x']+f['width'],f['y']+f['height']]],'frameOverset':overflow,'overflow':overflow and not m.get('allowOverflow'),'mappingComplete':True,'fallbackCount':len(details),'fallbackDetails':details,'spacingLimited':False}

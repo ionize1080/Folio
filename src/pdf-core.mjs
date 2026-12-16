@@ -17,7 +17,7 @@ import { MODES, validate, uid, childrenMap } from "./model.mjs";
 import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable} from './incremental-pdf.mjs';
 import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearanceCommands,isHighlighter} from './annotation-style.mjs';
 import {commentIndex, replyParent} from "./annotation-review.mjs";
-import {destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
+import {byteKey, destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
 const N = (s) => PDFName.of(s),
   str = (o) =>
     o instanceof PDFString || o instanceof PDFHexString
@@ -110,73 +110,101 @@ export class PdfEngine {
     };
   }
   readNames() {
-    const {legacy, modern} = destinationNames(this);
+    const {legacy, modern, entries, byBytes} = destinationNames(this);
     this.legacyDests = legacy;
     this.treeDests = modern;
+    this.byteDests = byBytes;
+    this.destinationEntries = entries;
     return new Map([...legacy, ...modern]);
   }
-  destinations() {
+  destinations({includeAliases=false}={}) {
+    if (includeAliases) {
+      return [
+        ...Array.from(this.legacyDests, ([name,d]) => ({name, ...this.parseDest(d)})),
+        ...this.destinationEntries.map(({name,value}) => ({name, ...this.parseDest(value)})),
+      ];
+    }
     return Array.from(this.named, ([name,d]) => ({name, ...this.parseDest(d)}));
   }
-  resolveStructurePage(ref, seen = new Set()) {
-    const key = ref instanceof PDFRef ? ref.toString() : null;
-    if (key) {
-      if (seen.has(key)) return null;
-      seen.add(key);
-    }
-    const d = this.lookup(ref);
-    if (!(d instanceof PDFDict)) return null;
-    const isStruct = !!(d.get(N("S")) || d.get(N("K")) || d.get(N("Pg")));
-    if (!isStruct) return null;
-    const directPg = d.get(N("Pg"));
-    if (directPg instanceof PDFRef && this.refs.has(directPg.toString()))
-      return this.refs.get(directPg.toString());
-    const kids = this.lookup(d.get(N("K")));
-    const list = kids instanceof PDFArray ? kids.asArray() : kids ? [kids] : [];
-    for (const item of list) {
-      const k = this.lookup(item);
-      if (k instanceof PDFDict) {
-        const pg = k.get(N("Pg"));
-        if (pg instanceof PDFRef && this.refs.has(pg.toString()))
-          return this.refs.get(pg.toString());
-        const nested = this.resolveStructurePage(item, seen);
-        if (nested) return nested;
+  resolveStructurePage(ref) {
+    // ISO 32000-2 §12.3.2.3. Only use page one once all descendants
+    // have been searched. Empty branches must not mask a later content item.
+    const root = this.lookup(ref);
+    if (!(root instanceof PDFDict) ||
+        (str(root.get(N("Type")))!=="StructElem" &&
+        !(root.has(N("S")) && (root.has(N("K")) || root.has(N("Pg")))))) return null;
+    const stack=[{item:root}], seen=new Set();
+    const pageOf=r=>r instanceof PDFRef ? this.refs.get(r.toString()) : undefined;
+    while (stack.length) {
+      const {item,parentPage}=stack.pop(), node=this.lookup(item);
+      if (node instanceof PDFNumber) {
+        if (parentPage && Number.isSafeInteger(num(node)) && num(node)>=0) return parentPage;
+        continue;
+      }
+      if (!(node instanceof PDFDict || node instanceof PDFArray) || seen.has(node)) continue;
+      seen.add(node);
+      if (node instanceof PDFArray) {
+        for (let i=node.size()-1;i>=0;i--) stack.push({item:node.get(i),parentPage});
+        continue;
+      }
+      const type=str(this.lookup(node.get(N("Type"))));
+      const pg=pageOf(node.get(N("Pg")));
+      if (type==="MCR" || type==="OBJR" || node.has(N("MCID")) || node.has(N("Obj"))) {
+        const obj=this.lookup(node.get(N("Obj")));
+        const objectPage=obj instanceof PDFDict && pageOf(obj.get(N("P")));
+        if (pg || objectPage || parentPage) return pg || objectPage || parentPage;
+      } else if (node.has(N("K"))) {
+        stack.push({item:node.get(N("K")),parentPage:pg});
+      } else if (pg && (type==="StructElem" || node.has(N("S")))) {
+        // Older files may supply only the leaf's page pointer.
+        return pg;
       }
     }
     return this.pages.length ? 1 : null;
   }
-  parseDest(obj, seen = new Set()) {
-    let a = this.lookup(obj);
-    if (a instanceof PDFDict) a = this.lookup(a.get(N("D")));
-    if (
-      a instanceof PDFName ||
-      a instanceof PDFString ||
-      a instanceof PDFHexString
-    ) {
-      const name = str(a);
-      if (seen.has(name)) return null;
-      seen.add(name);
-      const preferred = a instanceof PDFName ? this.legacyDests : this.treeDests;
-      const resolved = this.parseDest(preferred?.get(name) ?? this.named.get(name), seen);
-      return resolved ? { ...resolved, named: name } : null;
+  destinationView(a,structureOnly=false) {
+    if (!(a instanceof PDFArray) || a.size()<2) return null;
+    const pageRef=a.get(0), view=this.lookup(a.get(1));
+    if (!(pageRef instanceof PDFRef) || !(view instanceof PDFName)) return null;
+    const mode=str(view);
+    if (!Object.hasOwn(MODES,mode)) return null;
+    const page=(structureOnly?null:this.refs.get(pageRef.toString())) ??
+      this.resolveStructurePage(pageRef);
+    if (!page) return null;
+    const args=[];
+    for (let i=0; i<MODES[mode]; i++) {
+      if (i+2>=a.size()) {
+        args.push(null);
+        continue;
+      }
+      const item=this.lookup(a.get(i+2));
+      if (item!==PDFNull && !Number.isFinite(num(item))) return null;
+      args.push(num(item));
     }
-    if (!(a instanceof PDFArray) || a.size() < 2) return null;
-    const pageRef = a.get(0),
-      page =
-        pageRef instanceof PDFRef
-          ? (this.refs.get(pageRef.toString()) ??
-            this.resolveStructurePage(pageRef))
-          : null,
-      mode = str(this.lookup(a.get(1)));
-    if (!page || !(mode in MODES)) return null;
-    if (mode === "FitR" && a.size() < 6) return null;
-    return {
-      page,
-      mode,
-      args: Array.from({ length: MODES[mode] }, (_, i) =>
-        i + 2 < a.size() ? num(this.lookup(a.get(i + 2))) : null,
-      ),
-    };
+    if (mode==="FitR" && (args.some(v=>v===null) || args[2]<=args[0] || args[3]<=args[1])) return null;
+    if (mode==="XYZ" && args[2]!==null && args[2]<0) return null;
+    return {page,mode,args};
+  }
+  parseDest(obj) {
+    let a=this.lookup(obj), named;
+    const seen=new Set();
+    for (;;) {
+      if (a instanceof PDFDict) {
+        const sd=this.destinationView(this.lookup(a.get(N("SD"))),true);
+        if (sd) return named===undefined ? sd : {...sd,named};
+        a=this.lookup(a.get(N("D")));
+      }
+      const legacy=a instanceof PDFName;
+      if (!legacy && !(a instanceof PDFString || a instanceof PDFHexString)) break;
+      const name=str(a), key=legacy ? name : byteKey(a.asBytes());
+      const token=(legacy?"N":"S")+key;
+      if (seen.has(token)) return null;
+      seen.add(token);
+      named??=name;
+      a=this.lookup((legacy?this.legacyDests:this.byteDests)?.get(key));
+    }
+    const dest=this.destinationView(a);
+    return dest && named!==undefined ? {...dest,named} : dest;
   }
   readOutlines() {
     const root = this.lookup(this.doc.catalog.get(N("Outlines")));
@@ -203,8 +231,8 @@ export class PdfEngine {
       const action = this.lookup(d.get(N("A"))),
         dest =
           d.get(N("Dest")) ||
-          (action instanceof PDFDict && str(action.get(N("S"))) === "GoTo"
-            ? action.get(N("D"))
+          (action instanceof PDFDict && str(this.lookup(action.get(N("S")))) === "GoTo"
+            ? action
             : null),
         parsed = this.parseDest(dest);
       const c = this.lookup(d.get(N("C"))),

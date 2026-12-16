@@ -1,7 +1,5 @@
-"""Rebuild verified simple Type1 Unicode mappings with original cubic outlines.
-No guessed coverage: only PDF ToUnicode -> encoding -> existing glyph mappings.
-"""
-import hashlib, io, json, tempfile, os, sys
+"""Rebuild Type1 mappings with original cubic outlines and separate review hints."""
+import hashlib, io, json, tempfile, os, re, sys
 from collections import OrderedDict
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'vendor'))
@@ -10,7 +8,29 @@ _restored = OrderedDict()
 _MAX_BYTES = 16 * 1024**2
 
 
-def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_gids=None):
+_DELIMITER = re.compile(r'(parenleft|parenright|braceleft|braceright|bracketleft|bracketright)(?:big|Big|bigg|Bigg)')
+_REVIEW = '根据内嵌字体中的字形名称恢复了数学括号，请在应用前核对。'
+
+
+def suggest_delimiter(obj,entry,operation,hints):
+    """Relabel only one missing byte, never a tagged or substituted range."""
+    if (not obj.get('flowEditable') or not obj.get('fontKey') or
+            entry.get('semanticScopes') or entry.get('structureScopes') or
+            'flowGroup' in entry or obj.get('renderMode') not in (0,2)):
+        return
+    from cid_variants import identity_codes
+    codes=list(identity_codes(operation,True))
+    if len(codes)!=1 or codes[0] not in hints:return
+    glyphs=obj.get('glyphs',())
+    literal=chr(codes[0])
+    if (obj.get('text')!=literal or len(glyphs)!=1 or glyphs[0].get('text')!=literal
+            or not (glyphs[0].get('w',0)>0 and glyphs[0].get('h',0)>0)):
+        return
+    obj.update(text=hints[codes[0]],outlineInferred=True,fontFallback=_REVIEW)
+    glyphs[0]['text']=obj['text']
+
+
+def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_gids=None,code_hints=None):
     """Reuse converted outlines without retaining any PDF reader or source."""
     encoding = pdf_encoding.get_object() if hasattr(pdf_encoding, 'get_object') else pdf_encoding
     if isinstance(encoding, dict):
@@ -24,23 +44,27 @@ def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_g
         (k, v) for k, v in unicode_map.items()
         if isinstance(k, str) and len(k) == 1 and isinstance(v, str)
     ]
-    metadata = json.dumps([name, segments, encoding, mapping], ensure_ascii=True).encode('ascii')
+    metadata = json.dumps([name, segments, encoding, mapping,code_hints is not None], ensure_ascii=True).encode('ascii')
     key = (hashlib.sha256(blob).digest(), hashlib.sha256(metadata).digest())
     if key in _restored:
         _restored.move_to_end(key)
-        program, coverage, gids = _restored[key]
+        program, coverage, gids, hints = _restored[key]
         if code_gids is not None:code_gids.update(gids)
+        if code_hints is not None:code_hints.update(hints)
         return program, set(coverage)
-    program, coverage, gids = _convert(blob, unicode_map, name, segments, pdf_encoding)
+    hints={}
+    program, coverage, gids = _convert(blob, unicode_map, name, segments, pdf_encoding,
+                                       hints if code_hints is not None else None)
     if code_gids is not None:code_gids.update(gids)
+    if code_hints is not None:code_hints.update(hints)
     if len(program) <= _MAX_BYTES:
-        _restored[key] = program, frozenset(coverage), gids
+        _restored[key] = program, frozenset(coverage), gids, hints
         while len(_restored) > 48 or sum(len(v[0]) for v in _restored.values()) > _MAX_BYTES:
             _restored.popitem(last=False)
     return program, coverage
 
 
-def _convert(blob,unicode_map,name,segments,pdf_encoding):
+def _convert(blob,unicode_map,name,segments,pdf_encoding,hints):
     from fontTools.t1Lib import T1Font
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.t2CharStringPen import T2CharStringPen
@@ -96,6 +120,19 @@ def _convert(blob,unicode_map,name,segments,pdf_encoding):
     if unicode_map is None:
         from fontTools.agl import toUnicode
         unicode_map={chr(i):toUnicode(g) for i,g in enumerate(encoding) if g in glyphs and g!='.notdef'}
+    elif hints is not None and unicode_map:
+        # TeX extension programs often map only some sizes of a delimiter.
+        # Do not infer from the byte value or replace any existing ToUnicode.
+        # Preserve each outline by GID, even for multiple sizes of one bracket.
+        from fontTools.agl import toUnicode
+        for i,g in enumerate(encoding[:256]):
+            if chr(i) in unicode_map or g not in glyphs:continue
+            match=_DELIMITER.fullmatch(g)
+            if match:
+                scalar=toUnicode(match[1])
+                if scalar in ('(',')','{','}','[',']'):hints[i]=scalar
+        if hints:
+            unicode_map={**{chr(i):s for i,s in hints.items()},**unicode_map}
     from ligatures import mapped_scalar
     glyph_ids={name:gid for gid,name in enumerate(order)}
     gids={}

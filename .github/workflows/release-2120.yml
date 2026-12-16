@@ -47,6 +47,9 @@ jobs:
       - run: native/runtime/python.exe tests/form-scopes-2120.py
       - run: native/runtime/python.exe tests/targeted-save-2120.py
       - run: native/runtime/python.exe tests/tagged-lines-2120.py
+      - run: native/runtime/python.exe tests/shared-line-site-284.py
+      - run: native/runtime/python.exe tests/editor-yearbook.py
+      - run: native/runtime/python.exe tests/editor-patch-semantics-v190.py
       - run: native/runtime/python.exe tests/editor-resources-2120.py
       - run: native/runtime/python.exe tests/bookmark-output-2120.py
       - run: native/runtime/python.exe tests/text-outlines-2120.py

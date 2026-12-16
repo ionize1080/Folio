@@ -127,6 +127,37 @@ def embedded_alternative():
         assert b'/ActualText (B)' not in pdf.pages[0].obj.Contents.read_bytes()
 
 
+def continued_line():
+    """The first show after EMC uses the previous text matrix, not Tlm."""
+    with pikepdf.open(io.BytesIO(fixture())) as pdf:
+        page = pdf.pages[0].obj
+        shows = re.findall(rb'\[<.*?>\]TJ', page.Contents.read_bytes())
+        page.Contents = pdf.make_stream(b'\n'.join([
+            b'BT /F 14 Tf 1 0 0 1 45 310 Tm', shows[0],
+            b'/Span << /MCID 0 >> BDC 0 -62 TD 0.25 Tc 94 Tz', shows[1],
+            b'0 -62 Td', shows[2].replace(b']TJ',b' -5800]TJ'), b'EMC 0 Tc',
+            shows[3], b'0 -124 Td', shows[4], b'ET']))
+        buf = io.BytesIO()
+        pdf.save(buf)
+        src = buf.getvalue()
+    _, choices = models(src)
+    chosen = next(m for m in choices if m['text']==LINES[1])
+    chosen['text'] = 'New wording'
+    chosen['frame'].update(width=210, height=32)
+    out = save(src, chosen)
+    check_nesting(out)
+    assert_tag_structure_preserved(src, out)
+    assert [m['text'] for m in models(out)[1]].count('New wording') == 1
+    for index in (0, 2, 4):
+        for original, current in zip(crop(src,index),crop(out,index)):
+            assert original == current, index
+    with fitz.open(stream=out, filetype='pdf') as doc:
+        text = ''.join(chr(c[0]) for s in doc[0].get_texttrace() for c in s['chars'])
+        for word in [LINES[0], *LINES[2:]]:
+            assert text.count(word)==1, (text, word)
+    print('Verified numeric text advances across a marked-content boundary in two renderers')
+
+
 def verify():
     src = fixture()
     info, choices = models(src)
@@ -156,3 +187,4 @@ if __name__ == '__main__':
     verify()
     long_run()
     embedded_alternative()
+    continued_line()

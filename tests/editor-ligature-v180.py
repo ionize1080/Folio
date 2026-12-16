@@ -10,7 +10,7 @@ from fontTools.ttLib import TTFont
 from fontTools import subset
 import fitz
 from unittest.mock import patch
-from type1_restore import restore_type1
+from type1_restore import restore_type1,suggest_delimiter
 class Glyph:
  width=600
  def draw(self,pen):
@@ -35,6 +35,33 @@ with patch('fontTools.t1Lib.T1Font',Type1Fixture):
                                   pdf_encoding=alias,code_gids=variants)
   assert available=={ord('f')} and variants[11]!=variants[102]
   variants.clear()
+
+class ExtensionFixture(Type1Fixture):
+ def __init__(self,*args):
+  super().__init__(*args)
+  self.font['Encoding'][16:21]=['parenleftBig','parenleftbigg','parenrightbigg','parenrighttpA','braceleftbig']
+ def getGlyphSet(self):
+  return {n:Glyph() for n in ['.notdef','parenleftBig','parenleftbigg','parenrightbigg','parenrighttpA']}
+with patch('fontTools.t1Lib.T1Font',ExtensionFixture):
+ explicit={'\x12':'X'}
+ for _ in range(2):
+  hints={};gids={}
+  program,chars=restore_type1(b'ext',explicit,'Extension',code_hints=hints,code_gids=gids)
+  assert chars=={ord('('),ord('X')} and hints=={16:'(',17:'('}
+  assert gids[16]!=gids[17] and set(gids)=={16,17,18}
+  hints.clear()
+ assert explicit=={'\x12':'X'}
+ assert restore_type1(b'ext',explicit,'Extension')[1]=={ord('X')}
+ original=dict(flowEditable=True,fontKey='face',renderMode=0,text='\x10',
+               glyphs=[dict(text='\x10',w=4,h=22)],signature='stable')
+ show=([[b'\x10',-1]],b'TJ')
+ for entry in ({'flowGroup':0},{'structureScopes':[{}]},{'semanticScopes':[{}]}):
+  obj=copy.deepcopy(original);suggest_delimiter(obj,entry,show,{16:'('});assert obj==original
+ for op in [([b'\x11'],b'Tj'),([b'\x10\x11'],b'Tj')]:
+  obj=copy.deepcopy(original);suggest_delimiter(obj,{},op,{16:'(',17:'('});assert obj==original
+ obj=copy.deepcopy(original);suggest_delimiter(obj,{},show,{16:'('})
+ assert obj['outlineInferred'] and obj['text']==obj['glyphs'][0]['text']=='('
+ assert obj['signature']=='stable' and obj['fontKey']=='face'
 from ligatures import cluster
 gs=[dict(text=c,originX=10,baseline=40,start=i,end=i+1) for i,c in enumerate('fi\x8d')]
 assert cluster(gs,0,{0xfb01})==('ﬁ','fi\x8d',3)

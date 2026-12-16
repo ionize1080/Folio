@@ -92,6 +92,22 @@ function label(index,text,x,y,w,extra={}) {
     matrix:[1,0,0,1,x,y],bounds:[x,y-2,x+w,y+8],...extra};
 }
 
+test("mixed Latin and Chinese baselines stay in reading order without an invented gutter", () => {
+  const objects = [];
+  for (let r=0; r<5; r++) {
+    const base=500-16*r;
+    for (const [text,x,width,offset] of [
+      ["每个字有",30,40,0], ["K",73,7,.283], ["位信息码和",83,50,0],
+      ["R",136,7,.283], ["位校验码",146,40,0],
+    ]) objects.push(label(objects.length,text,x,base+offset,width,
+      {structureOwner:1,structureParagraph:1}));
+  }
+  const models = pageCandidates(objects,240,620).map(c=>c.model);
+  assert.equal(models.length,1);
+  assert.deepEqual(models[0].sources.map(s=>s.index), objects.map(o=>o.index));
+  assert.equal(models[0].text.replace(/\s/g,""),"每个字有K位信息码和R位校验码".repeat(5));
+});
+
 test("sub-point diagram labels keep their size inside a valid editing frame", () => {
   const dot = label(0, ".", 42, 500, .09, {size: .35, bounds: [42,500,42.09,500.07]});
   const m = pageCandidates([dot],400,600)[0].model;

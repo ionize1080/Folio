@@ -98,15 +98,18 @@ function project(o, h, d) {
 }
 // A style change creates another PDF text object, not another line or column.
 export function visualRows(items, d, gapEm = 2.1) {
-  // Floating point text matrices on one baseline may differ by 1e-4 pt.
-  // Cluster before horizontal ordering; otherwise a suffix is visited first.
+  // Inline Latin and CJK fonts can use slightly different baselines on the
+  // same printed line. Order these runs together before looking for gutters.
+  // Scale down for tiny labels and cap the tolerance below a superscript.
   const bands = [];
   for (const item of [...items].sort((a, b) => a.base - b.base)) {
     let band = bands.at(-1);
-    if (!band || item.base - band.base > 0.2) {
-      band = { base: item.base, items: [] };
+    const size = item.o.size || 1;
+    if (!band || item.base - band.base > Math.min(1, Math.min(size, band.size) * 0.1)) {
+      band = { base: item.base, size, items: [] };
       bands.push(band);
     }
+    band.size = Math.min(band.size, size);
     band.items.push(item);
   }
   items = bands.flatMap((b) =>

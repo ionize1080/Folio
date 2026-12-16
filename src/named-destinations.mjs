@@ -5,6 +5,15 @@ import {
 const N = PDFName.of;
 const stringKey = value => value instanceof PDFHexString || value instanceof PDFString;
 
+// PDF byte strings compare by bytes, not by the Unicode text shown in the UI.
+// In particular, (A) and <FEFF0041> can name two different destinations.
+export function byteKey(bytes) {
+  let key="";
+  for (let i=0;i<bytes.length;i+=4096)
+    key+=String.fromCharCode(...bytes.subarray(i,i+4096));
+  return key;
+}
+
 // Keep original byte strings. A destination in a Link elsewhere in the file
 // may reference exactly those bytes, including a BOM or PDFDocEncoding.
 function compareKeys(a,b) {
@@ -20,7 +29,7 @@ function spelling(name) {
 
 export function destinationNames(engine) {
   const {doc,lookup} = engine;
-  const legacy = new Map(), modern = new Map(), entries = [];
+  const legacy = new Map(), modern = new Map(), byBytes = new Map(), entries = [];
   const old = lookup(doc.catalog.get(N("Dests")));
   if (old instanceof PDFDict)
     for (const [key,value] of old.entries()) legacy.set(key.decodeText(),value);
@@ -45,16 +54,17 @@ export function destinationNames(engine) {
           malformed = true;
           continue;
         }
-        const name = key.decodeText();
+        const name = key.decodeText(), bytes=key.asBytes();
+        byBytes.set(byteKey(bytes),value);
         modern.set(name,value);
-        entries.push({raw, name, value, bytes:key.asBytes()});
+        entries.push({raw, name, value, bytes});
       }
     } else if (pairs) malformed = true;
     if (kids instanceof PDFArray) {
       for (let i = kids.size()-1; i >= 0; --i) stack.push(kids.get(i));
     } else if (kids) malformed = true;
   }
-  return {entries,legacy,modern,names,malformed};
+  return {entries,legacy,modern,byBytes,names,malformed};
 }
 
 function createTree(ctx,entries) {
@@ -97,7 +107,7 @@ export function writeNamedDestinations(engine,nodes,previous=[]) {
   const refs = new Map();
   if (!pending.length && !previous.length) return refs;
   const {doc}=engine, ctx=doc.context;
-  const {entries,legacy,modern,names,malformed}=destinationNames(engine);
+  const {entries,legacy,modern,byBytes,names,malformed}=destinationNames(engine);
   if (malformed) throw Error("原文档的命名目标树不完整，请改用直接跳转");
   const ephemeral=new Set(previous);
   const kept = entries.filter(e=>!ephemeral.has(e.name));
@@ -106,6 +116,7 @@ export function writeNamedDestinations(engine,nodes,previous=[]) {
   engine.named=known;
   engine.legacyDests=legacy;
   engine.treeDests=modern;
+  engine.byteDests=byBytes;
   for (const n of pending) {
     const t=n.target, name=t.named;
     let entry=available.get(name);

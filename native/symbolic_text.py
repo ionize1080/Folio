@@ -1,4 +1,4 @@
-"""Suggest Latin text for a very specific broken TrueType subset.
+"""Suggest text for two narrowly defined TrueType subset encodings.
 
 Some exporters put proprietary one-byte codes in a Mac format 6 cmap and
 write a ToUnicode *without any mappings*. PDFium then returns those codes
@@ -11,6 +11,7 @@ import io
 import re
 from collections import defaultdict
 from functools import lru_cache
+from typing import NamedTuple
 
 from fontTools.ttLib import TTFont
 
@@ -90,11 +91,196 @@ def _match(blob,name):
     return system['fontKey'],mapping
 
 
+# A second broken encoding uses two identical byte-to-glyph maps and
+# exposes the Windows one only in the private-use area. The code is not a
+# character (even 00 and 20 can paint a full ideograph). Match to an installed
+# TrueType face, then verify each painted show's location against PDFium.
+SYMBOL_REVIEW = '根据本机字体的轮廓和字宽推测了文字，请在应用前核对字符。'
+
+
+class SymbolMatch(NamedTuple):
+    key: str
+    mapping: dict
+    bold: bool
+    italic: bool
+
+
+def _bounds(face, name):
+    glyph = face['glyf'][name]
+    if glyph.numberOfContours:
+        return glyph.xMin, glyph.yMin, glyph.xMax, glyph.yMax
+
+
+def _contours(face, name):
+    # Narrow candidates without decoding every ideograph. Subsets can
+    # recompute looser or tighter bounding boxes for the exact same points.
+    import struct
+    glyph = face['glyf'].glyphs[name]
+    raw = getattr(glyph, 'data', None)
+    if raw is not None:
+        if len(raw) < 10:
+            return None
+        n = struct.unpack_from('>h', raw)[0]
+        if n < 0:
+            return b'composite'
+        return raw[10:10+2*n] if 0 < n <= 1024 and len(raw) >= 10+2*n else None
+    if glyph.isComposite():
+        return b'composite'
+    if 0 < glyph.numberOfContours <= 1024:
+        return struct.pack('>%dH' % glyph.numberOfContours, *glyph.endPtsOfContours)
+
+
+@lru_cache(maxsize=2)
+def _symbol_reference(key):
+    from font_match import load_font
+    local = load_font(key)
+    if not local:
+        return None
+    with open(local['path'], 'rb') as source:
+        face = TTFont(io.BytesIO(source.read()), lazy=True,
+                      recalcBBoxes=False, recalcTimestamp=False)
+    if not all(k in face for k in ('glyf', 'hmtx', 'name', 'head')):
+        return None
+    cmap = face.getBestCmap() or {}
+    if not 1 <= len(cmap) <= 100000:
+        return None
+    candidates = defaultdict(list)
+    for cp, glyph in cmap.items():
+        contours = _contours(face, glyph)
+        if contours is not None:
+            candidates[face['hmtx'][glyph], contours].append((cp, glyph))
+    return face, candidates
+
+
+def match_symbol_subset(blob, name, reference):
+    if not reference:
+        return None
+    local, candidates = reference
+    ps = local['name'].getDebugName(6)
+    if name.split('+', 1)[-1] != ps:
+        return None
+    with TTFont(io.BytesIO(blob), lazy=True, recalcBBoxes=False, recalcTimestamp=False) as face:
+        if not all(k in face for k in ('cmap', 'glyf', 'hmtx', 'head', 'name')):
+            return None
+        units = face['head'].unitsPerEm
+        if (not units or units != local['head'].unitsPerEm or
+                face['name'].getDebugName(6) not in (name, ps) or
+                len(face['cmap'].tables) != 2):
+            return None
+        mac = face['cmap'].getcmap(1, 0)
+        win = face['cmap'].getcmap(3, 0)
+        if (not mac or not win or mac.format != 0 or win.format != 4 or
+                not 1 <= len(mac.cmap) <= 256 or
+                {0xf000 + k: v for k, v in mac.cmap.items()} != win.cmap):
+            return None
+        result, used = {}, set()
+        for code, glyph in mac.cmap.items():
+            metric = face['hmtx'][glyph]
+            bounds = _bounds(face, glyph)
+            if not bounds or metric[0] <= 0:
+                return None
+            options = candidates.get((metric, _contours(face, glyph)), ())
+            if not 1 <= len(options) <= 32:
+                return None
+            shape = _fingerprint(face, glyph)
+            matches = [chr(cp) for cp, g in options if _fingerprint(local, g) == shape]
+            if (len(matches) != 1 or not matches[0].isprintable() or
+                    matches[0].isspace() or matches[0] in used):
+                return None
+            used.add(matches[0])
+            result[code] = (matches[0], metric[0] * 1000 / units,
+                            tuple(v / units for v in bounds))
+        return result
+
+
+@lru_cache(maxsize=48)
+def _match_symbol(blob, name):
+    from font_resolver import resolve_name
+    system = resolve_name(name)
+    if not system or system.get('fontResolution') != 'system-name':
+        return None
+    key = system['fontKey']
+    reference = _symbol_reference(key)
+    mapping = match_symbol_subset(blob, name, reference)
+    if mapping:
+        # PDFium can classify a regular CJK face as bold from StemV. The
+        # actual matched outlines already include the face's weight.
+        face = reference[0]
+        style = face['head'].macStyle
+        selection = face['OS/2'].fsSelection if 'OS/2' in face else 0
+        return SymbolMatch(key, mapping, bool(style & 1 or selection & 32),
+                           bool(style & 2 or selection & 1))
+    return None
+
+
+def _recover_symbol(font, blob, name):
+    if '/Widths' not in font or '/FirstChar' not in font:
+        return None
+    matched = _match_symbol(blob, name)
+    if not matched:
+        return None
+    first, widths = int(font['/FirstChar']), font['/Widths']
+    for code, (_, advance, _) in matched.mapping.items():
+        if not (0 <= code - first < len(widths) and
+                abs(float(widths[code - first]) - advance) <= .51):
+            return None
+    return matched
+
+
+def _suggest_symbol(obj, raw, match, height):
+    import math
+    mapping = match.mapping
+    if not height or not raw or any(code not in mapping for code in raw):
+        return
+    matrix = obj.get('matrix', ())
+    if len(matrix) != 6 or tuple(matrix[:4]) != (1, 0, 0, 1):
+        return
+    size = obj['size']
+    if not .1 <= size <= 1296:
+        return
+    current = obj.get('glyphs', [])
+    if len(raw) == 1:
+        # A zero byte can have no Unicode text at all. A fake Latin
+        # ligature can have two anchors. Only the actual show owns the ink.
+        slots = [(matrix[4], matrix[5], obj['bounds'])]
+    else:
+        if len(current) > len(raw):
+            # A single symbol byte may be exposed as the MacRoman "fi" or
+            # "fl" ligature. Collapse only identical origins AND ink boxes.
+            distinct = []
+            for g in current:
+                if not distinct or any(g[k] != distinct[-1][k] for k in
+                                       ('originX','baseline','x','y','w','h')):
+                    distinct.append(g)
+            current = distinct
+        if len(raw) != len(current):
+            return
+        slots = [(g['originX'], height - g['baseline'],
+                  (g['x'], height - g['y'] - g['h'], g['x'] + g['w'], height - g['y']))
+                 for g in current]
+    glyphs = []
+    for code, (x, y, box) in zip(raw, slots):
+        text, _, (l, b, r, t) = mapping[code]
+        expected = (x + l*size, y + b*size, x + r*size, y + t*size)
+        if (len(box) != 4 or not all(math.isfinite(a) and math.isfinite(v)
+                and abs(a - v) <= max(.025, size*.0025) for a, v in zip(expected, box))):
+            return
+        glyphs.append(dict(text=text, originX=x, baseline=height-y,
+                           x=box[0], y=height-box[3], w=box[2]-box[0], h=box[3]-box[1]))
+    obj.update(text=''.join(g['text'] for g in glyphs), glyphs=glyphs, fontKey=match.key,
+               fontBold=match.bold, bold=match.bold or obj.get('renderMode') == 2,
+               fontItalic=match.italic, italic=match.italic or bool(obj.get('syntheticItalic')),
+               fontResolution='system-name', fontBrowserReady=True,
+               fontFallback=SYMBOL_REVIEW, outlineInferred=True)
+
+
 def recover(font,descriptor,blob,name):
     if not (blob and len(blob)<=1024**2 and font.get('/Subtype')=='/TrueType'
             and '/Encoding' not in font and int(descriptor.get('/Flags',0))&4
             and re.fullmatch(r'[A-Z]{6}\+[A-Za-z0-9_-]+',name)):
         return None
+    if '/ToUnicode' not in font:
+        return _recover_symbol(font, blob, name)
     cmap=font.get('/ToUnicode')
     if not cmap:return None
     cmap=cmap.get_object()
@@ -106,7 +292,7 @@ def recover(font,descriptor,blob,name):
     return _match(blob,name)
 
 
-def suggest(obj,entry,operation,recovered):
+def suggest(obj,entry,operation,recovered,height=None):
     if (not obj.get('flowEditable') or entry.get('semanticScopes') or
             entry.get('structureScopes') or 'flowGroup' in entry):
         return
@@ -116,6 +302,8 @@ def suggest(obj,entry,operation,recovered):
                  for v in parts if isinstance(v,(str,bytes)))
     text=obj['text']
     glyphs=obj.get('glyphs',[])
+    if isinstance(recovered, SymbolMatch):
+        return _suggest_symbol(obj, raw, recovered, height)
     key,mapping=recovered
     if (not text or not text.isascii() or text.encode('ascii')!=raw or
             text!=''.join(g['text'] for g in glyphs) or any(c not in mapping for c in text)):

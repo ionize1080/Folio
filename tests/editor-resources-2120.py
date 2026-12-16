@@ -518,6 +518,137 @@ class EditorResources(unittest.TestCase):
         font=TTFont(io.BytesIO(opentype(cid_wrapper(matrix))))
         self.assertEqual(font['CFF '].cff.topDictIndex[0].FDArray[0].rawDict['FontMatrix'],matrix)
 
+    def test_cid_labels_require_every_cubic_and_width_and_the_exact_source_bytes(self):
+        from types import SimpleNamespace
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        from cid_outline_text import match_subset,suggest
+        names=['.notdef','one','two','space']
+        font=FontBuilder(1000,isTTF=True)
+        font.setupGlyphOrder(names)
+        font.setupCharacterMap({49:'one',50:'two',32:'space'})
+        glyphs={}
+        for i,name in enumerate(names):
+            pen=TTGlyphPen(None)
+            if i in (1,2):
+                pen.moveTo((0,0))
+                pen.qCurveTo((150,300*i),(300,0))
+                pen.lineTo((200,-20))
+                pen.closePath()
+            glyphs[name]=pen.glyph()
+        font.setupGlyf(glyphs)
+        font.setupHorizontalMetrics({n:(500,0) for n in names})
+        font.setupHorizontalHeader(ascent=800,descent=-200)
+        def program(delta=0,width=500):
+            chars={}
+            for i in range(1,4):
+                pen=T2CharStringPen(width if i==2 else 500,None)
+                if i<3:
+                    # The same closed shape, reversed and starting elsewhere.
+                    pen.moveTo((200,-20))
+                    pen.lineTo((300,0))
+                    pen.curveTo((200,200*i),(100+(delta if i==2 else 0),200*i),(0,0))
+                    pen.closePath()
+                chars['cid%05d'%i]=pen.getCharString(private=SimpleNamespace(
+                    nominalWidthX=0,defaultWidthX=0,Subrs=[]))
+            return SimpleNamespace(ROS=('Adobe','Identity',0),FontMatrix=[.001,0,0,.001,0,0],
+                                   charset=['.notdef',*chars],CharStrings=chars)
+        self.assertEqual(match_subset(program(),font.font),{1:('1',500),2:('2',500),3:(' ',500)})
+        self.assertIsNone(match_subset(program(delta=1),font.font))
+        self.assertIsNone(match_subset(program(width=499),font.font))
+        labels={'\1':'1','\2':'2'}
+        show=([[b'\0\1',16,b'\0\2']],b'TJ')
+        obj=dict(text='\1\2',glyphs=[{'text':'\1'},{'text':'\2'}],renderMode=0,signature='stable',
+                 flowEditable=True,fontKey='embedded')
+        suggest(obj,{'semanticScopes':[{}]},show,labels)
+        suggest(obj,{},([b'\0\1\0\1'],b'Tj'),labels)
+        suggest(obj,{},([b'\0\1\0'],b'Tj'),labels)
+        self.assertEqual(obj['text'],'\1\2')
+        suggest(obj,{},show,labels)
+        self.assertEqual(obj['text'],'12')
+        self.assertEqual([g['text'] for g in obj['glyphs']],['1','2'])
+        self.assertEqual((obj['signature'],obj['fontKey'],obj['outlineInferred']),('stable','embedded',True))
+
+    def test_two_symbol_cmaps_need_verified_source_bytes_outlines_and_positions(self):
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+        from symbolic_text import _symbol_reference, match_symbol_subset, recover, suggest
+        from pypdf.generic import ByteStringObject
+        font = ROOT/'native/fonts/DejaVuSans.ttf'
+        name = 'ABCDEF+DejaVuSans'
+        key = 'symbol-fixture'
+        with patch('font_match.load_font', return_value={'path':font}):
+            reference = _symbol_reference(key)
+        with TTFont(font, recalcBBoxes=False, recalcTimestamp=False) as face:
+            source = face.getBestCmap()
+            mac = CmapSubtable.newSubtable(0)
+            mac.platformID, mac.platEncID, mac.language = 1, 0, 0
+            mac.cmap = {code:source[ord(ch)] for code,ch in zip((0,32,65,144,202,254), 'Matrix')}
+            win = CmapSubtable.newSubtable(4)
+            win.platformID, win.platEncID, win.language = 3, 0, 0
+            win.cmap = {0xf000 + k:v for k,v in mac.cmap.items()}
+            face['cmap'].tables = [mac, win]
+            def encoded():
+                data = io.BytesIO()
+                face.save(data)
+                return data.getvalue()
+            blob = encoded()
+            by_code = match_symbol_subset(blob, name, reference)
+            self.assertEqual(''.join(by_code[i][0] for i in mac.cmap), 'Matrix')
+            widths = [0] * 255
+            for k, (_, advance, _) in by_code.items():
+                widths[k] = round(advance)
+            font_desc = {'/Subtype':'/TrueType','/FirstChar':0,'/Widths':widths}
+            with patch('font_resolver.resolve_name', return_value={'fontKey':key,'fontResolution':'system-name'}):
+                recovered = recover(font_desc, {'/Flags':4}, blob, name)
+                self.assertEqual((recovered.key,recovered.mapping), (key,by_code))
+                widths[65] += 1
+                self.assertIsNone(recover(font_desc, {'/Flags':4}, blob, name))
+                widths[65] -= 1
+                self.assertIsNone(recover({**font_desc, '/Encoding':'/WinAnsiEncoding'}, {'/Flags':4}, blob, name))
+                self.assertIsNone(recover({**font_desc, '/ToUnicode':None}, {'/Flags':4}, blob, name))
+            for code in (0, 32, 202):
+                ch, _, (l,b,r,t) = by_code[code]
+                original = dict(text='',flowEditable=True,signature='original',size=12,
+                                fontBold=True,bold=True,renderMode=0,
+                                matrix=[1,0,0,1,40,120],
+                                bounds=[40+l*12,120+b*12,40+r*12,120+t*12])
+                op = ([ByteStringObject(bytes([code]))], b'Tj')
+                obj = original.copy()
+                suggest(obj, {}, op, recovered, 180)
+                self.assertEqual((obj['text'],obj['signature']), (ch,'original'))
+                self.assertTrue(obj['outlineInferred'])
+                self.assertFalse(obj['bold'])
+                painted = {**original, 'renderMode':2}
+                suggest(painted, {}, op, recovered, 180)
+                self.assertTrue(painted['bold'])
+                self.assertFalse(painted['fontBold'])
+                self.assertEqual(obj['glyphs'][0]['baseline'], 60)
+                for state in ({'structureScopes':[{}]}, {'semanticScopes':[{}]}, {'flowGroup':0}):
+                    untouched = original.copy()
+                    suggest(untouched, state, op, recovered, 180)
+                    self.assertEqual(untouched, original)
+                moved = {**original, 'matrix':[1,0,0,1,41,120]}
+                suggest(moved, {}, op, recovered, 180)
+                self.assertFalse(moved.get('outlineInferred'))
+            def glyph(code, x, label):
+                l,b,r,t = by_code[code][2]
+                return dict(text=label, originX=x, baseline=60, x=x+12*l, y=60-12*t,
+                            w=12*(r-l), h=12*(t-b))
+            op = ([[ByteStringObject(bytes([0])), -10, ByteStringObject(bytes([32]))]], b'TJ')
+            obj = {**original, 'text':'fi ', 'glyphs':[glyph(0,40,'f'),glyph(0,40,'i'),glyph(32,55,' ')]}
+            bad = {**obj, 'glyphs':[glyph(0,40,'f'),glyph(0,40.5,'i'),glyph(32,55,' ')]}
+            suggest(bad, {}, op, recovered, 180)
+            self.assertFalse(bad.get('outlineInferred'))
+            suggest(obj, {}, op, recovered, 180)
+            self.assertEqual(obj['text'], 'Ma')
+            self.assertEqual([g['originX'] for g in obj['glyphs']], [40,55])
+            win.cmap[0xf000] = mac.cmap[32]
+            self.assertIsNone(match_symbol_subset(encoded(), name, reference))
+            win.cmap[0xf000] = mac.cmap[0]
+            coords = face['glyf'][mac.cmap[0]].coordinates
+            x, y = coords[0]
+            coords[0] = (x+1, y)
+            self.assertIsNone(match_symbol_subset(encoded(), name, reference))
+
     def test_symbolic_subset_requires_all_outlines_advances_and_original_bytes(self):
         from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
         from symbolic_text import _reference,match_face,suggest
@@ -599,6 +730,22 @@ class EditorResources(unittest.TestCase):
         texts=[o['text'] for o in inspect(saved)['objects'] if o['type']=='text']
         self.assertIn('First 3.2E-7',texts)
         self.assertIn('Next',''.join(texts))
+
+    def test_inverse_form_roundoff_uses_an_inscribed_clip(self):
+        from clip_contract import clip_states, validate_ink
+        def clip(matrix, rect):
+            return clip_states([(matrix,b'cm'),(rect,b're'),([],b'W'),([],b'n')])[3][0]
+        r = [-14400,-14400,43200,43200]
+        matrix = [1,2e-9,-2e-9,1,0,0]
+        fitted = clip(matrix, r)
+        self.assertGreater(fitted[0], -14400)
+        self.assertLess(fitted[3], 28800)
+        validate_ink([[0,0,480,628]], [fitted])
+        with self.assertRaises(ValueError):
+            validate_ink([[-15000,0,20,30]], [fitted])
+        self.assertIsNone(clip([1,.02,-.02,1,0,0], r))
+        self.assertIsNone(clip([1,.01,0,1,0,0], [0,0,.01,.01]))
+        self.assertEqual(clip([0,1,-1,0,0,0], [0,0,22,20]), (-20,0,0,22))
 
     def test_ambiguous_geometry_never_grants_editability(self):
         from clip_contract import clip_states,concatenate

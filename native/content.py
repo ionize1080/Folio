@@ -713,7 +713,14 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                         # already laid out fragment fits. Try its measured ink.
                         patch=None
                 if patch is not None:
-                    original_patches[mapped[sources[0]['index']]['at']]=patch
+                    entry=mapped[idx]
+                    original_patches[entry['at']]=patch
+                    # correction() only accepts a semantic scope if it is a
+                    # verified single Folio show bracketed by BDC and EMC.
+                    # Its replacement supplies one fresh logical-text wrapper.
+                    for scope in entry.get('semanticScopes',()):
+                        original_patches[scope['at']]=[]
+                        original_patches[scope['end']]=[]
                     flow_indices.update(indices)
                     continue
                 model=flow.get('model') or {}
@@ -788,6 +795,17 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                         if split_site:position=split_site[0]
                     clips=owned_scope['clips'] if owned_scope else [clip for source in sources for clip in desc[source['index']].get('clipBounds',[])]
                     crossed=list(crossed_paints(mapped,desc,indices,deleted_indices,position,page_cache))
+                    if crossed and not (structured or owned_scope or split_site):
+                        # TeX may keep sub/superscripts and the entire body in
+                        # one BT. Prefer the source line if it crosses no ink.
+                        # A genuinely interleaved overlap still needs review.
+                        from text_advance import earlier_paint_site
+                        first_site=earlier_paint_site(original_stream,[mapped[i] for i in indices],page_cache)
+                        if first_site and not any(crossed_paints(
+                                mapped,desc,indices,deleted_indices,first_site[0],page_cache)):
+                            split_site=first_site
+                            position=split_site[0]
+                            crossed=[]
                     if clips or crossed:
                         # Use PDFium ink, not a padded layout frame. Only
                         # measure a second time if the result affects a decision.

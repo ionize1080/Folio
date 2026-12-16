@@ -87,6 +87,28 @@ def inherited_ink_clips(clips, boxes):
                 if 0<box[i]-clip[i]<=1:edge[i]=max(edge[i],box[i])
         result.append(tuple(edge))
     return result
+def _rect_clip(points):
+    """An inscribed rectangle for precision noise after a CTM and its inverse."""
+    xs = sorted(x for x, _ in points)
+    ys = sorted(y for _, y in points)
+    if not all(map(math.isfinite, xs + ys)):
+        return None
+    if xs[1] >= xs[2] or ys[1] >= ys[2]:
+        return None
+    if xs[0] == xs[1] and xs[2] == xs[3] and ys[0] == ys[1] and ys[2] == ys[3]:
+        return xs[0], ys[0], xs[3], ys[3]
+    # Inverse matrices in content streams are decimal rounded. A residual
+    # rotation of a few billionths of a radian must not turn a saved Form's
+    # own BBox into a complex clip. Never expand the original clipping path.
+    for axis in (xs, ys):
+        tolerance = min(.001, (axis[3] - axis[0]) * 1e-7)
+        if max(axis[1] - axis[0], axis[3] - axis[2]) > tolerance:
+            return None
+    if len({(x <= xs[1], y <= ys[1]) for x, y in points}) != 4:
+        return None
+    return xs[1], ys[1], xs[2], ys[2]
+
+
 def clip_states(operations,unresolved=None):
     matrix=(1,0,0,1,0,0);clips=();stack=[];path=[];pending=False;result={}
     render_mode=0;text_clip=False
@@ -118,8 +140,7 @@ def clip_states(operations,unresolved=None):
             if pending:
                 rect=None
                 if len(path)==1 and path[0]:
-                    pts=path[0];xs=sorted(set(x for x,y in pts));ys=sorted(set(y for x,y in pts))
-                    if len(xs)==2 and len(ys)==2:rect=(xs[0],ys[0],xs[1],ys[1])
+                    rect=_rect_clip(path[0])
                 clips=clips+(rect,)
             pending=False;path=[]
         if matrix is None:

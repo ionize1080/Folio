@@ -136,22 +136,30 @@ def advances(page, stream):
     return out
 
 
-def tagged_line_site(stream, entries, scope):
-    """Preserve one MCID and its unselected lines inside a long text object.
+def text_line_site(stream, entries, scope, advances_by_show=None):
+    """Preserve unselected shows inside a long, optionally marked text object.
 
     Split the text object at both marks and the first selected show. Each
     mark then encloses complete BT/ET pairs (ISO 32000-2, 14.6), including
     the new Form. Rebuild text line matrices only at known line boundaries.
     A later Td, TD or T* uses the line matrix, not any preceding glyph widths.
+    If the next show continues the same line, restore the separate text
+    matrix with verified numeric TJ operands, never with painted strings.
     """
     first = min(entry['at'] for entry in entries)
     begin, end = entries[0].get('begin'), entries[0].get('end')
-    start, stop = scope['at'], scope['end']
-    if (begin is None or end is None or not (
-            begin < start < first < stop < end or start < begin < first < end < stop)
-            or end - begin > 16384 or any(entry.get('begin') != begin or entry.get('end') != end
-                or entry.get('semanticScopes') or entry.get('flowScope') for entry in entries)):
+    if (begin is None or end is None or end - begin > 16384 or
+            not 0 <= begin < first < end < len(stream.operations) or
+            any(entry.get('begin') != begin or entry.get('end') != end
+                or entry.get('semanticScopes') or entry.get('flowScope')
+                or (scope is None and entry.get('structureScopes')) for entry in entries)):
         return None
+    if scope is None:
+        start, stop = begin, end
+    else:
+        start, stop = scope['at'], scope['end']
+        if not (begin < start < first < stop < end or start < begin < first < end < stop):
+            return None
     ops = stream.operations
     # A split cannot close an enclosing marked sequence or a clipping text
     # object. Keep graphics changes, quote operators and nested tags on the
@@ -182,26 +190,33 @@ def tagged_line_site(stream, entries, scope):
         if cut==end-1 and ops[cut][1]==b'EMC':
             return []
         leading = None
-        moved = False
+        moved = []
+        compatible = True
         sequence = []
-        for args, op in ops[begin + 1:cut]:
+        for pos in range(begin + 1, cut):
+            args, op = ops[pos]
+            if op in (b'Tm', b'Td', b'TD', b'T*'):
+                moved.clear()
+                compatible = True
+            elif moved and op in (b'Tf', b'Tz', b'gs'):
+                # Numeric TJ operands use the active font size, writing
+                # direction and horizontal scale. Do not reapply them after
+                # a face or scale change. Tc and Tw are already folded in.
+                compatible = False
             if op == b'TL':
                 leading = float(args[0])
             elif op == b'Tm':
                 sequence = [(args, op)]
-                moved = False
             elif op in (b'Td', b'TD'):
                 if op == b'TD':
                     leading = -float(args[1])
                 sequence.append((args, b'Td'))
-                moved = False
             elif op == b'T*':
                 # An inherited TL is still active when no TL or TD supersedes it.
                 sequence.append(([FloatObject(0), FloatObject(-leading)], b'Td')
                                 if leading is not None else ([], op))
-                moved = False
             elif op in (b'Tj', b'TJ'):
-                moved = True
+                moved.append(pos)
         if leading is not None and any(op == b'T*' for _, op in sequence):
             return None
         if len(sequence)>128:
@@ -223,7 +238,14 @@ def tagged_line_site(stream, entries, scope):
                 if op in (b'Tm', b'Td', b'TD', b'T*'):
                     break
                 if op in (b'Tj', b'TJ'):
-                    return None
+                    if not compatible or not advances_by_show or len(moved)>256:
+                        return None
+                    for pos in moved:
+                        shifts = advances_by_show.get(pos)
+                        if not shifts or any(command != b'TJ' for _, command in shifts):
+                            return None
+                        sequence.extend(shifts)
+                    break
         return sequence
 
     boundaries = {}
@@ -240,6 +262,22 @@ def tagged_line_site(stream, entries, scope):
     reset = [([FloatObject(v)], op) for op, v in (
         (b'Tc', 0), (b'Tw', 0), (b'Tz', 100), (b'Ts', 0), (b'Tr', 0), (b'TL', 0))]
     return boundaries, (first - 1, resume, reset)
+
+
+def earlier_paint_site(stream, entries, cache):
+    """Try the original first show when waiting for ET would cover other ink."""
+    end = entries[0].get('end')
+    if end is None or end >= _first_text_clip(stream.operations, cache):
+        return None
+    site = text_line_site(stream, entries, None, cache.get('advances'))
+    return site[1] if site else None
+
+
+def _first_text_clip(ops, cache):
+    if 'first_text_clip' not in cache:
+        cache['first_text_clip'] = next((i for i,(args,op) in enumerate(ops)
+            if op == b'Tr' and (not args or args[0] not in (0,1,2,3))), len(ops))
+    return cache['first_text_clip']
 
 
 def _absolute_sites(ops, begin, end):
@@ -289,10 +327,7 @@ def shared_line_site(stream, entries, cache=None):
         if cache is None:cache={}
         sites=cache.setdefault('absolute_sites',{})
         if (begin,end) not in sites:
-            if 'first_text_clip' not in cache:
-                cache['first_text_clip']=next((i for i,(args,op) in enumerate(ops)
-                    if op==b'Tr' and (not args or args[0] not in (0,1,2,3))),len(ops))
-            sites[begin,end]=_absolute_sites(ops,begin,end) if end<cache['first_text_clip'] else {}
+            sites[begin,end]=_absolute_sites(ops,begin,end) if end<_first_text_clip(ops,cache) else {}
         matrix=sites[begin,end].get(first)
         if matrix is not None:
             return first-1,[matrix],[]

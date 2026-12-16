@@ -802,7 +802,9 @@ async function loadPDF(
     if (info.archiveProfile) {
       archiveButton.textContent = "PDF/A-" + info.archiveProfile;
       archiveButton.title = "源文件声明了归档标准。修改可能影响合规性，点击验证当前文档。";
-      archiveButton.onclick = () => guarded(() => aiUI.openUtility("validate-pdfa"));
+      archiveButton.disabled = !aiUI?.openUtility;
+      archiveButton.onclick = aiUI?.openUtility
+        ? () => guarded(() => aiUI.openUtility("validate-pdfa")) : null;
     }
     $("#page-total").textContent = "/ " + info.pageCount;
     $("#page-number").max = info.pageCount;
@@ -1997,9 +1999,9 @@ function batchDialog(operation = null, requestedScope = null) {
     schedule();
   };
   $("#batch-fields").addEventListener("input", schedule);
-  $("#batch-fields").addEventListener("change", () => {
+  $("#batch-fields").addEventListener("change", (event) => {
     syncFields();
-    schedule();
+    schedule(event);
   });
   $("#batch-fields").addEventListener("compositionstart", () => {
     composing = true;
@@ -5602,7 +5604,7 @@ commentSidebar.sync(true);
 
 // ── Global Command Palette (Ctrl+Shift+P) ──
 installCommandPalette({
-  S, actions, guarded, settings, goPage, openUtility: aiUI.openUtility,
+  S, actions, guarded, settings, goPage, openUtility: aiUI?.openUtility,
   async goBookmark(node) {
     if (!node.target.page) return jump(node);
     selectNode(node.id);

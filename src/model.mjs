@@ -60,7 +60,7 @@ export function validate(nodes, pageCount = Infinity) {
       if (!Number.isInteger(t.page) || t.page < 1 || t.page > pageCount)
         throw Error(`「${n.title}」的页码超出文档范围`);
       if (
-        !(t.mode in MODES) ||
+        typeof t.mode!=="string" || !Object.hasOwn(MODES,t.mode) ||
         !Array.isArray(t.args) ||
         t.args.length !== MODES[t.mode]
       )
