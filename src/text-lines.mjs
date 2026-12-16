@@ -1,4 +1,5 @@
 import { groupRows, columnCuts, appendLine } from "./line-geometry.mjs";
+import { readingContent, headingOrder } from "./reading-content.mjs";
 import { ocrPage } from "./ocr-data.mjs";
 import { normalizeTitle } from "./bookmark-tools.mjs";
 
@@ -51,7 +52,7 @@ export async function extractLines(
       };
     });
   } else {
-    const t = styledRuns ? { items: styledRuns } : await p.getTextContent();
+    const t = styledRuns ? { items: styledRuns } : await readingContent(p);
     fragments = t.items
       .filter((i) => i.str?.trim())
       .map((i) => {
@@ -151,6 +152,7 @@ export async function extractLines(
   const cuts = columnCuts(projected.filter(f => !f.original), vp.width);
   const lines = [];
   const emit = (ordered) => {
+    if (!ordered[0]?.original) ordered = headingOrder(ordered);
     const group = ordered.map(f => f.original || f);
     const f = group[0],
       x = Math.min(...group.map(f => f.left)),
@@ -162,7 +164,7 @@ export async function extractLines(
     for (let i = 0; i < group.length; i++) {
       const fragment = group[i],
         prev = ordered[i - 1],
-        gap = prev ? ordered[i].left - prev.right : 0,
+        gap = prev ? Math.max(ordered[i].left - prev.right, prev.left - ordered[i].right) : 0,
         extent = ordered[i].bottom - ordered[i].top;
       const threshold = Math.max(
         24,

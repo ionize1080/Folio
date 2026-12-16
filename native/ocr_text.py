@@ -11,6 +11,7 @@ import math
 import unicodedata
 from functools import lru_cache
 from pathlib import Path
+from bidi_text import SCRIPT, runs
 from pypdf.generic import (ArrayObject as Array, DecodedStreamObject, DictionaryObject as Dict,
                            NameObject as Name, NumberObject as Int, TextStringObject as Text)
 
@@ -127,7 +128,7 @@ def _font(writer,target,chars):
     })
 
 
-def _matrix(quad,text):
+def _transform(quad,text):
     if not isinstance(quad,(list,tuple)) or len(quad)!=4:raise ValueError('OCR 四角坐标无效')
     corners=[(float(x),float(y)) for x,y in quad]
     if any(not math.isfinite(v) or abs(v)>100000 for p in corners for v in p):
@@ -139,8 +140,45 @@ def _matrix(quad,text):
     xx,xy=(cx-dx)/length,(cy-dy)/length
     yx,yy=ax-dx,ay-dy
     if abs(xx*yy-xy*yx)<1e-9:raise ValueError('OCR 四角坐标无效')
-    values=xx,xy,yx,yy,dx+.2*yx,dy+.2*yy
+    return xx,xy,yx,yy,dx+.2*yx,dy+.2*yy
+
+
+def _matrix(transform,offset):
+    xx,xy,yx,yy,x,y=transform
+    values=xx,xy,yx,yy,x+offset*xx,y+offset*xy
     return ' '.join(f'{n:.9f}'.rstrip('0').rstrip('.') for n in values)
+
+
+def _chunks(text):
+    """Position mixed OCR runs without reversing numbers or Latin identifiers.
+
+    Emit consecutive codes from left to right inside each run. Text readers
+    reconstruct RTL words from their physical ordering. Keep runs in logical
+    order in the content stream, including on sloped baselines.
+    """
+    if not SCRIPT.search(text):
+        yield 0,text
+        return
+    segments=runs(text)
+    offsets=[0]*(len(segments)+1)
+    for start,end,_,index in segments:
+        offsets[index+1]=sum(advance(c) for c in text[start:end])
+    for i in range(len(segments)):
+        offsets[i+1]+=offsets[i]
+    for start,end,level,index in segments:
+        if not level%2:
+            yield offsets[index]/1000,text[start:end]
+            continue
+        # Readers can attach neutral punctuation at the edges to the wrong
+        # directional run. Separate it without moving a diacritic off its base.
+        a,b=start,end
+        while a<b and unicodedata.bidirectional(text[a]) not in ('R','AL','NSM'):a+=1
+        while b>a and unicodedata.bidirectional(text[b-1]) not in ('R','AL','NSM'):b-=1
+        pos=offsets[index+1]
+        for segment in (text[start:a],text[a:b],text[b:end]):
+            if not segment:continue
+            pos-=sum(advance(c) for c in segment)
+            yield pos/1000,segment[::-1]
 
 
 class SearchableText:
@@ -167,8 +205,10 @@ class SearchableText:
             if key not in fonts:
                 fonts[key]=ref
                 commands.append(f'{key} 1 Tf')
-            data=''.join(f'{codes.setdefault(c,len(codes)+1):04X}' for c in text)
-            commands.append(f'{_matrix(b["quad"],text)} Tm <{data}> Tj')
+            transform=_transform(b['quad'],text)
+            for offset,segment in _chunks(text):
+                data=''.join(f'{codes.setdefault(c,len(codes)+1):04X}' for c in segment)
+                commands.append(f'{_matrix(transform,offset)} Tm <{data}> Tj')
         commands.append('ET\n')
         return '\n'.join(commands).encode('ascii'),Dict({Name('/Font'):fonts})
 

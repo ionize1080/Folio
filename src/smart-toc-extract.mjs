@@ -1,4 +1,5 @@
 import { ocrPage } from "./ocr-data.mjs";
+import { readingContent } from "./reading-content.mjs";
 const destinations = new WeakMap();
 async function internalTarget(pdf, destination) {
   if (!destinations.has(pdf)) destinations.set(pdf, new Map());
@@ -35,7 +36,7 @@ async function internalTarget(pdf, destination) {
 export async function extractTocPage(pdf, number, rotation, ocr = []) {
   const page = await pdf.getPage(number),
     vp = page.getViewport({ scale: 1, rotation });
-  const content = await page.getTextContent();
+  const content = await readingContent(page);
   let fragments = content.items
     .filter((i) => i.str?.trim())
     .map((i) => {

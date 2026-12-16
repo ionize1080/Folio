@@ -483,10 +483,35 @@ def spaced_font(path,spacing,word,size):
     return data
 
 
+@lru_cache(maxsize=1)
+def _space_face():
+    """Subset the bundled face once for runs containing only word spaces."""
+    from fontTools import subset
+    from fontTools.ttLib import TTFont
+    options=subset.Options()
+    options.drop_tables+=['FFTM']
+    options.layout_features=[]
+    sub=subset.Subsetter(options=options)
+    sub.populate(unicodes=[32,160])
+    with TTFont(Path(__file__).parent/'fonts'/'DejaVuSans.ttf',recalcTimestamp=False) as font:
+        sub.subset(font)
+        stream=io.BytesIO()
+        font.save(stream)
+        return stream.getvalue()
+
+
+@lru_cache(maxsize=64)
+def spaced_separator(spacing,word,size):
+    return _adjust_advances(_space_face(),spacing,word,size)
+
+
 def _build_spaced_font(path,spacing,word,size):
     """Story ignores CSS letter-spacing. Adjust font advances before layout, not pixels after it."""
+    return _adjust_advances(Path(path).read_bytes(),spacing,word,size)
+
+
+def _adjust_advances(blob,spacing,word,size):
     import fitz
-    blob=Path(path).read_bytes()
     if abs(spacing)+abs(word)<.00001:return blob
     if blob[:4] not in (b'\0\1\0\0',b'OTTO'):return blob
     n=struct.unpack_from('>H',blob,4)[0];tables={}

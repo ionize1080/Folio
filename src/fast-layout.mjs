@@ -4,7 +4,7 @@ import { preserveLine } from "./preserve-lines.mjs";
 import { angledLayout } from "./angled-text.mjs";
 // Deterministic browser layout. O(characters + runs); measuring is cached by face,
 // size and character. Hard source line breaks are retained in the text model.
-const unsupported = /[\p{Mark}\u0590-\u109f\u200c\u200d]/u;
+const unsupported = /[\p{Mark}\u0590-\u109f\u200c\u200d\ufb1d-\ufdff\ufe70-\ufefc\u{1ee00}-\u{1eeff}]/u;
 export function canFast(m) {
   return (
     m.directionSupported !== false &&

@@ -1,18 +1,23 @@
+import {readingContent} from "./reading-content.mjs";
 // Keep geometry at PDF precision without retaining PDF.js font data or each
 // source item. Text offsets are UTF-16, as are RegExp match indices.
 export function indexText(items) {
   const offsets = new Uint32Array(items.length * 2);
   const boxes = new Float64Array(items.length * 4);
   const parts = [];
-  let length = 0, count = 0, prev;
+  let length = 0, count = 0, prev, rtlLine = false;
   for (const item of items) {
     const str = item.str;
     if (!str) continue;
     const x = item.transform[4], y = item.transform[5];
     if (prev && !/\s$/.test(prev.str) && !/^\s/.test(str)) {
       const sameLine = Math.abs(y - prev.transform[5]) < Math.max(4, (item.height || 10) * 0.5);
-      const gap = x - (prev.transform[4] + (prev.width || 0));
-      if (!sameLine || gap > Math.max(1.5, (item.height || 10) * 0.25)) {
+      if (!sameLine) rtlLine = false;
+      const gap = (rtlLine || item.dir === "rtl") && x < prev.transform[4]
+        ? prev.transform[4] - (x + (item.width || 0))
+        : x - (prev.transform[4] + (prev.width || 0));
+      const wordGap = rtlLine || item.dir === "rtl" ? .18 : .25;
+      if (!sameLine || gap > Math.max(1.5, (item.height || 10) * wordGap)) {
         parts.push(" ");
         length++;
       }
@@ -26,6 +31,8 @@ export function indexText(items) {
     boxes[count * 4 + 2] = item.width;
     boxes[count * 4 + 3] = item.height;
     count++;
+    rtlLine ||= item.dir === "rtl";
+    if (item.hasEOL) rtlLine = false;
     prev = item;
   }
   return { text: parts.join(""), offsets, boxes, count };
@@ -57,7 +64,7 @@ export class FindPageCache {
 
   async load(page) {
     const source = await this.pdf.getPage(page);
-    const entry = indexText((await source.getTextContent()).items);
+    const entry = indexText((await readingContent(source)).items);
     const bytes = entry.offsets.byteLength + entry.boxes.byteLength + entry.text.length * 2 + 256;
     if (this.bytes + bytes <= this.budget) {
       this.pages.set(page, entry);

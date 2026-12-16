@@ -315,8 +315,14 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
             # boundary must stay in place for the adjacent line. Only allow
             # a contiguous run verified against the original layout, with a
             # common verified block owner and an insertion site below.
+            # RTL lines are often painted in reverse. The independent text
+            # match and geometric order are both required. Contiguity, block
+            # ownership and an in-place insertion site are still checked.
+            from bidi_text import visual_order
             if (len(scopes)<2 or not matches or scope not in (scopes[0],scopes[-1])
-                    or [e['at'] for e in entries]!=sorted(selected)):
+                    or len(entries)!=len(selected) or
+                    ([e['at'] for e in entries]!=sorted(selected) and
+                     not visual_order(sources,descriptions,model))):
                 raise ValueError('带标签文字需选择完整 MCID 范围，草稿已保留')
             shared=True
     if len(scopes) == 1:

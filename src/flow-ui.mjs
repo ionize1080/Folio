@@ -285,7 +285,7 @@ export function installFlowUI(ctx) {
     const directionLabel = document.createElement("label");
     directionLabel.textContent = "书写方向";
     directionLabel.innerHTML +=
-      '<select id="pe-writing-mode"><option value="horizontal-tb">横排 · 向下换行</option><option value="vertical-rl">竖排 · 向左换列</option><option value="vertical-lr">竖排 · 向右换列</option></select>';
+      '<select id="pe-writing-mode"><option value="horizontal-tb">横排 · 向下换行</option><option value="horizontal-rtl">横排 · 从右到左</option><option value="vertical-rl">竖排 · 向左换列</option><option value="vertical-lr">竖排 · 向右换列</option></select>';
     bar.querySelector(".pe-properties-grid").append(directionLabel);
     const input = document.createElement("textarea");
     input.className = "page-edit-input";
@@ -324,7 +324,7 @@ export function installFlowUI(ctx) {
     move.title =
       "拖动移动文本框 · Shift 水平/垂直约束 · 方向键 1 pt / Shift 10 pt";
     move.setAttribute("aria-label", "移动文本框");
-    move.innerHTML = '<i data-icon="cursor"></i>';
+    move.innerHTML = '<i data-icon="move"></i>';
     icons(move);
     frame.append(move);
     const composition = document.createElement("span");
@@ -697,6 +697,7 @@ export function installFlowUI(ctx) {
     function positionFrame() {
       if (!model) return;
       const f = model.frame;
+      frame.classList.toggle("in-cell", !!model.cell);
       frame.style.cssText = `left:${(100 * f.x) / w}%;top:${(100 * f.y) / h}%;width:${(100 * f.width) / w}%;height:${(100 * f.height) / h}%`;
     }
     function tableRows(extra = model) {
@@ -913,8 +914,9 @@ export function installFlowUI(ctx) {
       if (model) {
         tools.hidden = false;
         bar.querySelector("#pe-cancel").disabled = false;
+        input.dir = model.direction === "rtl" ? "rtl" : "ltr";
         bar.querySelector("#pe-writing-mode").value =
-          model.writingMode || "horizontal-tb";
+          model.direction === "rtl" ? "horizontal-rtl" : model.writingMode || "horizontal-tb";
         bar.querySelector("#pe-direction-badge").textContent =
           model.writingMode?.startsWith("vertical")
             ? "竖排 · " +
@@ -1134,6 +1136,7 @@ export function installFlowUI(ctx) {
       precise = null;
       showingPrecise = false;
       const fast = canFast(model);
+      bar.querySelector("#pe-refine").hidden = !fast || model.layoutMode === "reflow";
       // A saved paragraph may have different glyphs from originalLayout.
       // Give it focus immediately using its committed positions. Waiting for
       // the new backdrop used to send a quick End key to the document.
@@ -1675,6 +1678,7 @@ export function installFlowUI(ctx) {
       clearTimeout(preciseTimer);
       if (activeFinishes) return;
       const button = bar.querySelector("#pe-refine");
+      button.hidden = false;
       button.disabled = true;
       if (
         !model ||
@@ -1810,8 +1814,12 @@ export function installFlowUI(ctx) {
     listen(bar.querySelector("#pe-writing-mode"), "change", () => {
       if (!model) return;
       remember();
-      model.writingMode = bar.querySelector("#pe-writing-mode").value;
-      model.direction = "ltr";
+      const mode = bar.querySelector("#pe-writing-mode").value;
+      const rtl = mode === "horizontal-rtl";
+      if (rtl && model.align === "left") model.align = "right";
+      else if (model.direction === "rtl" && model.align === "right") model.align = "left";
+      model.writingMode = rtl ? "horizontal-tb" : mode;
+      model.direction = rtl ? "rtl" : "ltr";
       model.directionSupported = true;
       model.rotation = 0;
       delete model.originalLayout;
@@ -1851,6 +1859,9 @@ export function installFlowUI(ctx) {
     async function nativeReflow() {
       clearTimeout(timer);
       if (!model || closed || composing) return;
+      // Native shaping already is the precise layout. Do not leave a stale
+      // disabled "running" indicator after this preview has completed.
+      bar.querySelector("#pe-refine").hidden = true;
       if (running) {
         await running;
         if (validRevision !== revision) return reflow();

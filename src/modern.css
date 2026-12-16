@@ -444,7 +444,6 @@ hr { border: 0; border-top: 1px solid var(--line); }
 .page-edit-bar #pe-done { color: var(--on-accent) !important; font-weight: 650; }
 .page-edit-bar .pe-status-row, .page-edit-bar #pe-status { color: var(--muted); font-size: 12px; }
 .page-edit-bar #pe-status.error { color: var(--danger); }
-.page-edit-frame, .page-edit-layer .page-edit-frame { outline: 1.5px solid var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent); border-radius: 2px; }
 .page-edit-caret { background: var(--accent); }
 
 #context-menu { padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--panel); backdrop-filter: none; box-shadow: var(--shadow-3); }
@@ -875,8 +874,6 @@ body.studio-active .titlebar-quick,
 }
 
 /* Page edit handle: place cleanly to the left outside the top edge so it doesn't cover headings directly above */
-.page-edit-move { left: -26px !important; top: 0 !important; opacity: .78; }
-.page-edit-move:hover, .page-edit-move:focus-visible { opacity: 1; }
 .page-edit-bar #pe-font { padding-right: 22px; background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%); background-position: calc(100% - 11px) 50%, calc(100% - 7px) 50%; background-size: 4px 4px; background-repeat: no-repeat; }
 
 /* ═════════ 14. Ergonomic Ribbon, VS Code Zero-Latency UI & Left Thumbnail Sidebar ═════════ */

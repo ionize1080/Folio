@@ -93,6 +93,10 @@ def map_objects(page):
             from text_semantics import soft_break_offsets
             flow_soft=soft_break_offsets(flow_text,properties.get('/FolioSoftBreaks')) if isinstance(properties,dict) else None
             marks.append({'flowText':flow_text,'flowSoftBreaks':flow_soft,'text':value,'mcid':properties.get('/MCID') if isinstance(properties,dict) else None,'owned':bool(args and args[0]=='/FolioOwnedContent'),'insideOwned':any(m.get('owned') for m in marks),'objects':[],'at':i})
+            if flow_text is not None and properties.get('/FolioDirection') in ('/R2L','/L2R'):
+                marks[-1]['flowDirection']='rtl' if properties['/FolioDirection']=='/R2L' else 'ltr'
+                from bidi_text import read_hint
+                marks[-1]['flowFrame']=read_hint(properties)
             if isinstance(properties,dict) and ('/ActualText' in properties or '/Alt' in properties or '/E' in properties):
                 marks[-1]['keepAlternative']=irregular or not isinstance(value,str) or '/Alt' in properties or '/E' in properties
             if isinstance(properties,dict) and '/Lang' in properties:
@@ -120,6 +124,8 @@ def map_objects(page):
                 for obj in mark['objects']:
                     obj.setdefault('flowGroup',mark['at']);obj.setdefault('flowText',mark['flowText'])
                     if mark.get('flowSoftBreaks') is not None:obj.setdefault('flowSoftBreaks',mark['flowSoftBreaks'])
+                    if 'flowDirection' in mark:obj.setdefault('flowDirection',mark['flowDirection'])
+                    if mark.get('flowFrame'):obj.setdefault('flowFrame',mark['flowFrame'])
                     if reflowable:obj.setdefault('flowScope',scope)
             if mark['mcid'] is not None:
                 tag={'at':mark['at'],'end':i,'count':len(mark['objects']),'mcid':int(mark['mcid'])}
@@ -379,6 +385,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
         prefs=getattr(doc,'root_object',{}).get('/ViewerPreferences')
         if hasattr(prefs,'get_object'):prefs=prefs.get_object()
         rtl=isinstance(prefs,dict) and prefs.get('/Direction')=='/R2L'
+        from bidi_text import SCRIPT, restore_run, verified_mark, attach_marks
         from text_advance import advances
         aligned=len(mapped)==len(descriptions) and all(a['type']==b['type'] for a,b in zip(mapped,descriptions))
         if not artwork_only:
@@ -389,13 +396,19 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 missing_tagged = aligned and not artwork_only and any(
                     a.get('structureScopes') and a['type']=='text' and not b.get('text')
                     for a,b in zip(mapped,descriptions))
-                codes = {} if missing_tagged else None
+                replacements = aligned and not artwork_only and any(
+                    '\ufffd' in (o.get('text') or '') for o in descriptions)
+                codes = {} if missing_tagged or replacements else None
                 decoded=decoded_texts(page,stream,codes=codes)
                 if page_cache is not None:page_cache['decoded']=decoded
             except Exception:decoded={}
             if decoded and codes:
-                from structure_scope import recover_repeated_runs
-                recover_repeated_runs(mapped, descriptions, decoded, codes)
+                if replacements:
+                    from cid_text_evidence import recover
+                    recover(page,mapped,descriptions,decoded,codes)
+                if missing_tagged:
+                    from structure_scope import recover_repeated_runs
+                    recover_repeated_runs(mapped, descriptions, decoded, codes)
         if not aligned:
             mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
         for position,(a,b) in enumerate(zip(mapped,descriptions)):
@@ -431,6 +444,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 source_text=decoded.get(a['at'])
                 if rtl:
                     restore_ltr_run(a,b,source_text)
+                if isinstance(source_text,str) and (SCRIPT.search(source_text) or a.get('flowDirection')=='rtl'):
+                    restore_run(a,b,source_text)
                 if omitted_microtext(a,b,source_text):
                     b['text']=source_text
                     b.pop('glyphs',None)
@@ -462,6 +477,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 # PDFium flattens ActualText newlines to spaces. Whitespace
                 # shape does not change ownership when all scalars agree.
                 semantic_text=lambda value:''.join(value.split())
+                if isinstance(actual,str) and SCRIPT.search(actual) and semantic_text(b.get('text',''))!=semantic_text(actual):
+                    verified_mark(b,actual,source_text)
                 if actual is not None and semantic_text(b.get('text',''))!=semantic_text(actual):
                     b['editable']=False;b['flowEditable']=False;b['reason']='替代文字与可见字形不一致，保留原语义';continue
                 if actual is not None and semantic_text(b.get('text',''))==semantic_text(actual):
@@ -484,6 +501,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 if 'flowGroup' in a:
                     b.update(flowGroup=a['flowGroup'],flowText=a['flowText'])
                     if 'flowSoftBreaks' in a:b['flowSoftBreaks']=a['flowSoftBreaks']
+                    if 'flowDirection' in a:b['flowDirection']=a['flowDirection']
+                    if 'flowFrame' in a:b['flowFrame']=a['flowFrame']
                 b['textGroup']=a.get('begin')
                 b['independentFlow']=bool(a.get('single') or safe.get(a['at']) is not None)
                 b['flowEditable']=b['flowEditable'] and b['independentFlow']
@@ -492,6 +511,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 b['editable']=False;b['reason']='此文字与其他片段共用文字组，暂不能安全单独替换；可新增文本框'
         from structure_scope import annotate_paragraphs
         annotate_paragraphs(page,mapped,descriptions)
+        attach_marks(descriptions)
         return mapped
     except Exception as e:
         for b in descriptions:
@@ -767,6 +787,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     idx=source.get('index')
                     if mapped is None or not isinstance(idx,int) or not 0<=idx<len(desc):raise ValueError('段落对象映射不可靠')
                     d=desc[idx];m=mapped[idx]
+                    if any(d[k] not in indices for k in ('rtlBase','rtlMark') if k in d):
+                        raise ValueError('请同时选择字母及其附加符号，草稿已保留')
                     if d.get('tagEditProtection'):raise ValueError(d['tagEditProtection'])
                     if not d.get('flowEditable') or d['signature']!=source.get('signature'):raise ValueError('段落包含不可安全替换或已变化的对象')
                 if len({desc[i].get('formScope') for i in indices})>1:
@@ -852,7 +874,13 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 lp=layout.pages[0]
                 if abs(float(lp.mediabox.width)-(crop_right-crop_left))>2.5 or abs(float(lp.mediabox.height)-(crop_top-crop_bottom))>2.5:raise ValueError('排版页面尺寸与原件不一致')
                 from text_semantics import mark_paragraph
-                blob=mark_paragraph(blob,(flow.get('model') or {}).get('text',''),(flow.get('model') or {}).get('softBreaks',[]))
+                from bidi_text import SCRIPT, frame_hint
+                logical=model.get('text','')
+                direction=model.get('direction')
+                bidi=direction=='rtl' or SCRIPT.search(logical)
+                hint=(frame_hint(blob,model),model.get('align')) if bidi else None
+                blob=mark_paragraph(blob,logical,model.get('softBreaks',[]),
+                                    direction if bidi else None,hint)
                 structured=[scope for source in sources for scope in mapped[source['index']].get('structureScopes',[])]
                 in_container=bool(sources) and 'formScope' in desc[sources[0]['index']]
                 preserve_site=in_container or (bool(sources) and not (flow.get('model') or {}).get('behindPage') and (flow.get('model') or {}).get('layerOrder') is None)

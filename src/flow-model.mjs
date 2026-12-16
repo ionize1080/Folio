@@ -19,9 +19,10 @@ export function mergeCandidates(candidates, pageWidth, pageHeight) {
       Math.max(a.frame.x, b.frame.x);
     return overlap > Math.min(a.frame.width, b.frame.width) * 0.3
       ? a.frame.y - b.frame.y || a.frame.x - b.frame.x
-      : a.frame.x - b.frame.x || a.frame.y - b.frame.y;
+      : (first.direction === "rtl" ? b.frame.x - a.frame.x : a.frame.x - b.frame.x) ||
+          a.frame.y - b.frame.y;
   });
-  // Selection order is visible and editable; separated columns are read left to right.
+  // Selection order follows the paragraph's reading direction.
   const x = Math.min(...sorted.map((p) => p.frame.x)),
     y = Math.min(...sorted.map((p) => p.frame.y));
   return {
@@ -61,7 +62,7 @@ export function mergeCandidates(candidates, pageWidth, pageHeight) {
     paragraphGap: 0,
     columns: 1,
     gap: 18,
-    align: "left",
+    align: first.direction === "rtl" ? "right" : "left",
     color: "#202020",
     font: "sans",
     bold: false,

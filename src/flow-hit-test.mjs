@@ -122,7 +122,7 @@ function offsetFor(g, x, y) {
     ? g.rotation === 270 && !g.topDown
       ? y < g.y + g.h / 2
       : y > g.y + g.h / 2
-    : g.rotation === 180
+    : g.rotation === 180 || g.rtl
       ? x < g.x + g.w / 2
       : x > g.x + g.w / 2;
   return after ? g.end : g.start;

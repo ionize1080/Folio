@@ -1,13 +1,14 @@
 const { _electron } = require('playwright');
 const fs = require('node:fs'), path = require('node:path');
 
-module.exports = async function auditHarness(name) {
+module.exports = async function auditHarness(name, {scale} = {}) {
   const out = path.resolve(process.env.FOLIO_AUDIT_OUT || 'tests/output/ui-audit-283', name);
   fs.mkdirSync(out, { recursive: true });
   const started = performance.now();
   const app = await _electron.launch({
     executablePath: process.env.FOLIO_EXE,
-    args: process.env.FOLIO_EXE ? [] : [path.resolve('.')], timeout: 60000,
+    args: [...(scale ? ['--force-device-scale-factor='+scale] : []),
+      ...(process.env.FOLIO_EXE ? [] : [path.resolve('.')])], timeout: 60000,
     env: { ...process.env, FOLIO_TEST_BACKGROUND: '1',
       FOLIO_TEST_PROFILE: path.join(out, 'profile-' + Date.now()),
       FOLIO_CHATBOX_PROFILE: path.join(out, 'chat-' + Date.now()) },

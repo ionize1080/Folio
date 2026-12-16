@@ -12,6 +12,10 @@
   --muted: #8590a2;
   --accent: #5267db;
   --accent-soft: #edf0ff;
+  /* Chromium snaps a positive border to at least one device pixel.
+     Keep document controls independent of PDF zoom and toolbar theme. */
+  --edit-rule: .5px;
+  --edit-blue: #1266d6;
   --shadow: 0 14px 50px #1e30531a;
   --row: 34px;
   color-scheme: light;
@@ -1844,8 +1848,9 @@ body[data-right="narrow"] .inspector > .panel-rail {
   position: absolute;
   pointer-events: auto;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 1px;
+  border: var(--edit-rule) solid transparent;
+  border-radius: 0;
+  transition: none;
   padding: 0;
   cursor: text;
   min-height: 0;
@@ -1854,7 +1859,7 @@ body[data-right="narrow"] .inspector > .panel-rail {
 .page-edit-hit:enabled:hover,
 .page-edit-hit:enabled:active {
   background: transparent;
-  border-color: #84a7db;
+  border-color: #508bce;
 }
 .page-edit-hit.unavailable:hover {
   border-color: #c89660;
@@ -1870,26 +1875,46 @@ body[data-right="narrow"] .inspector > .panel-rail {
 }
 .page-edit-frame {
   position: absolute;
-  border: 1px solid #5a83c8;
   pointer-events: none;
-  box-shadow: 0 0 0 2px #6699dd0d;
+}
+.page-edit-frame::before {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border: var(--edit-rule) solid var(--edit-blue);
+}
+.page-edit-frame.in-cell::before {
+  inset: 0;
 }
 .page-edit-frame[hidden] {
   display: none;
 }
 .page-edit-resize {
   position: absolute;
-  right: -5px;
-  bottom: -5px;
-  width: 10px;
-  height: 10px;
+  right: -9px;
+  bottom: -9px;
+  width: 16px;
+  height: 16px;
   min-height: 0;
   padding: 0;
-  border: 1px solid white;
-  background: #4f7cc5;
-  border-radius: 1px;
+  border: 0;
+  border-radius: 0;
   cursor: nwse-resize;
   pointer-events: auto;
+}
+.page-edit-frame .page-edit-resize {
+  background: transparent;
+  box-shadow: none;
+}
+.page-edit-resize::before {
+  content: "";
+  position: absolute;
+  inset: 4px;
+  border: var(--edit-rule) solid var(--edit-blue);
+  background: white;
+}
+.page-edit-resize:is(:hover, :active, :focus-visible)::before {
+  background: var(--edit-blue);
 }
 .page-edit-input {
   position: absolute !important;
@@ -2236,7 +2261,7 @@ body.dark #pe-status {
   flex-shrink: 0;
 }
 .show-table-cells .table-cell-hit {
-  border: 1px solid #398a8588;
+  border: var(--edit-rule) solid #398a8588;
   background: #398a8509;
 }
 .page-edit-bar input[type="number"] {
@@ -2918,18 +2943,21 @@ body.dark .rule-nav-item[aria-current="true"] {
 
 .page-edit-move {
   position: absolute;
-  left: -1px;
-  top: -22px;
-  width: 24px;
+  left: -26px;
+  top: -2px;
+  width: 20px;
   height: 20px;
-  min-width: 24px;
   padding: 2px;
-  border: 1px solid #6382cf;
-  border-radius: 4px;
-  background: var(--panel);
-  color: var(--accent);
+  border: var(--edit-rule) solid var(--edit-blue);
+  border-radius: 0;
+  background: white;
+  color: var(--edit-blue);
   pointer-events: auto;
   cursor: move;
+}
+.page-edit-frame .page-edit-move:is(:hover, :focus-visible) {
+  background: var(--edit-blue);
+  color: white;
 }
 .page-edit-move svg {
   width: 13px;
@@ -4366,7 +4394,8 @@ body.dark .page-tile.selected {
 .image-page-hit {
   position: absolute;
   pointer-events: auto;
-  border: 1px dashed #648cec;
+  border: var(--edit-rule) dashed #648cec;
+  border-radius: 0;
   background: transparent;
   padding: 0;
   cursor: crosshair;
@@ -4374,7 +4403,7 @@ body.dark .page-tile.selected {
 .image-page-hit:enabled:hover,
 .image-page-hit:enabled:active,
 .image-page-hit.selected {
-  outline: 2px solid #527be1;
+  border: var(--edit-rule) solid var(--edit-blue);
   /* These buttons are hit regions, not opaque controls. The global toolbar
      hover rule otherwise paints a solid rectangle over the actual image. */
   background: transparent;
@@ -4564,20 +4593,19 @@ body.object-select-mode .inspector {
 }
 .selection-object {
   position: absolute;
-  border: 1px dashed #7598d2;
+  border: var(--edit-rule) dashed #7598d2;
   pointer-events: none;
 }
 .selection-object.selected {
-  border: 2px solid #387cf5;
-  background: #468aff1a;
-  box-shadow: 0 0 0 1px #fff9;
+  border: var(--edit-rule) solid var(--edit-blue);
+  background: #468aff0d;
 }
 .selection-object.readonly {
   border-color: #b99462;
 }
 .selection-marquee {
   position: absolute;
-  border: 1px solid #4488f6;
+  border: var(--edit-rule) solid var(--edit-blue);
   background: #4488f624;
   pointer-events: none;
   z-index: 2;

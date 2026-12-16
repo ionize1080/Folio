@@ -39,6 +39,8 @@ export function markVerticalColumns(objects) {
   finish();
 }
 
+const rtlText = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc\u{1ee00}-\u{1eeff}]/u;
+export const isRtl = o => o.flowDirection ? o.flowDirection === "rtl" : rtlText.test(o.text || "");
 export function textDirection(o) {
   const m = o.matrix || [1, 0, 0, 1, 0, 0],
     gs = (o.glyphs || []).filter((g) => g.text?.trim());
@@ -51,7 +53,9 @@ export function textDirection(o) {
   const scale = Math.hypot(m[0],m[1]) * Math.hypot(m[2],m[3]);
   const orthogonal = scale > 0 && m[0]*m[3] > m[1]*m[2] &&
     Math.abs(m[0]*m[2] + m[1]*m[3]) <= scale * .0002;
-  const rtl = /[\u0590-\u08ff]/u.test(o.text || "");
+  // An explicitly saved paragraph can include independent Latin and number
+  // shows. Only the paragraph has a base direction, not each painted glyph.
+  const rtl = isRtl(o);
   const vertical =
     o.verticalColumn ||
     o.writingMode === "vertical-rl" ||
@@ -65,7 +69,8 @@ export function textDirection(o) {
     direction: rtl ? "rtl" : "ltr",
     rotation: vertical && !o.verticalColumn ? 0 : rotation,
     supported:
-      !rtl && (vertical || angled || Math.abs(angle - quadrant) < 3),
+      rtl ? !vertical && orthogonal && Math.abs(angle) < .005
+        : vertical || angled || Math.abs(angle - quadrant) < 3,
   };
 }
 function project(o, h, d) {
@@ -264,10 +269,21 @@ export function connectedParagraphs(objects, h, barriers = objects) {
   };
   const output = [];
   for (const { d, items } of buckets.values()) {
-    const rows = visualRows(items, d);
+    // A separately drawn combining mark belongs just after its verified
+    // base in logical order, even above the ordinary line's ink bounds.
+    const pairs = new Map();
+    if (d.direction === "rtl") {
+      const ids = new Set(items.map(p => p.o.index));
+      for (const p of items)
+        if (p.o.rtlBase != null && ids.has(p.o.rtlBase)) pairs.set(p.o.rtlBase, p);
+    }
+    const rows = visualRows(pairs.size ? items.filter(p => !pairs.has(p.o.rtlBase)) : items, d);
     const paragraphs = [];
     for (const row of rows) {
-      row.parts.sort((a, b) => a.u - b.u || a.o.index - b.o.index);
+      row.parts.sort((a, b) => (d.direction === "rtl" ? b.end - a.end : a.u - b.u) ||
+        a.o.index - b.o.index);
+      if (pairs.size) row.parts = row.parts.flatMap(p => pairs.has(p.o.index)
+        ? [p,pairs.get(p.o.index)] : [p]);
       row.text = row.parts
         .map((p) => p.o.text)
         .join("")
@@ -419,8 +435,9 @@ export function connectedParagraphs(objects, h, barriers = objects) {
         lineStarts.push(text.length);
         row.parts.forEach((p, i) => {
           const prev = row.parts[i - 1];
-          const separator = prev && prev.o.index + 2 === p.o.index &&
-            separators.get(p.o.index - 1);
+          const separator = prev && (prev.o.index + 2 === p.o.index ||
+            (d.direction === "rtl" && p.o.index + 2 === prev.o.index)) &&
+            separators.get(Math.min(prev.o.index, p.o.index) + 1);
           if (separator && !/\s$/u.test(text) && !/^\s/u.test(p.o.text)) {
             // A blank Tj between two styled parts of the same line is
             // stronger evidence than a gap or a punctuation heuristic.

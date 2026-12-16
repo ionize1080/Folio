@@ -3857,5 +3857,10 @@
   "部分恢复": "Partial recovery",
   "此文档还没有书签": "No bookmarks yet",
   "保存当前位置，或从文档标题生成书签": "Save this view or create bookmarks from headings.",
-  "添加当前视图": "Bookmark this view"
+  "添加当前视图": "Bookmark this view",
+  "横排 · 从右到左": "Horizontal · Right to left",
+  "请同时选择字母及其附加符号，草稿已保留": "Select the letter together with its diacritics. Your draft is retained.",
+  "原文有无法识别的字形，请先校对并替换 �，草稿已保留": "Check the unidentified glyphs and replace �. Your draft is retained.",
+  "已用同页相同字体补全字符，请核对文字": "Some characters were recovered from an identical font on this page. Please review the text.",
+  "原文有无法识别的字形，请先校对并替换 �": "Check the unidentified glyphs and replace � before applying."
 }

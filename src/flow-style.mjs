@@ -48,6 +48,10 @@ export function sourceStyles(model, objects) {
   if (inferred) model.characterWarning = inferred.fontFallback;
   if (src.some(o => o.fontVariantWarning))
     model.characterWarning = "同一字符有多种字形，部分字形无法定位，请核对外观";
+  if (src.some(o => o.recoveredCID))
+    model.characterWarning = "已用同页相同字体补全字符，请核对文字";
+  if (model.direction === "rtl" && model.text.includes("\ufffd"))
+    model.characterWarning = "原文有无法识别的字形，请先校对并替换 �";
   const savedParagraph = src.length && src.every(
     (o) => o.flowGroup != null && o.flowText === model.text,
   );
@@ -215,7 +219,9 @@ export function sourceStyles(model, objects) {
     let g = byOffset.get(position);
     if (!g && (ch === " " || ch === "\n") && prev) {
       const next = glyphs[glyphCursor],
-        x = prev.x + prev.w;
+        rtl = model.direction === "rtl",
+        sameLine = next && Math.abs(next.baseline - prev.baseline) < 0.5,
+        x = rtl ? Math.min(prev.x, sameLine ? next.x + next.w : prev.x) : prev.x + prev.w;
       g = {
         text: ch,
         start: position,
@@ -224,14 +230,17 @@ export function sourceStyles(model, objects) {
         baseline: prev.baseline,
         x,
         y: prev.y,
-        w:
-          next && Math.abs(next.baseline - prev.baseline) < 0.5
-            ? Math.max(0, next.originX - x)
-            : 0,
+        w: rtl ? prev.x - x : sameLine ? Math.max(0, next.originX - x) : 0,
         h: prev.h,
         style: { ...prev.style },
         synthetic: true,
       };
+    }
+    if (g && model.direction === "rtl") {
+      // The source preview precedes native shaping. Keep the caret for
+      // numbers and embedded Latin words on their own leading edge.
+      g.rtl = !/[\p{N}\p{Script=Latin}\p{Script=Han}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(ch);
+      g.line = prev ? prev.line + Number(Math.abs(prev.baseline-g.baseline) > model.size*.55) : 0;
     }
     if (g) complete.push(g);
     prev = g || prev;

@@ -1,4 +1,5 @@
 import {installTextSelection} from './text-selection.mjs';
+import {readingContent} from './reading-content.mjs';
 import {scrollDelta} from './scroll-preferences.mjs';
 import {boundedCanvasScale} from './canvas-budget.mjs';
 import {MAX_SCROLL_LENGTH, virtualAxis} from './scroll-axis.mjs';
@@ -642,7 +643,7 @@ export class PageSurface {
         shell.style.background = "transparent";
       }
       this.scheduleTiles();
-      const content = await p.getTextContent();
+      const content = await readingContent(p);
       if (e.cancelled) return;
       e.content = content;
       e.textTask = new this.pdfjs.TextLayer({

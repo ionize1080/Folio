@@ -86,6 +86,8 @@ def correction(page, stream, mapped, description, flow, cache=None):
         if model.get('fittedInk'):return None
         old=original.get('text'); new=model.get('text')
         if not old or not new or old==new or len(old)!=len(new): return None
+        from bidi_text import SCRIPT
+        if model.get('direction')=='rtl' or SCRIPT.search(old) or SCRIPT.search(new):return None
         owned=bool(mapped.get('semanticScopes'))
         if owned and not _owned_show(stream,mapped,old):return None
         if old!=description.get('text') or len(flow.get('sources',[]))!=1:return None

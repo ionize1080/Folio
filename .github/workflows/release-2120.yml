@@ -45,6 +45,7 @@ jobs:
       - run: native/runtime/python.exe tests/standards-boundaries-2120.py
       - run: native/runtime/python.exe tests/bitmap-text-2120.py
       - run: native/runtime/python.exe tests/ocr-streams-2120.py
+      - run: native/runtime/python.exe tests/bidirectional-2120.py
       - run: native/runtime/python.exe tests/ruby-anchors-v191.py
       - run: native/runtime/python.exe tests/form-scopes-2120.py
       - run: native/runtime/python.exe tests/targeted-save-2120.py
@@ -169,7 +170,10 @@ jobs:
         run: node tests/viewer-290.cjs && node tests/bookmark-jump-ui-2101.cjs && node tests/standards-ui-2110.cjs && node tests/find-290.cjs && native/runtime/python.exe tests/font-sfnt-290.py
       - name: Packaged page editing and undo history
         if: matrix.suite == 'editor'
-        run: node tests/page-edit-selection-ui.cjs && node tests/page-edit-history-ui.cjs && node tests/angled-edit-2120.cjs && node tests/unit-edit-2120.cjs && node tests/vertical-edit-2120.cjs && node tests/page-stream-2120.cjs
+        run: node tests/page-edit-selection-ui.cjs && node tests/page-edit-history-ui.cjs && node tests/angled-edit-2120.cjs && node tests/unit-edit-2120.cjs && node tests/vertical-edit-2120.cjs && node tests/bidirectional-2120.cjs && node tests/page-stream-2120.cjs
+      - name: Text frame pixel alignment at multiple screen and PDF scales
+        if: matrix.suite == 'editor'
+        run: node tests/edit-frame-2120.cjs 1 1.25 1.5 1.75 2
       - name: Annotation geometry, replies and concurrent save recovery
         if: matrix.suite == 'review'
         run: node tests/annotations-ui-2120.cjs && node tests/comment-sidebar-2120.cjs && node tests/save-conflicts-2120.cjs && node tests/save-draft-2120.cjs

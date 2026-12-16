@@ -1,4 +1,5 @@
 import { clone, depths, descendants, makeNode, MODES } from "./model.mjs";
+import { readingContent } from "./reading-content.mjs";
 
 export function localTarget(t,count=Infinity) {
   return t && !t.external && (!t.actionType || t.actionType==="GoTo") &&
@@ -199,7 +200,7 @@ export async function structureHeadings(pdf,pages,isCurrent=()=>true,progress=()
       }
     }
     if(!headings.length)continue;
-    const content=await page.getTextContent({includeMarkedContent:true});
+    const content=await readingContent(page,true);
     const spans=new Map(), active=[];
     for(const item of content.items) {
       if(item.type==="beginMarkedContentProps" || item.type==="beginMarkedContent") {

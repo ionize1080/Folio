@@ -1,6 +1,6 @@
 import { sourceStyles } from "./flow-style.mjs";
 import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./flow-model.mjs";
-import { horizontalRows, textDirection, markVerticalColumns } from "./flow-regions.mjs";
+import { horizontalRows, textDirection, markVerticalColumns, isRtl } from "./flow-regions.mjs";
 import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
 import { bitmapTextRows } from "./bitmap-text.mjs";
@@ -114,6 +114,24 @@ function clipGroups(items) {
   if (groups.size === 1 || (right > left && top > bottom &&
       right-left >= x1-x0-1 && top-bottom >= y1-y0-1)) return [items];
   return [...groups.values()];
+}
+
+function restoreBidiFrame(model, src) {
+  const hint = src[0]?.flowFrame;
+  if (!hint || model.rotation || model.writingMode !== "horizontal-tb" ||
+      !src.every(o => o.flowGroup === src[0].flowGroup && o.flowText === model.text)) return;
+  const [pw, ph, x, y, width, height, leading, indent, ox, oy] = hint.values;
+  if (Math.abs(model.pageWidth-pw) > .05 || Math.abs(model.pageHeight-ph) > .05 ||
+      width < 1 || width > 14400 || height < 1 || height > 14400 ||
+      Math.abs(x) > 14400 || Math.abs(y) > 14400 || leading < 1 || leading > 3 ||
+      indent < 0 || indent > width || ox < x-model.size || ox > x+width+model.size ||
+      oy < y-model.size || oy > y+height+model.size) return;
+  if (!src.some(o => o.glyphs?.some(g =>
+      Math.abs(g.originX-ox) < .1 && Math.abs(g.baseline-oy) < .1))) return;
+  model.frame = { x, y, width, height };
+  model.lineHeight = leading;
+  model.align = hint.align;
+  model.firstIndent = indent;
 }
 
 function savedParagraph(src) {
@@ -245,7 +263,9 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     const negative = o.size < 0, matrix = o.matrix.slice();
     if (negative) for (let k = 0; k < 4; k++) matrix[k] = -matrix[k];
     if (!o.verticalMetrics && o.glyphs?.length && !matrix[1] && !matrix[2]) {
-      matrix[4] = o.glyphs[0].originX;
+      matrix[4] = isRtl(o)
+        ? o.glyphs.reduce((x,g) => Math.min(x,g.originX), o.glyphs[0].originX)
+        : o.glyphs[0].originX;
       matrix[5] = h - o.glyphs[0].baseline;
     }
     return {
@@ -255,8 +275,12 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       ...(negative && {charSpacing: -(o.charSpacing || 0), wordSpacing: -(o.wordSpacing || 0)}),
     };
   });
-  markVerticalColumns(objects);
   const objectByIndex = new Map(objects.map((o) => [o.index, o]));
+  for (const o of objects) {
+    const base = o.rtlBase == null ? null : objectByIndex.get(o.rtlBase);
+    if (base && base.rtlMark === o.index) o.matrix[5] = base.matrix[5];
+  }
+  markVerticalColumns(objects);
   const sortedObstacles = objects
     .map((o) => ({ o, b: topBounds(o, h) }))
     .sort((a, b) => a.b[1] - b.b[1]);
@@ -641,7 +665,8 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     const firstBase = Math.max(...src.map((o) => o.matrix[5]));
     const lastBase = Math.min(...src.map((o) => o.matrix[5]));
     const originX = Math.min(...src.map((o) => o.matrix[4]));
-    const right = Math.max(...src.map((o) => paragraphRight.get(o.paragraphLane) ?? o.bounds[2]));
+    const rtl = m.direction === "rtl";
+    const right = Math.max(...src.map((o) => rtl ? o.bounds[2] : paragraphRight.get(o.paragraphLane) ?? o.bounds[2]));
     m.frame.x = Math.max(0, originX);
     // A diagram's dot or tick can be smaller than one point. Maintain the
     // source anchor and font size while meeting the editor's frame minimum.
@@ -689,7 +714,22 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
         if (limit > edge) m.frame.width = limit - m.frame.x;
       }
     }
-    m.firstIndent = Math.max(
+    if (rtl && !m.rotation && !m.writingMode?.startsWith("vertical")) {
+      // The first logical glyph sits on the right. Keep that edge fixed,
+      // and only lend the editor verified empty space to the left.
+      const left = Math.min(originX, ...src.map(o => o.bounds[0]));
+      let limit = Math.max(0,left - Math.max(m.size * 2, (right-left) * .3));
+      const strip = [limit, h-firstBase-m.size*.7, left, h-lastBase+m.size*.2];
+      lineObstacles ||= new PageSpatialIndex(objects, o => topBounds(o, h));
+      for (const o of lineObstacles.search(strip)) {
+        if (!selected.has(o.index) && !emptyTextInk(o)) limit = Math.max(limit,o.bounds[2]+1);
+      }
+      for (const o of src) for (const clip of o.clipBounds || [])
+        if (clip) limit = Math.max(limit,clip[0]);
+      m.frame.x = Math.max(0, Math.min(left,limit));
+      m.frame.width = Math.max(1, Math.min(w,right) - m.frame.x);
+    }
+    m.firstIndent = rtl ? 0 : Math.max(
       0,
       Math.min(
         ...src
@@ -750,6 +790,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
         default:ordered[0].verticalMetrics.default,
       };
     }
+    restoreBidiFrame(m, src);
     sourceStyles(m, src);
     if (m.rotation % 90 && !m.originalLayout?.glyphs?.length)
       m.directionSupported = false;
@@ -1136,14 +1177,14 @@ export function caretRect(glyphs, offset, model) {
     const baseline = glyph.baseline ?? glyph.y + glyph.h;
     const reversed = glyph.rotation === 180;
     return {
-      x: (glyph === next) !== reversed ? glyph.x : glyph.x + glyph.w,
+      x: (glyph === next) !== (reversed || !!glyph.rtl) ? glyph.x : glyph.x + glyph.w,
       y: baseline - size * (reversed ? 0.15 : 0.85),
       h: size,
       line: glyph.line,
     };
   }
   return {
-    x: model.frame.x,
+    x: model.frame.x + (model.direction === "rtl" ? model.frame.width : 0),
     y: model.frame.y,
     h: model.size * model.lineHeight,
     line: 0,

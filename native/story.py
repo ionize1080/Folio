@@ -13,6 +13,7 @@ import unicodedata
 from html import escape
 from pathlib import Path
 from functools import lru_cache
+from bidi_text import SCRIPT, ARABIC, arabic_forms
 
 ROOT = Path(__file__).resolve().parent
 
@@ -80,9 +81,11 @@ def builtin_name(cp):
 
 def styled_html(m):
     import fitz
-    from font_match import load_font, spaced_font
+    from font_match import load_font, spaced_font, spaced_separator
     from original_layout import soft_word_gap
     archive=fitz.Archive(str(ROOT/'fonts'));text=m['text'];runs=m.get('runs',[])
+    joining = {ord(c) for c in ARABIC.findall(text) if unicodedata.category(c)[0] in 'LM'}
+    shape_fonts = {}
     if not isinstance(runs,list) or len(runs)>100000:raise ValueError('字体样式数量无效')
     runs=sorted(runs,key=lambda r:r.get('start',0))
     defaults={k:m.get(k) for k in ('fontKey','fontName','fontResolution','fontOriginalName','size','color','charSpacing','wordSpacing','bold','italic','latinFontKey','cjkFontKey','latinFontName','cjkFontName')}
@@ -106,6 +109,19 @@ def styled_html(m):
         key=(style.get('latinFontKey') if ord(ch)<0x300 else style.get('cjkFontKey')) or style.get('fontKey')
         if key not in fonts:fonts[key]=load_font(key)
         font=fonts[key]
+        if font and joining and (ord(ch) in joining or ch.isspace()):
+            # Preserve joining across a word. Using individual fallback letters
+            # in a partial CID subset breaks the connection on both sides.
+            if key not in shape_fonts:
+                shape_fonts[key]=joining.issubset(font['coverage']) and arabic_forms(font['path'])
+            if not shape_fonts[key] and ord(ch) in fallback_coverage(str(ROOT/'fonts'/'DejaVuSans.ttf')):
+                if font['name'].split('+')[-1] in ('DejaVu Sans Book','DejaVuSans'):
+                    # A previously saved subset of our own regular fallback
+                    # may no longer contain the contextual shaping tables.
+                    path=str(ROOT/'fonts'/'DejaVuSans.ttf')
+                    font={'name':'DejaVu Sans Book','coverage':fallback_coverage(path),'path':path}
+                else:
+                    font=None
         if not font and style.get('fontResolution') == 'unresolved' and not ch.isspace():
             raise ValueError('原字体 '+str(style.get('fontOriginalName') or style.get('fontName') or '')+' 未解析，草稿已保留；请明确选择此范围的替代字体后应用')
         covered=font and ord(ch) in font['coverage']
@@ -116,6 +132,7 @@ def styled_html(m):
         # Validate the actual combined advance below instead of rejecting a
         # harmless unused Tw, or a positive space advance, at an arbitrary -5pt.
         word=number(style.get('wordSpacing') or 0,min(-5,-size),50)
+        if joining and not ch.isspace():word=0
         color=style.get('color') or m['color']
         if not re.fullmatch('#[0-9a-fA-F]{6}',color):raise ValueError('文字颜色无效')
         if not covered and font and not ch.isspace():
@@ -141,10 +158,13 @@ def styled_html(m):
             # Combining marks already have zero advance and retain it.
             if advance>0 and advance+spacing+(word if ch==' ' else 0)<-.01:
                 raise ValueError('负字距超过当前字符宽度，请减小字距压缩；草稿已保留')
-        spec=(path,round(spacing,4),round(word,4),size,color,bool(style.get('bold')),bool(style.get('italic')))
+        # Variable Tw values within justified Arabic text otherwise create a
+        # complete font program per space width. Keep the identical metrics.
+        separator=bool(joining and ch==' ' and word and path==str(ROOT/'fonts'/'DejaVuSans.ttf'))
+        spec=(path,round(spacing,4),round(word,4),size,color,bool(style.get('bold')),bool(style.get('italic')),separator)
         if spec not in definitions:
             name='s'+str(len(definitions));definitions[spec]=name
-            data=spaced_font(path,spec[1],spec[2],size)
+            data=spaced_separator(spec[1],spec[2],size) if separator else spaced_font(path,spec[1],spec[2],size)
             if (abs(spec[1])+abs(spec[2])>.0001) and data[:4] not in (b'\0\1\0\0',b'OTTO'):spacing_limited=True
             filename=name+'.ttf';archive.add((data,filename))
             css.append('@font-face{font-family:%s;src:url(%s)}.%s{font-family:%s;font-size:%spt;color:%s;font-weight:%s;font-style:%s}'%(name,filename,name,name,size,color,'bold' if spec[5] else 'normal','italic' if spec[6] else 'normal'))
@@ -152,7 +172,8 @@ def styled_html(m):
         if name!=last:flush();last=name
         segment+=ch
     flush();paragraphs.append(''.join(parts) or '<br/>')
-    return ''.join('<p id="p%d">%s</p>'%(i,p) for i,p in enumerate(paragraphs)),''.join(css),archive,fallback,spacing_limited,fallback_details
+    direction=' dir="rtl"' if m.get('direction')=='rtl' else ''
+    return ''.join('<p%s id="p%d">%s</p>'%(direction,i,p) for i,p in enumerate(paragraphs)),''.join(css),archive,fallback,spacing_limited,fallback_details
 
 
 def fit_frame(model):
@@ -191,18 +212,22 @@ def layout(model):
     started = time.perf_counter()
     m = validate(model)
     text = m['text']
-    if m.get('fastLayout') and m.get('layoutMode')!='reflow':
+    rtl = m.get('direction') == 'rtl'
+    bidi = rtl or SCRIPT.search(text)
+    if not bidi and m.get('fastLayout') and m.get('layoutMode')!='reflow':
         from fast_layout import render
         return render(m)
     if m.get('rotation') or str(m.get('writingMode','')).startswith('vertical'):
         raise ValueError('当前方向请使用快速排版，精排不会更改阅读方向')
     if m.get('directionSupported') is False:
         raise ValueError('此阅读方向或倾斜角度尚不支持可靠编辑，原文已保留')
+    if rtl and '\ufffd' in text and m.get('sources'):
+        raise ValueError('原文有无法识别的字形，请先校对并替换 �，草稿已保留')
     from fast_layout import anchored_style
-    styled = anchored_style(m)
+    styled = None if bidi else anchored_style(m)
     if styled:return styled
     from original_layout import render as anchored_layout
-    anchored=anchored_layout(m)
+    anchored=None if bidi else anchored_layout(m)
     if anchored:return anchored
     if m.get('originalLayout') and re.search('[\x80-\x9f\xad\ufe00-\ufe0f\U000e0100-\U000e01ef]',text):
         from source_clusters import source_projection, restore_projection
@@ -214,13 +239,18 @@ def layout(model):
     if any(ord(c) < 32 and c not in '\n\r\t' for c in text):
         raise ValueError('文字包含不可排版的控制字符')
     f = m['frame']; size = m['size']
+    # MuPDF Story treats left/right as start/end for a dir="rtl" block.
+    # The toolbar exposes physical alignment, independent of reading order.
+    alignment = 'left' if m['align']=='justify' else m['align']
+    if rtl:
+        alignment = {'left':'right','right':'left'}.get(alignment, alignment)
     css = '''@font-face{font-family:Folio;src:url(NotoSansSC.ttf)}
     @font-face{font-family:FolioFallback;src:url(DejaVuSans.ttf)}
     .latin{font-family:FolioFallback}body{margin:0;padding:0;font-family:Folio,FolioFallback;font-size:%spt;
     line-height:%s;color:%s;font-weight:%s;font-style:%s;text-align:%s}
     p{margin:%spt 0 %spt;padding:0;white-space:pre-wrap;orphans:1;widows:1}p#p0{text-indent:%spt}''' % (
         size, m['lineHeight'], m['color'], 'bold' if m.get('bold') else 'normal',
-        'italic' if m.get('italic') else 'normal', 'left' if m['align']=='justify' else m['align'], number(m.get('paragraphBefore',0),0,100), m.get('paragraphGap', 0), number(m.get('firstIndent',0),0,f['width']))
+        'italic' if m.get('italic') else 'normal', alignment, number(m.get('paragraphBefore',0),0,100), m.get('paragraphGap', 0), number(m.get('firstIndent',0),0,f['width']))
     html,style_css,archive,fallback_count,spacing_limited,fallback_details=styled_html(m)
     story = fitz.Story(html, user_css=css+style_css, archive=archive)
     buf = io.BytesIO(); writer = fitz.DocumentWriter(buf)
@@ -229,6 +259,7 @@ def layout(model):
     cw = (f['width']-(columns-1)*gap)/columns
     more = 0; positions = []; frames = []
     chain=m.get('frames') or [dict(x=f['x']+col*(cw+gap),y=f['y'],width=cw,height=f['height']) for col in range(columns)]
+    if rtl and not m.get('frames'):chain.reverse()
     for col,frame in enumerate(chain):
         rect = fitz.Rect(frame['x'], frame['y'], frame['x']+frame['width'], frame['y']+(14400 if m.get('allowOverflow') and col==len(chain)-1 else frame['height']))
         more, filled = story.place(rect)
@@ -248,6 +279,9 @@ def layout(model):
     blob=repair(buf.getvalue(),story_text=text)
     from shaped_cmaps import repair_story_ligatures
     blob=repair_story_ligatures(blob,text)
+    if bidi:
+        from bidi_text import logical_map
+        blob=logical_map(blob,text,rtl)
     if m.get('allowOverflow'):
         # These are Story's own layout-frame clips, never inherited PDF clips.
         # A long word or an unusual side bearing can extend past its advance.
@@ -270,6 +304,9 @@ def layout(model):
         from text_semantics import expand_preview
         original_box,preview_bounds=expand_preview(page)
         glyphs, map_ok = map_glyphs(page, text)
+        if bidi:
+            from bidi_text import annotate
+            annotate(glyphs,text,rtl)
         for g in glyphs:
             for key in ('x','originX'):g[key]+=preview_bounds['x']
             for key in ('y','baseline'):g[key]+=preview_bounds['y']
@@ -425,7 +462,9 @@ def blank_anchors(text, positions, model):
             if not content:
                 p = next((p for p in positions if p['id'] == 'p'+str(paragraph) and p['open'] & 1), None)
                 if p:
-                    r = p['rect']; anchors[str(offset)] = {'x': r[0], 'y': r[1], 'h': model['size']*model['lineHeight'], 'line': -1}
+                    r = p['rect']
+                    x = r[2] if model.get('direction')=='rtl' else r[0]
+                    anchors[str(offset)] = {'x': x, 'y': r[1], 'h': model['size']*model['lineHeight'], 'line': -1}
             paragraph += 1; content = False
         elif ch != '\n':content = True
         offset += len(ch.encode('utf-16-le'))//2

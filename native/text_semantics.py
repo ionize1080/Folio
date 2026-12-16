@@ -23,8 +23,12 @@ def mark_shows(blob,text,logical=None):
     from pypdf import PdfReader,PdfWriter
     from pypdf.generic import ContentStream,NameObject,DictionaryObject,TextStringObject
     from content import decoded_texts,raw_strings,TEXT
-    reader=PdfReader(io.BytesIO(blob));writer=PdfWriter();page=writer.add_page(reader.pages[0])
-    stream=ContentStream(page.get('/Contents'),writer);decoded=decoded_texts(page,stream)
+    # Read the text shows before deciding whether anything needs to change.
+    # Cloning a page also copies every indirect width array and font stream.
+    # That cost is sizeable for multi-font paragraphs and unnecessary for an
+    # already exact mapping.
+    reader=PdfReader(io.BytesIO(blob));page=reader.pages[0]
+    stream=ContentStream(page.get('/Contents'),reader);decoded=decoded_texts(page,stream)
     # MuPDF Story may encode a visible ASCII hyphen as U+00AD. Restore the
     # submitted scalar through ActualText, without changing its painted glyph.
     # Unicode canonical equivalents (for example U+037E and ASCII ';')
@@ -55,6 +59,8 @@ def mark_shows(blob,text,logical=None):
             if logical is not None and corrected!=value:
                 sequences[at]=replacement
     if not actual:return blob
+    writer=PdfWriter();page=writer.add_page(page)
+    stream=ContentStream(page.get('/Contents'),writer)
     # A generated anchored fragment can already have a one-show ActualText.
     # Update that record in place rather than nesting semantic replacements.
     if logical is not None:
@@ -121,9 +127,17 @@ def soft_break_offsets(text,values):
     return sorted(set(int(n)for n in values))
 
 
-def paragraph_operations(operations,text,soft_breaks=None,actual_text=False):
+def paragraph_operations(operations,text,soft_breaks=None,actual_text=False,direction=None,hint=None):
     from pypdf.generic import NameObject,DictionaryObject,TextStringObject,ArrayObject,NumberObject
     properties=DictionaryObject({NameObject('/FolioText'):TextStringObject(text)})
+    if direction in ('rtl','ltr'):
+        properties[NameObject('/FolioDirection')]=NameObject('/R2L' if direction=='rtl' else '/L2R')
+        if hint:
+            from pypdf.generic import FloatObject
+            values,align=hint
+            if values and align in ('left','right','center','justify'):
+                properties[NameObject('/FolioFrame')]=ArrayObject([FloatObject(v) for v in values])
+                properties[NameObject('/FolioAlign')]=NameObject('/'+align)
     if soft_breaks is not None:
         validated=soft_break_offsets(text,soft_breaks)
         if validated is None:raise ValueError('软换行位置无效')
@@ -132,11 +146,18 @@ def paragraph_operations(operations,text,soft_breaks=None,actual_text=False):
     return [([NameObject('/FolioParagraph'),properties],b'BDC')]+operations+[([],b'EMC')]
 
 
-def mark_paragraph(blob,text,soft_breaks=None):
-    import io
-    from pypdf import PdfReader,PdfWriter
-    from pypdf.generic import ContentStream,NameObject
-    reader=PdfReader(io.BytesIO(blob));writer=PdfWriter();page=writer.add_page(reader.pages[0])
-    stream=ContentStream(page.get('/Contents'),writer)
-    stream.operations=paragraph_operations(stream.operations,text,soft_breaks)
-    page[NameObject('/Contents')]=writer._add_object(stream);out=io.BytesIO();writer.write(out);return out.getvalue()
+def mark_paragraph(blob,text,soft_breaks=None,direction=None,hint=None):
+    """Wrap a freshly generated paragraph without reserializing its text shows."""
+    import fitz
+    from pypdf.generic import ContentStream
+    marker=ContentStream(None,None)
+    marker.operations=paragraph_operations([],text,soft_breaks,direction=direction,hint=hint)[:1]
+    prefix=marker.get_data()
+    with fitz.open(stream=blob,filetype='pdf') as doc:
+        page=doc[0]
+        content=page.read_contents()
+        ref=doc.get_new_xref()
+        doc.update_object(ref,'<<>>')
+        doc.update_stream(ref,prefix+b'\n'+content+b'\nEMC\n',compress=False)
+        page.set_contents(ref)
+        return doc.tobytes(garbage=1)
