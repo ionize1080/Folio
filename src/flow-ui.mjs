@@ -1,6 +1,7 @@
 import { boundedCanvasScale } from "./canvas-budget.mjs";
 import { pdfLoadingOptions } from './pdf-loading.mjs';
 import { constrainedDelta, nudgeDelta } from "./object-movement.mjs";
+import {frameHandles, handleCursor, resizeFrame} from "./frame-controls.mjs";
 import { editWarnings } from "./edit-warnings.mjs";
 import { fitClippedEdit } from "./fit-ink.mjs";
 import { rubyResolution, movedRubyCandidate, rubyBackdrop } from "./ruby-anchors.mjs";
@@ -315,10 +316,27 @@ export function installFlowUI(ctx) {
     const frame = document.createElement("div");
     frame.className = "page-edit-frame";
     frame.hidden = true;
-    const resize = document.createElement("button");
-    resize.className = "page-edit-resize";
-    resize.title = "拖动调整段落宽度与高度";
-    frame.append(resize);
+    const handles=frameHandles.map(edge=>{
+      const handle=document.createElement("button");
+      handle.className="page-edit-grip"+(edge==="se" ? " page-edit-resize" : "");
+      handle.dataset.edge=edge;
+      handle.tabIndex=-1;
+      handle.title="拖动调整段落宽度与高度";
+      handle.style.left=edge.includes("w") ? "0%" : edge.includes("e") ? "100%" : "50%";
+      handle.style.top=edge.includes("n") ? "0%" : edge.includes("s") ? "100%" : "50%";
+      frame.append(handle);
+      return handle;
+    });
+    const resize=handles[frameHandles.indexOf("se")];
+    const edges=["n","e","s","w"].map(side=>{
+      const edge=document.createElement("button");
+      edge.className="page-edit-edge";
+      edge.dataset.side=side;
+      edge.tabIndex=-1;
+      edge.title="移动文本框";
+      frame.prepend(edge);
+      return edge;
+    });
     const move = document.createElement("button");
     move.className = "page-edit-move";
     move.title =
@@ -698,6 +716,12 @@ export function installFlowUI(ctx) {
       if (!model) return;
       const f = model.frame;
       frame.classList.toggle("in-cell", !!model.cell);
+      for (const handle of handles) {
+        const edge=handle.dataset.edge;
+        handle.hidden=!!model.frames || (!!model.cell && (edge!=="se" || !!model.cell.inferred));
+        handle.style.cursor=handleCursor(edge,turn(surface.rotation(page)));
+      }
+      for (const edge of edges) edge.hidden=!!model.cell || !!model.frames;
       frame.style.cssText = `left:${(100 * f.x) / w}%;top:${(100 * f.y) / h}%;width:${(100 * f.width) / w}%;height:${(100 * f.height) / h}%`;
     }
     function tableRows(extra = model) {
@@ -986,7 +1010,6 @@ export function installFlowUI(ctx) {
           (!!model.cell && e.dataset.frame !== "height");
       });
       move.hidden = !!model.cell || !!model.frames;
-      resize.hidden = !!model.frames || !!model.cell?.inferred;
       resize.title = model.cell
         ? "拖动增加行高，同一行及后续行同步调整"
         : "拖动调整段落宽度与高度";
@@ -2622,29 +2645,35 @@ export function installFlowUI(ctx) {
       }
       selection();
     });
-    listen(move, "pointerdown", (e) => {
-      if (!model || model.cell || busy) return;
+    for (const target of [move,...edges]) listen(target, "pointerdown", (e) => {
+      if (e.button!==0 || !model || model.frames || model.cell || busy || composing) return;
       e.preventDefault();
       e.stopPropagation();
-      remember();
       move.focus({ preventScroll: true });
       move.setPointerCapture(e.pointerId);
       const startPoint = point(e),
         x = startPoint.x,
         y = startPoint.y,
-        f = { ...model.frame },
-        z = scale();
+        f = { ...model.frame };
+      let changed=false;
       move.onpointermove = (q) => {
+        if (q.pointerId!==e.pointerId || !model) return;
         const p = point(q);
         const delta = constrainedDelta(p.x - x, p.y - y, q.shiftKey);
+        if (!changed) {
+          if (!delta.x && !delta.y) return;
+          remember();
+          changed=true;
+        }
         model.frame.x = Math.max(-14400, Math.min(14400, f.x + delta.x));
         model.frame.y = Math.max(-14400, Math.min(14400, f.y + delta.y));
         model.growth = "fixed";
         positionFrame();
         queue();
       };
-      move.onpointerup = move.onpointercancel = () => {
-        move.onpointermove = null;
+      move.onpointerup = move.onpointercancel = move.onlostpointercapture = () => {
+        move.onpointermove = move.onpointerup = move.onpointercancel = move.onlostpointercapture = null;
+        if (!model) return;
         showFields();
         move.focus({ preventScroll: true });
       };
@@ -2711,33 +2740,38 @@ export function installFlowUI(ctx) {
       model.growth = "fixed";
       model.allowOverflow = false;
     }
-    listen(resize, "pointerdown", (e) => {
-      if (!model || busy || model.cell?.inferred) return;
+    for (const grip of handles) listen(grip, "pointerdown", (e) => {
+      if (e.button!==0 || !model || busy || composing || model.frames ||
+          model.cell?.inferred || (model.cell && grip!==resize)) return;
       e.preventDefault();
       e.stopPropagation();
-      remember();
-      resize.setPointerCapture(e.pointerId);
+      grip.setPointerCapture(e.pointerId);
       const startPoint = point(e),
         x = startPoint.x,
         y = startPoint.y,
-        f = { ...model.frame },
-        z = scale();
-      resize.onpointermove = (q) => {
+        f = { ...model.frame };
+      let changed=false;
+      grip.onpointermove = (q) => {
+        if (q.pointerId!==e.pointerId || !model) return;
         const p = point(q);
+        if (!changed) {
+          if (p.x===x && p.y===y) return;
+          remember();
+          changed=true;
+        }
         if (model.cell) setCellHeight(f.height + p.y - y);
         else {
-          model.frame.width = Math.max(10, Math.min(14400, f.width + p.x - x));
-          model.frame.height = Math.max(
-            10,
-            Math.min(14400, f.height + p.y - y),
-          );
+          model.frame=resizeFrame(f,grip.dataset.edge,p.x-x,p.y-y,q.shiftKey);
+          model.growth="fixed";
         }
         positionFrame();
         queue();
       };
-      resize.onpointerup = resize.onpointercancel = () => {
-        resize.onpointermove = null;
-        if (model.cell)
+      grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = () => {
+        grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;
+        if (!model) return;
+        showFields();
+        if (changed && model.cell)
           guarded(async () => {
             await prepareBackground(null, true);
             candidateButtons();

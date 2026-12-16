@@ -65,6 +65,73 @@ async function check(scale) {
       }
       console.log("PASS scale",scale,"zoom",zoom,"four crisp edges",ink[0][0].join(","));
     }
+    if (scale===1) {
+      const input=page.locator(".page-edit-input");
+      const read=()=>frame.boundingBox();
+      await frame.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      await frames();
+      await page.waitForTimeout(240);
+      const before=await read();
+      const drag=async (target,dx,dy,u=.5,v=.5)=>{
+        const b=await target.boundingBox(), x=b.x+b.width*u, y=b.y+b.height*v;
+        await page.mouse.move(x,y);
+        await page.mouse.down();
+        await page.mouse.move(x+dx,y+dy,{steps:5});
+        await page.mouse.up();
+        await frames();
+      };
+      assert.equal(await frame.locator(".page-edit-grip:visible").count(),8);
+      for(const edge of ["nw","n","ne","e","se","s","sw","w"]){
+        const dx=edge.includes("w")?-18:18,dy=edge.includes("n")?-12:12;
+        await drag(frame.locator('[data-edge="'+edge+'"]'),dx,dy);
+        const end=await read();
+        const expected={x:before.x+(edge.includes("w")?dx:0),y:before.y+(edge.includes("n")?dy:0),
+          width:before.width+(/[ew]/.test(edge)?18:0),height:before.height+(/[ns]/.test(edge)?12:0)};
+        for (const key in expected)
+          assert.ok(Math.abs(expected[key]-end[key])<1.5,JSON.stringify({edge,expected,end}));
+        await input.press("Control+z");
+        await frames();
+        const restored=await read();
+        for (const key in before) assert.ok(Math.abs(restored[key]-before[key])<.5,key+" undo "+edge);
+      }
+      await drag(frame.locator('[data-side="n"]'),22,13,.25);
+      const shifted=await read();
+      assert.ok(Math.abs(shifted.x-before.x-22)<1 && Math.abs(shifted.y-before.y-13)<1,JSON.stringify({before,shifted}));
+      await page.keyboard.press("Control+z");
+      await frames();
+      assert.ok(Math.abs((await read()).x-before.x)<1);
+      await input.press("Control+y");
+      await frames();
+      assert.ok(Math.abs((await read()).x-shifted.x)<1);
+      const saveFile=path.join(out,"moved.pdf");
+      await page.evaluate(async()=>{
+        window.editState=(await import("./app.mjs")).S;
+        const value=JSON.stringify({...JSON.parse(localStorage.getItem("folio-settings")||"{}"),
+          saveSummary:false,protect:true});
+        localStorage.setItem("folio-settings",value);
+        dispatchEvent(new StorageEvent("storage",{key:"folio-settings",newValue:value}));
+      });
+      await app.evaluate(({dialog},filePath)=>{
+        dialog.showSaveDialog=async()=>({canceled:false,filePath});
+      },saveFile);
+      const original=fs.readFileSync(file);
+      await page.locator("#pe-done").click();
+      await page.waitForFunction(()=>!editState.busy && editState.nativeEdits.length===1);
+      await page.keyboard.press("Control+s");
+      await page.waitForFunction(()=>!editState.busy && !editState.dirty);
+      assert.deepEqual(fs.readFileSync(file),original);
+      assert.ok(fs.statSync(saveFile).size);
+      const result=await page.evaluate(async()=>{
+        const p=await editState.pdf.getPage(1);
+        return (await p.getTextContent()).items.filter(x=>x.str).map(x=>[x.str,...x.transform.slice(-2)]);
+      });
+      const title=result[0];
+      assert.equal(result.map(x=>x[0]).join("").replace(/\s/g,""),"Station07Firstreading");
+      const body=result.find(x=>x[0].startsWith("First"));
+      assert.ok(body && Math.abs(body[1]-81.35)<.01 && Math.abs(body[2]-252)<.01);
+      assert.ok(title && Math.abs(title[1]-92.35)<.02 && Math.abs(title[2]-341.9)<.02,JSON.stringify(result));
+      console.log("PASS eight grips, border movement, undo/redo and Save As with PDF coordinate checks");
+    }
     assert.deepEqual(errors,[]);
   } finally { await close(); }
 }
