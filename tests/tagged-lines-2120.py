@@ -127,6 +127,75 @@ def embedded_alternative():
         assert b'/ActualText (B)' not in pdf.pages[0].obj.Contents.read_bytes()
 
 
+def trailing_alternative():
+    """A later Span can keep its own selection and alternative text."""
+    with pikepdf.open(io.BytesIO(fixture())) as pdf:
+        page = pdf.pages[0].obj
+        page.Resources.Font.T = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Courier))
+        page.Contents = pdf.make_stream(
+            b'/P <</MCID 0>> BDC BT /T 12 Tf 45 310 Td (Edit) Tj '
+            b'/Span <</ActualText (Keep)>> BDC 0 -62 Td (Keep) Tj EMC ET EMC')
+        buf = io.BytesIO()
+        pdf.save(buf)
+        src = buf.getvalue()
+    _, choices = models(src)
+    edit = next(m for m in choices if m['text'] == 'Edit')
+    edit['text'] = 'New'
+    out = save(src, edit)
+    assert_tag_structure_preserved(src, out)
+    check_nesting(out)
+    assert crop(src, 1) == crop(out, 1)
+    assert sorted(m['text'] for m in models(out)[1]) == ['Keep', 'New']
+    with pikepdf.open(io.BytesIO(out)) as pdf:
+        ops = pikepdf.parse_content_stream(pdf.pages[0])
+        assert [str(a[1].ActualText) for a, op in ops
+                if str(op) == 'BDC' and '/ActualText' in a[1]] == ['Keep']
+
+
+def repeated_rows():
+    """A verified source can fill an empty extraction, never an overprint."""
+    from pypdf import PdfReader
+    from content import map_objects, decoded_texts
+    from structure_scope import recover_repeated_runs
+    with pikepdf.open(io.BytesIO(fixture())) as pdf:
+        page = pdf.pages[0].obj
+        page.Resources.Font.T = pdf.make_indirect(pikepdf.Dictionary(
+            Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Courier))
+        page.Contents = pdf.make_stream(
+            b'/P << /MCID 0 >> BDC BT /T 12 Tf 45 310 Td (Code) Tj '
+            b'0 -12 Td [(Co) 1 (de)] TJ ET EMC')
+        buf = io.BytesIO()
+        pdf.save(buf)
+        src = buf.getvalue()
+    pg = PdfReader(io.BytesIO(src)).pages[0]
+    stream, mapped = map_objects(pg)
+    codes = {}
+    decoded = decoded_texts(pg, stream, codes=codes)
+    info, _ = models(src)
+    first, repeated = info['objects']
+    assert codes[mapped[0]['at']] == codes[mapped[1]['at']]
+    for reason in ('valid', 'font', 'overprint', 'hidden', 'alternative', 'width'):
+        check = {**repeated, 'text': '', 'glyphs': [{'text': 'wrong'}]}
+        entries = [dict(e) for e in mapped]
+        ids = dict(codes)
+        if reason == 'overprint':
+            check['bounds'] = first['bounds']
+        if reason == 'font':
+            ids[entries[1]['at']] = ('/Other', b'Code')
+        if reason == 'hidden':
+            check['renderMode'] = 3
+        if reason == 'alternative':
+            entries[1]['semanticScopes'] = [{'count': 2}]
+        if reason == 'width':
+            check['bounds'] = [45, 296, 92, 308]
+        recover_repeated_runs(entries, [first, check], decoded, ids)
+        assert check['text'] == ('Code' if reason == 'valid' else ''), reason
+        assert check['signature'] == repeated['signature']
+        if reason == 'valid':
+            assert 'glyphs' not in check and 'omittedTaggedInk' not in check
+
+
 def continued_line(changes=False):
     """The first show after EMC uses the previous text matrix, not Tlm."""
     with pikepdf.open(io.BytesIO(fixture())) as pdf:
@@ -321,6 +390,8 @@ if __name__ == '__main__':
     verify()
     long_run()
     embedded_alternative()
+    trailing_alternative()
+    repeated_rows()
     continued_line()
     continued_line(changes=True)
     graphics_state_after_edit()

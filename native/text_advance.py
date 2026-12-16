@@ -180,13 +180,28 @@ def text_line_site(stream, entries, scope, advances_by_show=None, *, page=None):
     # A font-neutral gs remains in place through ET/BT. Never replay it.
     neutral_gs = set()
     depth = 0
+    last = max(entry['at'] for entry in entries)
+    tail_span = False
     for i in range(begin + 1, end):
         args, op = ops[i]
         if op in (b'BDC', b'BMC'):
+            # A trailing inline replacement (often an Arabic ligature) is
+            # wholly after the cut. Keep its BDC, text and EMC together in
+            # the resumed BT. No nested MCID or crossing mark is accepted.
+            if (start < begin and i > last and depth == 0 and op == b'BDC'
+                    and len(args) == 2 and args[0] == '/Span'
+                    and isinstance(args[1], dict) and set(args[1]) == {'/ActualText'}):
+                tail_span = True
+                depth = 1
+                continue
             if start < i < stop or (i == start and depth):
                 return None
             depth += 1
         elif op == b'EMC':
+            if tail_span:
+                tail_span = False
+                depth = 0
+                continue
             if start < i < stop or depth <= 0:
                 return None
             depth -= 1

@@ -161,14 +161,16 @@ def map_objects(page):
         if obj['at'] in unresolved:obj['invalidTransform']=True
     return stream,objects
 
-def decoded_texts(page,stream):
+def decoded_texts(page,stream,*,codes=None):
     from pypdf._cmap import get_encoding
     fonts=_page_resources(page).get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     cache={};decoded={};font=None;stack=[];shared={}
+    explicit=False
     for at,(args,op) in enumerate(stream.operations):
-        if op==b'q':stack.append(font)
-        elif op==b'Q':font=stack.pop() if stack else None
-        elif op==b'Tf':font=args[0]
+        if op==b'q':stack.append((font,explicit))
+        elif op==b'Q':font,explicit=stack.pop() if stack else (None,False)
+        elif op==b'Tf':font=args[0];explicit=True
+        elif op==b'gs':explicit=False
         elif op in TEXT:
             if font not in cache:
                 source=fonts[font].get_object()
@@ -183,12 +185,16 @@ def decoded_texts(page,stream):
                     cache[font]=get_encoding(source)
             encoding,cmap=cache[font];out=[]
             values=args[0] if op==b'TJ' else [args[-1]]
+            collect=codes is not None and explicit
+            if collect:encoded=bytearray()
             for v in values:
                 if not isinstance(v,(str,bytes)):continue
                 raw=v.original_bytes if isinstance(v,TextStringObject) else bytes(v)
+                if collect:encoded.extend(raw)
                 text=raw.decode(encoding,errors='strict') if isinstance(encoding,str) else ''.join(encoding[c] for c in raw)
                 out.append(''.join(cmap.get(c,c) for c in text))
             decoded[at]=''.join(out)
+            if collect and 0<len(encoded)<=1024:codes[at]=(font,bytes(encoded))
     return decoded
 
 def omitted_microtext(entry, description, decoded):
@@ -380,9 +386,16 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
             if page_cache is not None:page_cache['advances']=safe
         if not artwork_only or not aligned:
             try:
-                decoded=decoded_texts(page,stream)
+                missing_tagged = aligned and not artwork_only and any(
+                    a.get('structureScopes') and a['type']=='text' and not b.get('text')
+                    for a,b in zip(mapped,descriptions))
+                codes = {} if missing_tagged else None
+                decoded=decoded_texts(page,stream,codes=codes)
                 if page_cache is not None:page_cache['decoded']=decoded
             except Exception:decoded={}
+            if decoded and codes:
+                from structure_scope import recover_repeated_runs
+                recover_repeated_runs(mapped, descriptions, decoded, codes)
         if not aligned:
             mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
         for position,(a,b) in enumerate(zip(mapped,descriptions)):

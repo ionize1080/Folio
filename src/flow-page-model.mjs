@@ -139,10 +139,11 @@ function savedParagraph(src) {
 // visual column may then skip several cells on every line of the PDF stream.
 // Preserve intervening text in its original reading position by exposing
 // contiguous selections. Never split a single text show or a saved paragraph.
-function splitInterleavedRange(candidate, byIndex, order, h, barriers) {
+function splitInterleavedRange(candidate, byIndex, order, h, barriers, depth = 0) {
   if (candidate.sources.length < 2) return [candidate];
   const items = candidate.sources.map(s => byIndex.get(s.index));
-  const key = items[0].structureRange != null ? "structureRange" : "structureParagraph";
+  const key = items[0].structureRange != null ? "structureRange" :
+    items[0].detachedMarkedRange ? "detachedMarkedRange" : "structureParagraph";
   if (items[0][key] == null || items.some(o => o.flowGroup != null ||
       o[key] !== items[0][key] || !order.has(o.index))) return [candidate];
   items.sort((a, b) => order.get(a.index) - order.get(b.index));
@@ -157,7 +158,12 @@ function splitInterleavedRange(candidate, byIndex, order, h, barriers) {
     if (!successive(a, b) || separateNumbers) runs.push([]);
     runs.at(-1).push(b);
   }
-  return runs.flatMap(run => paragraphCandidates(run, h, barriers));
+  // Regrouping a shortened run can expose another gap, e.g. a superscript
+  // beside the body of a scientific paragraph. Keep it independently
+  // selectable. Bound the passes even on a page with many nested columns.
+  if (depth >= 2) return items.flatMap(o => paragraphCandidates([o], h, barriers));
+  return runs.flatMap(run => paragraphCandidates(run, h, barriers))
+    .flatMap(c => splitInterleavedRange(c, byIndex, order, h, barriers, depth + 1));
 }
 
 // Independent map labels can look like consecutive lines, yet be painted
@@ -366,6 +372,17 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
   const splitCells = new Set();
   const tagSegment = o => o.structureParagraph != null ? 'p' + o.structureParagraph :
     o.structureRange != null ? 'r' + o.structureRange : '';
+  let markedOrder;
+  function sourceOrder() {
+    if (!markedOrder) {
+      markedOrder = new Map();
+      for (const o of objects) {
+        if (o.type !== "text" || o.text?.trim() || o.omittedTaggedInk)
+          markedOrder.set(o.index, markedOrder.size);
+      }
+    }
+    return markedOrder;
+  }
   // A single PDF text object may paint several cells. Ownership is the whole
   // object: assigning it by its centre would hide its left-hand glyphs and
   // remove neighbouring cells on save. Keep that object as an original row.
@@ -390,6 +407,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       if (owners.some(o => tagSegment(o) !== tagSegment(owners[0]) ||
           o.flowGroup !== owners[0].flowGroup || o.tagEditProtection) || clipGroups(owners).length > 1)
         splitCells.add(cell.id);
+      // A chart grid can be detected as a table. Two sets of tick labels
+      // separated in the paint stream cannot be rewritten as one cell.
+      if (owners.some(o => o.structureRange != null || o.detachedMarkedRange)) {
+        const order = sourceOrder();
+        const ranks = owners.filter(o => order.has(o.index)).map(o => order.get(o.index));
+        if (ranks.some((rank, i) => i && rank !== ranks[i - 1] + 1)) splitCells.add(cell.id);
+      }
       const first = textDirection(owners[0]);
       if (owners.some(o => o.formScope!==owners[0].formScope || !sameReadingDirection(textDirection(o), first))) {
         unsafe.add(cell.id);
@@ -533,15 +557,8 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     }
     return parts;
   }
-  let markedOrder;
   function contiguousMarkedRuns(c) {
-    if (!markedOrder) {
-      markedOrder = new Map();
-      for (const o of objects) {
-        if (o.type === "text" && o.text?.trim()) markedOrder.set(o.index, markedOrder.size);
-      }
-    }
-    return splitInterleavedRange(c, objectByIndex, markedOrder, h, barriers);
+    return splitInterleavedRange(c, objectByIndex, sourceOrder(), h, barriers);
   }
   let candidates = [...groups.values()].flatMap(clipGroups).flatMap(splitTaggedRules).flatMap((g) => {
     const cs = paragraphCandidates(g, h, barriers);
@@ -580,7 +597,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
   // in place even when all three fragments share the same block owner.
   candidates = candidates.flatMap(c => {
     const first = objectByIndex.get(c.sources[0]?.index);
-    if (first?.structureParagraph != null && first.flowGroup == null)
+    if ((first?.structureParagraph != null || first?.detachedMarkedRange) && first.flowGroup == null)
       return contiguousMarkedRuns(c);
     return splitCrossingLabels(c, objectByIndex, indexForText, h, barriers);
   });

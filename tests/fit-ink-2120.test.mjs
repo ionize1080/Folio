@@ -229,6 +229,29 @@ test("intervening marked content keeps its place between same-owner fragments", 
   assert.deepEqual(prose[0].sources.map(s=>s.index),[0,2]);
 });
 
+test("marked rows stay independent around chart rules and omitted printed ink", () => {
+  for (const tag of [{structureRange:4},{detachedMarkedRange:true},{structureParagraph:2}]) {
+    const a = label(0,"Earlier line",40,500,69,tag);
+    const b = label(2,"following line",40,486,80,tag);
+    const omitted = label(1,"", 40, 493, 50, {omittedTaggedInk:true, flowEditable:false});
+    const rule = {type:"path", index:1, bounds:[36,493,155,494]};
+    for (const between of [omitted, rule]) {
+      const parts = pageCandidates([a,between,b],340,610).map(c=>c.model);
+      assert.deepEqual(parts.map(m=>m.sources.map(s=>s.index)), [[0],[2]]);
+    }
+  }
+});
+
+test("a prepainted rule separates fields even when one tag owns both", () => {
+  const tag = {structureParagraph:1};
+  const rule = {type:"path",index:0,bounds:[25,473,157,474]};
+  const lines = [label(1,"First field",40,500,62,tag),label(2,"Second field",40,440,73,tag)];
+  assert.deepEqual(pageCandidates([rule,...lines],340,610).map(c=>c.model.text),
+    ["First field","Second field"]);
+  const underline = {...rule,bounds:[36,496,105,497]};
+  assert.equal(pageCandidates([underline,...lines],340,610).length,1);
+});
+
 test("independent whitespace in a table does not reorder a saved paragraph", () => {
   const saved = {flowGroup: 4, flowText: "Peninsular Holdings\nLimited", flowSoftBreaks: [19]};
   const objects = [

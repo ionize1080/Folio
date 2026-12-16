@@ -99,6 +99,58 @@ def protected_owner(owner, role_map, dictionary_type=dict):
     return True
 
 
+def recover_repeated_runs(mapped, descriptions, decoded, codes):
+    """Recover visible, repeated labels suppressed by PDFium's duplicate filter.
+
+    A printed line in a tight table can be mistaken for an overprint of the
+    previous line. Require another, independently extracted instance with the
+    same font resource, original character codes and matching ink dimensions.
+    Never take ownership of a real overprint or copy a neighbour's positions.
+    """
+    missing = {}
+    for entry, obj in zip(mapped, descriptions):
+        at = entry['at']
+        if (obj.get('text') or not entry.get('structureScopes') or
+                entry.get('semanticScopes') or entry.get('flowScope') or
+                not decoded.get(at, '').strip() or obj.get('renderMode') not in (0, 2)):
+            continue
+        obj['omittedTaggedInk'] = True
+        if (at in codes and obj.get('simpleText') and not entry.get('complexGraphics')
+                and not entry.get('keepAlternative') and decoded[at].isprintable()):
+            missing.setdefault(codes[at], []).append(obj)
+    if not missing:
+        return
+    peers = {}
+    for entry, obj in zip(mapped, descriptions):
+        at = entry['at']
+        key = codes.get(at)
+        if key in missing and obj.get('text') == decoded[at] and obj.get('renderMode') in (0, 2):
+            peers.setdefault(key, []).append(obj)
+    for key, targets in missing.items():
+        matches = peers.get(key, [])
+        if not matches or len(matches) + len(targets) > 128:
+            continue
+        for obj in targets:
+            x, y, r, t = obj['bounds']
+            w, h = r-x, t-y
+            if min(w, h) < .5:
+                continue
+            verified = False
+            for other in matches + targets:
+                if other is obj:
+                    continue
+                a, b, c, d = other['bounds']
+                if abs(a-x) < w*.8 and abs(b-y) < h*.8:
+                    verified = False
+                    break
+                if other.get('text') and abs(c-a-w) < .15 and abs(d-b-h) < .15:
+                    verified = True
+            if verified:
+                obj['text'] = matches[0]['text']
+                obj.pop('glyphs', None)
+                obj.pop('omittedTaggedInk')
+
+
 def annotate_paragraphs(page, mapped, descriptions):
     """Mark contiguous editable segments of actual P/heading elements."""
     def contiguous():
@@ -107,7 +159,8 @@ def annotate_paragraphs(page, mapped, descriptions):
         for entry, description in zip(mapped, descriptions):
             owner = description.get('structureParagraph')
             if owner is None:
-                if description.get('type') != 'text' or description.get('text', '').strip():
+                if (description.get('type') != 'text' or description.get('text', '').strip()
+                        or description.get('omittedTaggedInk')):
                     previous = None
                 continue
             if owner != previous:
@@ -141,6 +194,8 @@ def annotate_paragraphs(page, mapped, descriptions):
     for entry, description in zip(mapped, descriptions):
         tags = entry.get('structureScopes', [])
         if not tags or not description.get('flowEditable'):
+            continue
+        if description.get('omittedTaggedInk'):
             continue
         for tag in tags:
             mcid = tag['mcid']
@@ -182,6 +237,10 @@ def annotate_paragraphs(page, mapped, descriptions):
                 # Bound the selection to that actual marked-content range.
                 # Its identifier may be reused on malformed input.
                 description['structureRange'] = tags[0]['at']
+            else:
+                # Extracted pages can retain marks without a structure tree.
+                # Keep geometric grouping but do not merge disjoint runs.
+                description['detachedMarkedRange'] = True
     contiguous()
 
 
