@@ -178,6 +178,17 @@ class Recovery(unittest.TestCase):
                 process(dict(self.options,allowReview=True))
         self.assertFalse(self.output.exists())
 
+    def test_jpeg2000_review_checks_pixels_without_using_pdfium_image_decoder(self):
+        from unittest.mock import patch
+        from review_recovery import _inventory
+        with patch('ocr_raster.uses_jpx',return_value=True), \
+             patch.object(pdfium.PdfPage,'render',side_effect=AssertionError("unexpected render")):
+            first=_inventory(self.raw)
+            self.assertEqual(first,_inventory(self.raw))
+            with fitz.open(stream=self.raw,filetype='pdf') as doc:
+                doc[0].draw_rect((90,140,140,190),fill=(1,0,0))
+                self.assertNotEqual(first[-1],_inventory(doc.tobytes())[-1])
+
 
 if __name__=='__main__':
     if len(sys.argv)==3 and sys.argv[1]=='--partial':

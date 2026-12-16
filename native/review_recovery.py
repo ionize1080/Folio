@@ -13,6 +13,7 @@ def _inventory(data):
     """Verify accessible objects, text, geometry and ink in two independent readers."""
     import fitz
     import pypdfium2 as pdfium
+    from ocr_raster import uses_jpx
     with pdfium.PdfDocument(data) as doc, fitz.open(stream=data, filetype='pdf') as mu:
         if len(doc) != len(mu) or mu.needs_pass:
             return None
@@ -25,11 +26,15 @@ def _inventory(data):
                 if not all(math.isfinite(v) and v > 0 for v in (width, height)):
                     return None
                 scale = min(1.5, 1440 / max(width, height))
-                bitmap = page.render(scale=scale)
-                try:
-                    ink.update(bytes(bitmap.buffer))
-                finally:
-                    bitmap.close()
+                # The main viewer and OCR pipeline use an alternate renderer
+                # for JPEG 2000. Keep PDFium's object/text inventory without
+                # asking it to rasterize unsupported component combinations.
+                if not uses_jpx(page):
+                    bitmap = page.render(scale=scale)
+                    try:
+                        ink.update(bytes(bitmap.buffer))
+                    finally:
+                        bitmap.close()
             finally:
                 page.close()
             pg = mu[i]
