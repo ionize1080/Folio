@@ -33,6 +33,31 @@ class SharedLineSite(unittest.TestCase):
         self.ops[4] = ([['ignored']], b'TJ')
         self.assertIsNone(self.site())
 
+    def test_isolated_labels_can_replay_absolute_position_only(self):
+        tm=([.8,.6,-.6,.8,30,42],b'Tm')
+        self.ops[2]=([1,0,0,1,10,90],b'Tm')
+        self.ops[4]=tm
+        self.ops[6]=([100],b'Tz')
+        self.ops[9]=([1,0,0,1,20,18],b'Tm')
+        self.assertEqual(self.site((5,)),(4,[tm],[]))
+        self.assertIsNone(self.site((7,)))
+        for args, op in (([],b'T*'), ([0,-15],b'Td'), ([0,-12],b'TD'),
+                         (['Tail'],b"'"), ([1,2,'Tail'],b'"')):
+            self.ops[6]=(args,op)
+            self.assertEqual(self.site((5,)),(4,[tm],[]))
+            if op in (b'Td', b'TD'):
+                # The general line-start path may replay a relative move,
+                # but replaying only the preceding Tm would lose that move.
+                self.assertEqual(self.site((7,))[1][-2:], [tm,(args,b'Td')])
+            else:
+                self.assertIsNone(self.site((7,)))
+            self.ops[5]=([15],b'TL')
+            self.assertIsNone(self.site((7,)))
+            self.ops[5]=(['First'],b'Tj')
+        for op in (b'Tr',b'BDC',b'gs'):
+            self.ops[6]=([5],op)
+            self.assertIsNone(self.site((5,)))
+
 
 if __name__ == '__main__':
     unittest.main()

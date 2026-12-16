@@ -1,6 +1,7 @@
 import { hardGapStarts } from "./hard-gaps.mjs";
 import { sourceLigature, ligatureCoverage, reflowLigatures } from "./ligatures.mjs";
 import { preserveLine } from "./preserve-lines.mjs";
+import { angledLayout } from "./angled-text.mjs";
 // Deterministic browser layout. O(characters + runs); measuring is cached by face,
 // size and character. Hard source line breaks are retained in the text model.
 const unsupported = /[\p{Mark}\u0590-\u109f\u200c\u200d]/u;
@@ -50,6 +51,11 @@ export function fastLayout(m, measure) {
     sideways = vertical && angle === 270,
     rl = m.writingMode !== "vertical-lr";
   if (angle && !vertical) {
+    if (angle % 90) {
+      if (!m.originalLayout?.glyphs?.length || !m.originalLayout.frame)
+        throw Error("此阅读方向或倾斜角度尚不支持可靠编辑，原文已保留");
+      return angledLayout(m, local => fastLayout(local, measure));
+    }
     const swap = angle === 90 || angle === 270;
     const originalLayout = unrotateLayout(m.originalLayout,angle);
     const local = {

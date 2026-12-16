@@ -13,6 +13,10 @@ export function visualCaretMove({
   shift = false,
   preferredX = null,
 }) {
+  if (glyphs[0]?.local && glyphs[0].rotation % 90) {
+    glyphs = glyphs.map(g => ({...g,...g.local,local:null,rotation:0}));
+    anchors = anchors.map(a => a && ({...a,...a.local,rotation:0}));
+  }
   const offset = direction === "backward" ? start : end;
   const caret = anchors[offset] || caretRect(glyphs, offset, model);
   const lines = new Map();

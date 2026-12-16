@@ -17,6 +17,70 @@ def metric_table(parts):
     return raw, number, count
 
 
+def sparse_identity_map(blob, cmap, shared):
+    """Restrict Folio Identity TrueType maps to surviving subset glyphs.
+
+    Our writer keeps the original GIDs, including empty slots and a shared
+    ToUnicode map. Do not restore widths or create alternate typefaces for
+    slots without outlines. Preserve the same mark, separator and control
+    exceptions as populated_coverage, even for zero-advance glyphs.
+    """
+    if len(cmap) < 512 or blob[:4] not in (b'\0\1\0\0', b'true'):
+        return cmap
+    parts = tables(blob)
+    if b'loca' not in parts or b'glyf' not in parts or b'CFF ' in parts or b'CFF2' in parts:
+        return cmap
+    count = struct.unpack_from('>H', parts[b'maxp'], 4)[0]
+    fmt = struct.unpack_from('>h', parts[b'head'], 50)[0]
+    if fmt not in (0, 1) or len(parts[b'loca']) < (count+1)*(4 if fmt else 2):
+        return cmap
+    # The normalizer still validates the entire loca table and every glyph.
+    # No need to rescale short offsets for an equality comparison.
+    offsets = struct.unpack_from('>%d%s' % (count+1, 'I' if fmt else 'H'), parts[b'loca'])
+    live = [gid for gid, (a, b) in enumerate(zip(offsets, offsets[1:])) if a != b]
+    if len(live) * 2 >= len(cmap):
+        return cmap
+    cached = shared.get(id(cmap))
+    if cached is None or cached[0] is not cmap:
+        special = {code: text for code, text in cmap.items()
+                   if isinstance(text, str) and len(text) == 1
+                   and unicodedata.category(text)[0] in ('M', 'Z', 'C')}
+        if len(shared) < 64:
+            shared[id(cmap)] = cmap, special
+    else:
+        special = cached[1]
+    filtered = special.copy()
+    for gid in live:
+        code = chr(gid)
+        if code in cmap:
+            filtered[code] = cmap[code]
+    return filtered
+
+
+def identity_coverage(blob, mapping, face):
+    """Read the normalized generated cmap by GID without synthesizing names."""
+    parts = tables(blob)
+    widths, number, count = metric_table(parts)
+    glyf = parts[b'glyf']
+    short = struct.unpack_from('>h', parts[b'head'], 50)[0] == 0
+    offsets = struct.unpack_from('>%d%s' % (count+1, 'H' if short else 'I'), parts[b'loca'])
+    scale = 2 if short else 1
+    result = set()
+    for cp, gid in mapping.items():
+        if not 0 < gid < count or face.has_glyph(cp) != gid:
+            continue
+        if unicodedata.category(chr(cp))[0] in ('M', 'Z', 'C'):
+            result.add(cp)
+            continue
+        a, b = offsets[gid] * scale, offsets[gid+1] * scale
+        if not 0 <= a <= b <= len(glyf):
+            raise ValueError('字体字形范围无效')
+        advance = struct.unpack_from('>H', widths, 4 * min(gid, number-1))[0]
+        if advance and b-a >= 10 and struct.unpack_from('>h', glyf, a)[0] != 0:
+            result.add(cp)
+    return result
+
+
 def metrics(parts):
     raw, number, count = metric_table(parts)
     full = [struct.unpack_from('>Hh', raw, i * 4) for i in range(number)]

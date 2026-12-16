@@ -40,6 +40,7 @@ def _generated_width(doc, ref, gid):
 class GlyphWriter:
     def __init__(self,page):
         self.page=page;self.fonts={};self.parts=['q\nBT\n']
+        self._written={}
         self._dash=None
         self._dash_widths={}
 
@@ -52,6 +53,10 @@ class GlyphWriter:
         name,face,ref=self.fonts[path]
         gids=[face.has_glyph(ord(ch)) for ch in text]
         if any(not 0<gid<=65535 for gid in gids):raise ValueError('排版字体缺少可写入字形')
+        written=self._written.setdefault(ref,{})
+        for gid,ch in zip(gids,text):
+            if written.setdefault(gid,ord(ch))!=ord(ch):
+                written[gid]=None
         c=round(math.cos(math.radians(-angle)),12);s=round(math.sin(math.radians(-angle)),12);k=.22 if italic else 0
         encoded=''.join(f'{gid:04x}' for gid in gids)
         show=f'<{encoded}> Tj'
@@ -87,6 +92,16 @@ class GlyphWriter:
                           f'/Span << /ActualText <{semantic}> >> BDC\n{show}\nEMC\n')
 
     def finish(self):
-        doc=self.page.parent;ref=doc.get_new_xref();doc.update_object(ref,'<<>>')
+        from generated_cmaps import prefer_written_scalars
+        doc=self.page.parent
+        for font,uses in self._written.items():
+            if doc.xref_get_key(font,'Encoding')!=('name','/Identity-H'):continue
+            kind,ref=doc.xref_get_key(font,'ToUnicode')
+            if kind!='xref':continue
+            number=int(ref.split()[0])
+            data=doc.xref_stream(number)
+            corrected=prefer_written_scalars(data,uses)
+            if corrected!=data:doc.update_stream(number,corrected)
+        ref=doc.get_new_xref();doc.update_object(ref,'<<>>')
         doc.update_stream(ref,(''.join(self.parts)+'ET\nQ\n').encode('ascii'),compress=False)
         self.page.set_contents(ref)

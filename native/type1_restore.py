@@ -10,7 +10,7 @@ _restored = OrderedDict()
 _MAX_BYTES = 16 * 1024**2
 
 
-def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None):
+def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_gids=None):
     """Reuse converted outlines without retaining any PDF reader or source."""
     encoding = pdf_encoding.get_object() if hasattr(pdf_encoding, 'get_object') else pdf_encoding
     if isinstance(encoding, dict):
@@ -28,11 +28,13 @@ def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None):
     key = (hashlib.sha256(blob).digest(), hashlib.sha256(metadata).digest())
     if key in _restored:
         _restored.move_to_end(key)
-        program, coverage = _restored[key]
+        program, coverage, gids = _restored[key]
+        if code_gids is not None:code_gids.update(gids)
         return program, set(coverage)
-    program, coverage = _convert(blob, unicode_map, name, segments, pdf_encoding)
+    program, coverage, gids = _convert(blob, unicode_map, name, segments, pdf_encoding)
+    if code_gids is not None:code_gids.update(gids)
     if len(program) <= _MAX_BYTES:
-        _restored[key] = program, frozenset(coverage)
+        _restored[key] = program, frozenset(coverage), gids
         while len(_restored) > 48 or sum(len(v[0]) for v in _restored.values()) > _MAX_BYTES:
             _restored.popitem(last=False)
     return program, coverage
@@ -94,16 +96,20 @@ def _convert(blob,unicode_map,name,segments,pdf_encoding):
     if unicode_map is None:
         from fontTools.agl import toUnicode
         unicode_map={chr(i):toUnicode(g) for i,g in enumerate(encoding) if g in glyphs and g!='.notdef'}
+    from ligatures import mapped_scalar
+    glyph_ids={name:gid for gid,name in enumerate(order)}
+    gids={}
     for code,char in unicode_map.items():
         if not isinstance(code,str) or len(code)!=1 or not isinstance(char,str):continue
         # ToUnicode often expands Type1 ligatures to multiple logical scalars.
         # Keep a verified Unicode ligature glyph so colocated scalars can be
         # painted once with their original outline and ActualText (e.g. ff).
-        from ligatures import LIGATURES
-        char=LIGATURES.get(char,char)
+        char=mapped_scalar(char)
         if len(char)!=1:continue
         n=ord(code)
-        if n<len(encoding) and encoding[n] in glyphs and encoding[n]!='.notdef':cmap[ord(char)]=encoding[n]
+        if n<len(encoding) and encoding[n] in glyphs and encoding[n]!='.notdef':
+            cmap[ord(char)]=encoding[n]
+            gids[n]=glyph_ids[encoding[n]]
     if not cmap:raise ValueError('No verified Unicode mapping')
     chars={};metrics={}
     for g in order:
@@ -122,4 +128,4 @@ def _convert(blob,unicode_map,name,segments,pdf_encoding):
     fb.font.recalcTimestamp=False
     fb.font['head'].created=fb.font['head'].modified=2082844800
     out=io.BytesIO();fb.save(out)
-    return out.getvalue(),set(cmap)
+    return out.getvalue(),set(cmap),gids

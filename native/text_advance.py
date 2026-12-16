@@ -242,7 +242,37 @@ def tagged_line_site(stream, entries, scope):
     return boundaries, (first - 1, resume, reset)
 
 
-def shared_line_site(stream, entries):
+def _absolute_sites(ops, begin, end):
+    """Identify independently positioned shows in one BT, in a single pass.
+
+    Map and chart producers often put hundreds of labels in one text object.
+    Each Tm resets both text matrices. At the first show after Tm we can
+    close BT, place the isolated Form, and replay exactly that matrix. The
+    font, colour, spacing, rise and scale survive ET/BT. A clipping run or
+    marked sequence inside the text object would invalidate this proof.
+    """
+    state = {b'Tf', b'Tz', b'Tc', b'Tw', b'Ts', b'TL', b'g', b'G', b'rg', b'RG', b'k', b'K'}
+    sites = {}
+    matrix = None
+    for pos in range(begin+1, end):
+        args, op = ops[pos]
+        if op == b'Tm' and len(args) == 6:
+            matrix = ops[pos]
+        elif op in (b'Td', b'TD', b'T*', b"'", b'"'):
+            # A relative line move invalidates the pending absolute matrix.
+            # It can still follow a split: the replayed Tm restores BOTH
+            # matrices, and ET/BT does not reset the active leading.
+            matrix = None
+        elif op in (b'Tj', b'TJ'):
+            if matrix is not None:
+                sites[pos] = matrix
+            matrix = None
+        elif op not in state:
+            return {}
+    return sites
+
+
+def shared_line_site(stream, entries, cache=None):
     """Split a simple, unmarked BT at an explicit line start without losing cursor state."""
     if not entries or any(entry.get('structureScopes') or entry.get('semanticScopes') or
                           entry.get('flowScope') for entry in entries):
@@ -250,11 +280,24 @@ def shared_line_site(stream, entries):
     selected = {entry['at'] for entry in entries}
     first, last = min(selected), max(selected)
     begin, end = entries[0].get('begin'), entries[0].get('end')
-    if begin is None or end is None or end > 32768 or end - begin > 4096 or first <= begin + 1:
+    if begin is None or end is None or first <= begin + 1:
         return None
     if any(entry.get('begin') != begin or entry.get('end') != end for entry in entries):
         return None
     ops = stream.operations
+    if first==last and first<end-1 and 0<=begin<first<end<len(ops):
+        if cache is None:cache={}
+        sites=cache.setdefault('absolute_sites',{})
+        if (begin,end) not in sites:
+            if 'first_text_clip' not in cache:
+                cache['first_text_clip']=next((i for i,(args,op) in enumerate(ops)
+                    if op==b'Tr' and (not args or args[0] not in (0,1,2,3))),len(ops))
+            sites[begin,end]=_absolute_sites(ops,begin,end) if end<cache['first_text_clip'] else {}
+        matrix=sites[begin,end].get(first)
+        if matrix is not None:
+            return first-1,[matrix],[]
+    if end > 32768 or end - begin > 4096:
+        return None
     # A font selection between Tm and the first show does not advance either
     # matrix. Insert after Tf so the resumed line still inherits that font.
     positioned = first - 1

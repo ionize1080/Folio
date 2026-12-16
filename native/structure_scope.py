@@ -103,24 +103,38 @@ def annotate_paragraphs(page, mapped, descriptions):
     """Mark contiguous editable segments of actual P/heading elements."""
     def contiguous():
         previous = None
-        segment = -1
-        for description in descriptions:
+        groups = []
+        for entry, description in zip(mapped, descriptions):
             owner = description.get('structureParagraph')
             if owner is None:
                 if description.get('type') != 'text' or description.get('text', '').strip():
                     previous = None
                 continue
             if owner != previous:
-                segment += 1
+                groups.append([])
+            groups[-1].append((description,entry['structureScopes'][0]))
             description['structureOwner'] = owner
-            description['structureParagraph'] = segment
             previous = owner
+        segment = -1
+        for group in groups:
+            # Match validate_scopes. A section number and title can use the
+            # paragraph's own MCID. Two language spans with no direct owner
+            # must remain independent, retaining their common alignment lane.
+            has_direct = any(tag['mcid'] in direct for _,tag in group)
+            language = None
+            for description,tag in group:
+                current = '' if has_direct else tag.get('language','')
+                if language != current:
+                    segment += 1
+                description['structureParagraph'] = segment
+                language = current
     document=page.pdf or getattr(page.indirect_reference,'pdf',None)
     root=document.root_object if document is not None else {}
     tree=dereference(root.get('/StructTreeRoot',{}))
     if not isinstance(tree,dict):return
     parents=number_tree(tree.get('/ParentTree'),page.get('/StructParents'))
     hints = {int(a): int(b) for a, b in page.get('/FolioInspectionParagraphs', [])}
+    direct = set() if isinstance(parents,(list,tuple)) else set(page.get('/FolioInspectionDirect',[]))
     role_map = dereference(tree.get('/RoleMap', {}))
     owners = {}
     by_mcid = {}
@@ -140,6 +154,8 @@ def annotate_paragraphs(page, mapped, descriptions):
                         owner = block_owner(element, role_map)
                         if owner is not None:
                             group = owners.setdefault(id(owner), len(owners))
+                            if dereference(element) is owner:
+                                direct.add(mcid)
                 by_mcid[mcid] = group
             # An ActualText on a tagged wrapper belongs to its external semantic
             # tree. Folio-generated inner ActualText glyphs have different scopes.
@@ -230,7 +246,7 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
         properties = dereference(properties)
         if any(key in properties for key in ('/ActualText', '/Alt', '/E')):
             raise ValueError('替代文字语义范围需分别编辑，草稿已保留')
-        languages.add(str(properties.get('/Lang', '')))
+        languages.add(str(dereference(properties.get('/Lang', ''))).casefold())
     root = page.pdf.root_object
     # Extracted pages sometimes retain MCIDs after their entire tag tree was
     # removed. They have no structure owner to transfer or invalidate; keep the

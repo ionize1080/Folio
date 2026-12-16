@@ -3787,6 +3787,7 @@
   "此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。": "This object has an incomplete transformation matrix. It was preserved. You can still edit other areas.",
   "表格边界不确定，按文档中的段落标签编辑": "The table grid is uncertain. Editing follows the document’s paragraph tags.",
   "根据本机字体的字形推测了拉丁文字，请在应用前核对字符。": "Latin text was inferred from matching glyph shapes in a local font. Check the characters before applying.",
+  "同一字符有多种字形，部分字形无法定位，请核对外观": "This text uses multiple shapes for the same character. Some could not be matched. Check their appearance.",
   "无法完整核对损坏文档的页面，已保留原文件": "Unable to verify all pages of the damaged document. The original was preserved.",
   "修复前后的文档信息或页面内容不一致，已保留原文件": "Document details or page contents changed during recovery. The original was preserved.",
   "修复副本必须另存到其他位置": "Choose a different location for the recovered copy.",

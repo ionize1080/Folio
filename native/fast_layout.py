@@ -11,29 +11,29 @@ def font_data(key):
     import fitz
     from font_match import load_font,populated_coverage,CACHE
     from font_cache import publish_font
+    from browser_fonts import BROWSER_READY_VERSION,opentype
     if key in ('builtin-cjk','builtin-latin'):
         path=Path(__file__).parent/'fonts'/('NotoSansSC.ttf' if key=='builtin-cjk' else 'DejaVuSans.ttf')
         blob=path.read_bytes();actual=hashlib.sha256(blob).hexdigest()[:32]
         font=fitz.Font(fontbuffer=blob);coverage=font.valid_codepoints();name=font.name
         f=load_font(actual)
-        if f and f.get('browserReadyVersion')==1:coverage=sorted(f['coverage'])
+        if f and f.get('browserReadyVersion')==BROWSER_READY_VERSION:coverage=sorted(f['coverage'])
     else:
         f=load_font(key)
         if not f:raise ValueError('字体不可用')
         blob=Path(f['path']).read_bytes();actual=key;coverage=sorted(f['coverage']);name=f['name']
     from font_similarity import cache_file,publish_cache
-    disk=cache_file('browser-v1',actual)
-    if not f or f.get('browserReadyVersion')!=1:
+    disk=cache_file(f'browser-v{BROWSER_READY_VERSION}',actual)
+    if not f or f.get('browserReadyVersion')!=BROWSER_READY_VERSION:
         try:
             cached=load_font(json.loads(disk.read_text(encoding='utf-8'))['fontKey'])
-            if cached and cached.get('browserReadyVersion')==1:
+            if cached and cached.get('browserReadyVersion')==BROWSER_READY_VERSION:
                 f=cached;blob=Path(f['path']).read_bytes();actual=Path(f['path']).stem;coverage=sorted(f['coverage'])
         except (OSError,ValueError,KeyError,TypeError):pass
-    if not f or f.get('browserReadyVersion')!=1:
-        from browser_fonts import opentype
+    if not f or f.get('browserReadyVersion')!=BROWSER_READY_VERSION:
         blob=opentype(blob);actual=hashlib.sha256(blob).hexdigest()[:32]
         coverage=sorted(populated_coverage(blob,coverage))
-        publish_font(CACHE,actual,blob,{'name':name,'coverage':coverage,'coverageVersion':3,'browserReadyVersion':1})
+        publish_font(CACHE,actual,blob,{'name':name,'coverage':coverage,'coverageVersion':3,'browserReadyVersion':BROWSER_READY_VERSION})
         publish_cache(disk,json.dumps({'fontKey':actual}).encode())
     system_key=None
     if key not in ('builtin-cjk','builtin-latin'):
@@ -57,7 +57,7 @@ def render(m):
         page=doc.new_page(width=m['pageWidth'],height=m['pageHeight']);fonts={};offset=0
         from glyph_writer import GlyphWriter
         writer=GlyphWriter(page)
-        from ligatures import LIGATURES, cluster
+        from ligatures import LIGATURES, cluster, variation_selector
         initials={s[0] for s in LIGATURES}
         painted=0
         for index,g in enumerate(gs):
@@ -80,7 +80,9 @@ def render(m):
             if not re.fullmatch('#[0-9a-fA-F]{6}',color):raise ValueError('快速排版颜色无效')
             rgb=tuple(int(color[i:i+2],16)/255 for i in (1,3,5))
             angle=g.get('rotation',0)
-            if angle not in (0,90,180,270):raise ValueError('文字旋转无效')
+            if (type(angle) not in (int,float) or not 0<=angle<360 or
+                    (angle%90 and angle!=m.get('rotation'))):
+                raise ValueError('文字旋转无效')
             bold=bool(g.get('bold')) and not g.get('fontBold');italic=bool(g.get('italic')) and not g.get('fontItalic')
             sx=g.get('scale',1)
             if not isinstance(sx,(float,int)) or not math.isfinite(sx) or not .05<=sx<=20:raise ValueError('文字比例无效')
@@ -91,7 +93,8 @@ def render(m):
             if index<painted:continue
             # Only the cluster we actually paint may cover an absent standalone
             # glyph. Nearby, overlapping candidate ligatures are not evidence.
-            scalar,actual,count=cluster(gs,index,font['coverage']) if ch in initials else (ch,ch,1)
+            paired=index+1<len(gs) and variation_selector(gs[index+1]['text'])
+            scalar,actual,count=cluster(gs,index,font['coverage']) if ch in initials or paired else (ch,ch,1)
             if count==1 and ord(ch) not in font['coverage']:raise ValueError('快速排版字体缺字：'+ch)
             painted=index+count
             writer.add(scalar,actual,font['path'],x,y,g['size'],rgb,sx,angle,bold,italic,stroke)
@@ -177,6 +180,7 @@ def anchored_style(m):
     Translation from table row growth is applied to every original anchor.
     """
     import unicodedata
+    from ligatures import LIGATURES, cluster, variation_selector
     original=m.get('originalLayout')
     if not original or m.get('layoutMode')=='reflow' or m.get('frames') or m.get('columns',1)!=1:return None
     if m.get('rotation') or str(m.get('writingMode','')).startswith('vertical'):return None
@@ -208,7 +212,7 @@ def anchored_style(m):
             face=fonts[key]
             if ord(ch) not in coverage[key]:
                 if ch.isspace():face=font_data('builtin-latin')
-                elif ch in 'filst' or 128<=ord(ch)<160:
+                elif ch in 'filst' or 128<=ord(ch)<160 or variation_selector(ch):
                     needs_cluster.append((len(glyphs),key))
                 else:return None
             if (face['fontBold'] and not style.get('bold')) or (face['fontItalic'] and not style.get('italic')):return None
@@ -221,7 +225,6 @@ def anchored_style(m):
         offset=end
     # Different paint styles split the source ligature. Its component
     # letters need separate advances before they can be painted safely.
-    from ligatures import LIGATURES, cluster
     if needs_cluster:
         # Only permit missing scalar codes actually painted by a verified
         # source ligature. Use the same greedy grouping as render().
@@ -229,7 +232,8 @@ def anchored_style(m):
         stop=0
         for index,g in enumerate(glyphs):
             if index<stop:continue
-            if g['text'] in 'fs':
+            if g['text'] in 'fs' or (index+1<len(glyphs) and variation_selector(glyphs[index+1]['text'])
+                                     and not g['text'].isspace()):
                 key=old[index]['style']['fontKey']
                 stop=index+cluster(glyphs,index,coverage[key])[2]
                 if stop>index+1:

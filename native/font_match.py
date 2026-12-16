@@ -42,7 +42,9 @@ def prepared_font(blob, mapping=None):
         if blob[:1]==b'\x01':
             blob=opentype(blob,mapping)
         blob,_=unicode_cmap(blob,mapping)
-    converted=opentype(blob)
+    # unicode_cmap already normalized TrueType. CFF may additionally require
+    # CID FontMatrix repair in opentype().
+    converted=blob if mapping is not None and blob[:4]==b'\0\1\0\0' else opentype(blob)
     _prepared_fonts[identity]=(hashlib.sha256(converted).hexdigest(),len(converted))
     _prepared_fonts.move_to_end(identity)
     if len(_prepared_fonts)>128:
@@ -182,6 +184,31 @@ def _load_font(key,stamp):
         info['coverage']=frozenset(populated_coverage(read_cache_bytes(Path(info['path'])),info['coverage']))
     return info
 
+def descriptor_program(font):
+    """Find an embedded program when there is no font dictionary xref.
+
+    A resource dictionary may contain a direct font dictionary. The font
+    program is still a stream in the descriptor (of the descendant for
+    Type 0). Never substitute the stream xref for a font dictionary xref.
+    """
+    if font.get('/Subtype')=='/Type0':
+        font=font['/DescendantFonts'][0].get_object()
+    descriptor=font.get('/FontDescriptor')
+    if not descriptor:return None,None
+    descriptor=descriptor.get_object()
+    entries=[key for key in ('/FontFile','/FontFile2','/FontFile3') if key in descriptor]
+    if len(entries)!=1:return None,None
+    key=entries[0]
+    stream=descriptor[key]
+    if not hasattr(stream,'get_data'):return None,None
+    if key=='/FontFile3':
+        ext={'/Type1C':'cff','/CIDFontType0C':'cff','/OpenType':'otf'}.get(stream.get('/Subtype'))
+        if not ext:return None,None
+    else:ext='pfa' if key=='/FontFile' else 'ttf'
+    data=stream.get_data()
+    if not data:return None,None
+    return ext,data
+
 def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
     import fitz
     from pypdf import PdfReader
@@ -189,7 +216,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
     except ImportError:from pypdf._cmap import parse_to_unicode as parse_unicode
     from generated_cmaps import parse_unicode as checked_unicode
     original_parser=parse_unicode
-    shared_maps={}
+    shared_maps={};shared_categories={}
     def parse_unicode(font):
         cmap=font.get('/ToUnicode')
         if font.get('/Subtype')=='/Type0' and hasattr(cmap,'idnum') and hasattr(cmap.get_object(),'get_data'):
@@ -204,6 +231,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
     fonts=page['/Resources'].get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     available={};CACHE.mkdir(parents=True,exist_ok=True)
     type3_groups={};restored_type3={};inferred={}
+    variants={};variant_budget=[32*1024*1024, 32]
     def type3_identity(f):
         descriptor=f.get('/FontDescriptor',{});descriptor=descriptor.get_object() if hasattr(descriptor,'get_object') else descriptor
         if not descriptor.get('/FontName'):return ('anonymous',id(f))
@@ -216,10 +244,15 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
             f=ref.get_object();descriptor=f.get('/FontDescriptor',{});descriptor=descriptor.get_object() if hasattr(descriptor,'get_object') else descriptor
             name=str(f.get('/BaseFont',descriptor.get('/FontName','/Unknown'))).removeprefix('/');key=None;reason='原字体未嵌入；可选择本机或替代字体'
             embedded=None;intrinsic_style=None;ext=None;mapping=None;bitmap=False
-            try:_,ext,_,embedded=doc.extract_font(ref.idnum)
-            except (ValueError,RuntimeError,AttributeError):pass
-            if embedded:reason='原字体已嵌入，但此字体格式或字符映射暂不支持'
+            duplicates={};sparse=False;simple_gids={}
             try:
+                if hasattr(ref,'idnum'):
+                    _,ext,_,embedded=doc.extract_font(ref.idnum)
+            except (ValueError,RuntimeError,AttributeError):pass
+            try:
+                if not embedded and f.get('/Subtype') in ('/Type0','/TrueType','/Type1'):
+                    ext,embedded=descriptor_program(f)
+                if embedded:reason='原字体已嵌入，但此字体格式或字符映射暂不支持'
                 if f.get('/Subtype')=='/Type3':
                     from type3_restore import restore
                     identity=type3_identity(f)
@@ -241,7 +274,18 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
                         program=descriptor.get('/FontFile')
                         program=program.get_object() if program else {}
                         segments=tuple(int(program.get(k,-1)) for k in ('/Length1','/Length2','/Length3'))
-                        blob,coverage=restore_type1(blob,cmap,name,segments,f.get('/Encoding'))
+                        blob,coverage=restore_type1(blob,cmap,name,segments,f.get('/Encoding'),code_gids=simple_gids)
+                        if cmap and simple_gids:
+                            from ligatures import mapped_scalar
+                            # TeX extension fonts can contain several sizes of
+                            # the same symbol. Keep the exact source code's GID.
+                            by_scalar={}
+                            for code,gid in simple_gids.items():
+                                cp=ord(mapped_scalar(cmap[chr(code)]))
+                                by_scalar.setdefault(cp,set()).add(gid)
+                            duplicates={cp:g for cp,g in by_scalar.items() if len(g)>1}
+                            if duplicates:
+                                cids,raw=simple_gids,None
                     if not coverage:
                         if embedded and f.get('/Subtype')=='/TrueType':
                             from symbolic_text import recover
@@ -270,15 +314,26 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
                             predefined=fitz.mupdf.pdf_load_system_cmap(f'Adobe-{ordering}-UCS2')
                             cmap={chr(code):chr(cp) for code in cids if code<=65535
                                 for cp in [fitz.mupdf.pdf_lookup_cmap(predefined,code)] if 0<cp<=0x10ffff and not 0xd800<=cp<=0xdfff}
-                    from ligatures import LIGATURES
-                    for code,char in cmap.items():
+                    from ligatures import mapped_scalar
+                    codes=cmap
+                    if (cids is None and gid_map=='/Identity' and f.get('/FolioGIDEncoding')=='/Identity'
+                            and f.get('/Encoding')=='/Identity-H' and hasattr(f.get('/ToUnicode'),'idnum')):
+                        from font_metrics import sparse_identity_map
+                        codes=sparse_identity_map(blob,cmap,shared_categories)
+                        sparse=codes is not cmap
+                    for code,char in codes.items():
                         if not isinstance(code,str) or len(code)!=1 or not isinstance(char,str):continue
-                        char=LIGATURES.get(char,char)
+                        char=mapped_scalar(char)
                         if len(char)!=1:continue
                         n=ord(code)
                         if cids is not None:g=cids.get(n,0)
                         else:g=int.from_bytes(raw[2*n:2*n+2],'big') if raw is not None else n
-                        if g:mapping[ord(char)]=g
+                        if not g:continue
+                        cp=ord(char)
+                        if cp in mapping and mapping[cp]!=g:
+                            duplicates.setdefault(cp,{mapping[cp]}).add(g)
+                            mapping[cp]=min(mapping[cp],g)
+                        else:mapping[cp]=g
                     if not mapping:raise ValueError(reason)
                     if cid.get('/Subtype')=='/CIDFontType2':
                         from font_metrics import restore_cid_advances
@@ -289,12 +344,24 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
                 # original PDF decoder. Never advertise a .notdef as a glyph.
                 face=fitz.Font(fontbuffer=blob)
                 intrinsic_style=face.flags
-                coverage=populated_coverage(blob,{cp for cp in coverage if face.has_glyph(cp)})
+                if sparse:
+                    from font_metrics import identity_coverage
+                    coverage=identity_coverage(blob,mapping,face)
+                else:
+                    coverage=populated_coverage(blob,{cp for cp in coverage if face.has_glyph(cp)})
                 if not coverage:raise ValueError('原字体 Unicode 映射不完整')
                 key=hashlib.sha256(blob).hexdigest()[:32]
-                info={'name':name,'coverage':sorted(coverage),'coverageVersion':3,'browserReadyVersion':1}
+                from browser_fonts import BROWSER_READY_VERSION
+                info={'name':name,'coverage':sorted(coverage),'coverageVersion':3,'browserReadyVersion':BROWSER_READY_VERSION}
                 from font_cache import publish_font
                 publish_font(CACHE,key,blob,info)
+                if duplicates:
+                    from cid_variants import CIDVariants
+                    if simple_gids:
+                        mapping={cp:face.has_glyph(cp) for cp in coverage}
+                        duplicates={cp:g for cp,g in duplicates.items() if mapping.get(cp) in g}
+                    variants[str(resource)]=CIDVariants(blob,name,mapping,cmap,duplicates,cids,raw,key,
+                                                        single_byte=bool(simple_gids))
                 reason=''
             except Exception as e:
                 # Recovery is per font. A malformed Type1/CFF must not hide every
@@ -352,6 +419,11 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None):
         st=states.get(m['at'],{});meta=available.get(st.get('font'),{})
         factor=math.hypot(o['matrix'][0],o['matrix'][1])
         o.update(meta)
+        if st.get('font') in variants:
+            try:
+                variants[st['font']].assign(o,stream.operations[m['at']],variant_budget)
+            except (OSError,ValueError,TypeError,KeyError,IndexError,RuntimeError,UnicodeError):
+                o['fontVariantWarning']=True
         if st.get('font') in inferred:
             from symbolic_text import suggest
             suggest(o,m,stream.operations[m['at']],inferred[st['font']])

@@ -47,6 +47,7 @@ def _outline(mask, factor, top):
 
 
 def _publish(shapes, advances):
+    from browser_fonts import BROWSER_READY_VERSION
     from fontTools.fontBuilder import FontBuilder
     from fontTools.pens.ttGlyphPen import TTGlyphPen
     from font_match import CACHE
@@ -81,7 +82,7 @@ def _publish(shapes, advances):
     blob = buf.getvalue()
     key = hashlib.sha256(blob).hexdigest()[:32]
     publish_font(CACHE, key, blob, dict(name=name, coverage=sorted(cmap),
-                 coverageVersion=3, browserReadyVersion=1))
+                 coverageVersion=3, browserReadyVersion=BROWSER_READY_VERSION))
     return key
 
 

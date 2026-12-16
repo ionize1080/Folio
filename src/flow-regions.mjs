@@ -45,18 +45,27 @@ export function textDirection(o) {
   const dx = gs.length > 1 ? gs.at(-1).originX - gs[0].originX : 0;
   const dy = gs.length > 1 ? gs.at(-1).baseline - gs[0].baseline : 0;
   const angle = (Math.atan2(-m[1], m[0]) * 180) / Math.PI;
-  const rotation = (((Math.round(angle / 90) * 90) % 360) + 360) % 360;
+  const quadrant = Math.round(angle / 90) * 90;
+  // Orthogonal axes with independent scales are representable by the
+  // editor's horizontalScale plus a rotation. Shear is a different transform.
+  const scale = Math.hypot(m[0],m[1]) * Math.hypot(m[2],m[3]);
+  const orthogonal = scale > 0 && m[0]*m[3] > m[1]*m[2] &&
+    Math.abs(m[0]*m[2] + m[1]*m[3]) <= scale * .0002;
   const rtl = /[\u0590-\u08ff]/u.test(o.text || "");
   const vertical =
     o.verticalColumn ||
     o.writingMode === "vertical-rl" ||
     (gs.length > 1 && Math.abs(dy) > Math.abs(dx) * 3 && Math.abs(angle) < 8);
+  const angled = !vertical && !rtl && orthogonal && (gs.length > 0 || o.flowGroup != null) &&
+    Math.abs(angle - quadrant) > .005;
+  const rotation = angled ? Math.round((angle + 360) * 1000) % 360000 / 1000
+    : (quadrant + 360) % 360;
   return {
     writingMode: vertical ? "vertical-rl" : "horizontal-tb",
     direction: rtl ? "rtl" : "ltr",
     rotation: vertical && !o.verticalColumn ? 0 : rotation,
     supported:
-      !rtl && (vertical || Math.abs(angle - Math.round(angle / 90) * 90) < 3),
+      !rtl && (vertical || angled || Math.abs(angle - quadrant) < 3),
   };
 }
 function project(o, h, d) {

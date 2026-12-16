@@ -574,17 +574,32 @@ def run(args, *, _preview=False, _tagged_preview_page=None):
    # PDFium object coordinates are in PDF user space; the visible editor uses
    # the CropBox's top-left origin. Keep raw signatures for write ownership.
    left,bottom,right,top=crop;old_height=out['size'][1]
+   from content import visible_owned_groups
+   visible_groups=visible_owned_groups(mapped,out['objects'],crop) if not artwork else set()
    for o in out['objects']:
     o['bounds']=[o['bounds'][0]-left,o['bounds'][1]-bottom,o['bounds'][2]-left,o['bounds'][3]-bottom]
-    # Preserve the raw object and signature for save validation. Do not put
-    # invisible pasteboard text in the same editable paragraph as visible ink.
+    # An off-page glyph can only participate in its verified saved paragraph.
+    # Never offer it as a standalone object or style target.
     if o['type']=='text':
      x0,y0,x1,y1=o['bounds']
      if x1<0 or y1<0 or x0>right-left or y0>top-bottom:
-      o.update(editable=False,flowEditable=False,styleEditable=False,reason='文字位于页面裁剪区域之外')
+      o.update(editable=False,flowEditable=o.get('flowGroup') in visible_groups,
+               styleEditable=False,reason='文字位于页面裁剪区域之外')
     o['matrix'][4]-=left;o['matrix'][5]-=bottom
     for g in o.get('glyphs',[]):
      g['x']-=left;g['originX']-=left;g['y']-=old_height-top;g['baseline']-=old_height-top
+    # PDFium can suppress the second of two tightly spaced, identical
+    # letters. A verified one-glyph show has its own text matrix and ink
+    # bounds, including for a label that crosses the page edge. Recover that
+    # origin directly, without extrapolating a neighbouring advance.
+    if (o.get('flowGroup') in visible_groups and not o.get('glyphs') and
+        o.get('textSpacingExplicit') and o.get('flowEditable')):
+     entry=mapped[o['index']]
+     actual=entry.get('actualText','')
+     if (isinstance(actual,str) and len(actual)==1 and not actual.isspace()
+         and actual==o['text'].rstrip(' ') and x1>x0 and y1>y0):
+      o['glyphs']=[dict(text=actual,originX=o['matrix'][4],baseline=top-bottom-o['matrix'][5],
+                        x=x0,y=top-bottom-y1,w=x1-x0,h=y1-y0)]
    out['size']=[right-left,top-bottom];out['pageOrigin']=[left,bottom];out['pageBox']=list(crop)
    editable=sum(bool(o.get('flowEditable')) for o in out['objects'])
    nested=sum(o.get('nestedContent',{}).get('text',0) for o in out['objects'])

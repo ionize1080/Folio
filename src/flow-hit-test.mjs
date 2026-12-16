@@ -1,3 +1,5 @@
+import { rotatePoint } from "./angled-text.mjs";
+
 // Keep adjacent glyphs together without assuming X/Y order. A paragraph can
 // span columns, contain superscripts, or have overlapping source ink. The tree
 // is built once per drag and discarded with its preview, never cached by ID.
@@ -127,6 +129,13 @@ function offsetFor(g, x, y) {
 }
 
 export function createHitTester(glyphs, anchors) {
+  if (glyphs[0]?.local && glyphs[0].rotation % 90) {
+    const project = rotatePoint(-glyphs[0].rotation);
+    const local = glyphs.map(g => ({...g,...g.local,rotation:0}));
+    const stops = anchors?.map?.(a => a && ({...a,...a.local,rotation:0}));
+    const hit = createHitTester(local, stops);
+    return (x,y) => hit(...project(x,y));
+  }
   const root = boundsTree(glyphs, 0, glyphs.length);
   const blanks = blankLines(glyphs, anchors, root);
   return (x, y) => {
@@ -139,11 +148,16 @@ export function createHitTester(glyphs, anchors) {
 }
 
 export function hitGlyph(glyphs, x, y) {
+  if (glyphs[0]?.local && glyphs[0].rotation % 90) {
+    const local = glyphs.map(g => ({...g.local,source:g}));
+    const [u,v] = rotatePoint(-glyphs[0].rotation)(x,y);
+    return nearest(local,u,v,null)?.source;
+  }
   return nearest(glyphs, x, y, null);
 }
 
 export function hitOffset(glyphs, x, y, anchors) {
-  if (!anchors || anchors.length === 0)
+  if ((!anchors || anchors.length === 0) && !glyphs[0]?.local)
     return offsetFor(hitGlyph(glyphs, x, y), x, y);
   return createHitTester(glyphs, anchors)(x, y);
 }

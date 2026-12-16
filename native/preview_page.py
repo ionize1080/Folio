@@ -86,15 +86,25 @@ def paragraph_preview_writer(reader, number, edits):
             selected[NameObject('/StructParents')] = parent
         if '/Version' in reader.root_object:
             writer.root_object[NameObject('/Version')] = reader.root_object['/Version'].clone(writer)
+        prefs = reader.root_object.get('/ViewerPreferences')
+        if prefs is not None:
+            prefs = prefs.get_object()
+            direction = prefs.get('/Direction') if isinstance(prefs, DictionaryObject) else None
+            if isinstance(direction, NameObject) and direction in ('/R2L', '/L2R'):
+                writer.root_object[NameObject('/ViewerPreferences')] = DictionaryObject({
+                    NameObject('/Direction'): NameObject(direction)})
         return preserve_source_numbers(writer), source
     except (PdfReadError, RecursionError, ValueError, KeyError, IndexError, TypeError):
         return None, None
 
 def render_page(data,number):
     """Extract the display-only page after full-document validation is done."""
+    from inspection_source import copy_reading_direction
     buf=io.BytesIO()
     with pikepdf.open(io.BytesIO(data)) as original, pikepdf.Pdf.new() as selected:
-        selected.add_pages_from(original,[number-1]);selected.save(buf)
+        selected.add_pages_from(original,[number-1])
+        copy_reading_direction(original, selected)
+        selected.save(buf)
     return buf.getvalue()
 
 def selected_page(args):

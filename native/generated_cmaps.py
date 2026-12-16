@@ -5,6 +5,43 @@ UTF-16 sequences, source character codes and glyph indices remain untouched.
 """
 import re
 
+_GENERATED_ENTRY=re.compile(
+    rb'(?m)^([ \t]*<([a-fA-F0-9]{4})>[ \t]+(?:<([a-fA-F0-9]{4})>[ \t]+)?)'
+    rb'<([a-fA-F0-9]{4,6})>(?=[ \t]*\r?$)')
+
+def prefer_written_scalars(data, written):
+    """Fix ambiguous inverses only in a fresh MuPDF Identity-H CMap.
+
+    A Type 1 subset can map U+2212 and U+2A7E to the same minus outline.
+    MuPDF inverts that mapping to just one Unicode scalar. Use the scalar
+    passed to the glyph writer if all occurrences of this GID agree.
+    Never change an imported ToUnicode map or the bytes of a text show.
+    """
+    from bisect import bisect_left, bisect_right
+    gids=sorted(gid for gid,cp in written.items() if 0<gid<=65535 and cp is not None)
+    if not gids:return data
+    def target(cp):
+        return b'<'+chr(cp).encode('utf-16-be').hex().encode('ascii')+b'>'
+    def replace(match):
+        first=int(match[2],16)
+        last=int(match[3],16) if match[3] else first
+        start=bisect_left(gids,first)
+        if start==len(gids) or gids[start]>last:return match[0]
+        base=int(match[4],16)
+        if not match[3]:
+            cp=written[first]
+            return match[0] if cp==base else match[1]+target(cp)
+        # Keep one range record so the block's declared count stays exact.
+        # An array preserves every unaffected target, including the neighbours.
+        if base+last-first>0x10ffff or base<=0xdfff and base+last-first>=0xd800:
+            return match[0]
+        changed={gid:written[gid] for gid in gids[start:bisect_right(gids,last)]
+                 if written[gid]!=base+gid-first}
+        if not changed:return match[0]
+        return match[1]+b'['+b' '.join(target(changed.get(gid,base+gid-first))
+                                     for gid in range(first,last+1))+b']'
+    return _GENERATED_ENTRY.sub(replace,data)
+
 RANGE=re.compile(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{5,6})>\s*$')
 CHAR=re.compile(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{5,6})>\s*$')
 

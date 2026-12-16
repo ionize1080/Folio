@@ -3,8 +3,12 @@ import assert from "node:assert/strict";
 import validation from "../flow-validation.cjs";
 import { originalClip, fitEntry, fitClippedEdit } from "../src/fit-ink.mjs";
 import { pageCandidates } from "../src/flow-page-model.mjs";
+import { sourceStyles } from "../src/flow-style.mjs";
 import { editWarnings } from "../src/edit-warnings.mjs";
 import { fastLayout } from "../src/fast-layout.mjs";
+import { createHitTester, hitOffset, hitGlyph } from "../src/flow-hit-test.mjs";
+import { visualCaretMove } from "../src/text-navigation.mjs";
+import { textDirection } from "../src/flow-regions.mjs";
 
 const model = {
   text: "Ab", pageWidth: 400, pageHeight: 600,
@@ -88,6 +92,121 @@ function label(index,text,x,y,w,extra={}) {
     matrix:[1,0,0,1,x,y],bounds:[x,y-2,x+w,y+8],...extra};
 }
 
+test("sub-point diagram labels keep their size inside a valid editing frame", () => {
+  const dot = label(0, ".", 42, 500, .09, {size: .35, bounds: [42,500,42.09,500.07]});
+  const m = pageCandidates([dot],400,600)[0].model;
+  assert.equal(m.size,.35);
+  assert.equal(m.frame.x,42);
+  assert.equal(m.frame.width,1);
+  assert.doesNotThrow(() => validation.validateModel(m));
+});
+
+test("a label drawn over a previous line keeps its paint order without splitting unrelated prose", () => {
+  const layout = (x, saved = false) => {
+    const metadata = saved ? {flowGroup: 1, flowText: "One\nTwo"} : {};
+    const objects = [
+      label(0, "One", 40, 500, 32, metadata),
+      label(1, "Key", x, 500, 25, {flowEditable: false, editable: false}),
+      label(2, "Two", 40, 487, 32, metadata),
+    ];
+    return pageCandidates(objects,400,600).map(c => c.model.sources.map(s => s.index));
+  };
+  assert.deepEqual(layout(50), [[0], [2]]);
+  assert.deepEqual(layout(220), [[0, 2]]);
+  assert.deepEqual(layout(50,true), [[0, 2]]);
+});
+
+test("glyph variants in a single PDF text show survive UTF-16 styling and logical breaks", () => {
+  for (const saved of [false, true]) {
+    const text="A𑀑 AA", logical=saved?"A𑀑\nAA":text;
+    const o=label(0,text,10,530,28,{
+      fontSpans:[{start:0,fontKey:"base"},{start:4,fontKey:"caps"},{start:5,fontKey:"base"}],
+      glyphs:Array.from(text,(ch,i)=>({text:ch,x:10+6*i,y:60,w:6,h:10,originX:10+6*i,baseline:70})),
+      ...(saved?{flowText:logical,flowGroup:10}:{}),
+    });
+    const m=sourceStyles({...model,text:logical,sources:[{index:0}]},[o]);
+    assert.deepEqual(m.runs.map(r=>[r.start,r.end,r.fontKey]),[[0,4,"base"],[4,5,"caps"],[5,6,"base"]]);
+    assert.equal(m.originalLayout.glyphs.map(g=>g.text).join(""),logical);
+    assert.deepEqual(m.originalLayout.glyphs.map(g=>g.style.fontKey),["base","base","base","caps","base"]);
+  }
+});
+
+test("saved explicit spaces use their own rotated matrices without borrowing a neighbour's origin", () => {
+  const text = "A  B";
+  const objects = ["A  ", " ", " ", "B"].map((s,i) =>
+    label(i,s,20+i*8,510+i*6,8,{flowText:text,flowGroup:7,textSpacingExplicit:true,
+      matrix:[.8,.6,-.6,.8,20+i*8,510+i*6],
+      glyphs:s.trim()?[{text:s.trim(),originX:20+i*8,baseline:90-i*6,x:19+i*8,y:78-i*6,w:12,h:10}]:[]}));
+  const get = () => sourceStyles({...model,text,sources:objects.map(({index})=>({index}))},
+    objects).originalLayout.glyphs;
+  assert.deepEqual(get().map(g=>[g.originX,g.baseline]),[[20,90],[28,84],[36,78],[44,72]]);
+  objects[2].flowGroup=8;
+  assert.equal(get()[2].synthetic,true);
+});
+
+test("a single marked range with interleaved numeric columns keeps independent edit targets", () => {
+  const objects = [];
+  for (let row = 0; row < 4; row++) {
+    for (let col = 0; col < 4; col++) {
+      objects.push(label(objects.length, String(2000 + row * 10 + col), 40 + col * 55,
+        500 - row * 14, 24, {structureRange: 0, textGroup: 2}));
+    }
+  }
+  const models = pageCandidates(objects, 340, 610).map(c => c.model);
+  assert.deepEqual(models.map(m => m.text).sort(), objects.map(o => o.text));
+  assert.deepEqual(models.flatMap(m => m.sources.map(s => s.index)).sort((a,b) => a-b),
+    objects.map(o => o.index));
+  const prose = [label(0, "First line", 50, 500, 70, {structureRange: 1}),
+    label(1, "   ", 121, 500, 5, {structureRange: 1}),
+    label(2, "second line", 50, 486, 76, {structureRange: 1})];
+  assert.equal(pageCandidates(prose, 340, 610).length, 1);
+});
+
+test("independent whitespace in a table does not reorder a saved paragraph", () => {
+  const saved = {flowGroup: 4, flowText: "Peninsular Holdings\nLimited", flowSoftBreaks: [19]};
+  const objects = [
+    label(0, "Peninsular ", 40, 500, 54, saved),
+    label(1, "Holdings", 149, 500, 44, saved),
+    label(2, "Limited", 40, 486, 39, saved),
+    label(3, " ", 100, 486, 4),
+  ];
+  const cell = {id: "cell", bounds: [30, 88, 215, 124], row: 0, column: 0};
+  const table = {id: "t", rows: 1, columns: 1, bounds: cell.bounds, cells: [cell]};
+  const models = pageCandidates(objects, 300, 600, [], [table]).map(c => c.model);
+  assert.equal(models.length, 1);
+  assert.equal(models[0].cell.id, cell.id);
+  assert.equal(models[0].text, saved.flowText);
+  assert.deepEqual(models[0].sources.map(s => s.index), [0, 1, 2]);
+  assert.deepEqual(models[0].softBreaks, [19]);
+  objects[3].text = "X";
+  const updated = pageCandidates(objects, 300, 600, [], [table]).map(c => c.model);
+  assert.equal(updated.filter(m => m.sources.some(s => s.index === 3)).length, 1);
+});
+
+test("tabular figures allow different digit bearings within the source clip and neighbour", () => {
+  const edge = (clip, next) => {
+    const objects = [label(0,"89,321",40,500,29,{structureRange:1,clipBounds:[clip]})];
+    if (next) objects.push({type:"path",index:1,bounds:[next,485,next+1,510]});
+    const {frame} = pageCandidates(objects, 340, 610)[0].model;
+    return frame.x + frame.width;
+  };
+  assert.equal(edge([10,300,320,585]),72);
+  assert.equal(edge([10,300,70,585]),70);
+  assert.equal(edge([10,300,320,585],72),70);
+  assert.equal(edge(null),69);
+});
+
+test("a marked table heading with two disjoint clips keeps both cells", () => {
+  const objects = [
+    label(0,"National",40,500,44,{structureRange:5, clipBounds:[[35,470,88,520]]}),
+    label(1,"defense",40,486,38,{structureRange:5, clipBounds:[[35,470,88,520]]}),
+    label(2,"Public",94,500,29,{structureRange:5, clipBounds:[[89,470,132,520]]}),
+    label(3,"works",94,486,25,{structureRange:5, clipBounds:[[89,470,132,520]]}),
+  ];
+  const groups = pageCandidates(objects, 340, 610).map(c => c.model.sources.map(s => s.index));
+  assert.deepEqual(groups, [[0,1],[2,3]]);
+});
+
 test("neighbouring chart labels with independent clips keep separate edit targets", () => {
   const objects = [
     label(0,"first line",50,500,68,{clipBounds:[[0,0,320,580],[48,497,122,510]]}),
@@ -140,6 +259,42 @@ test("negative Tf and half-turn matrices compose before measuring tracking", () 
   assert.equal(m.wordSpacing,.2);
   assert.equal(o.matrix[0],-2);
 });
+
+for (const rotation of [17.5, 56.31, 141.5, 230, 323.13]) {
+  test("slanted labels retain angle, scale, selection and caret after moving " + rotation + "°", () => {
+    const theta = rotation*Math.PI/180, c = Math.cos(theta), s = Math.sin(theta);
+    const at = (u,v) => [110+c*u-s*v,240+s*u+c*v];
+    const matrix = [.9*c,-.9*s,s,c,110,360];
+    const glyphs = Array.from("Ab",(text,i) => {
+      const [originX,baseline] = at(i*13,0);
+      return {text,originX,baseline,x:originX-2,y:baseline-5,w:6,h:10};
+    });
+    const src = label(1,"Ab",110,360,23,{matrix,horizontalScale:75,glyphs});
+    const m = pageCandidates([src],400,600)[0].model;
+    assert.equal(m.rotation,rotation);
+    assert(m.directionSupported);
+    assert(Math.abs(m.runs[0].horizontalScale-90)<.001);
+    m.frame.x+=15;
+    m.frame.y-=7;
+    const result = fastLayout(m,()=>({width:9,fontKey:"test"}));
+    const hit = createHitTester(result.glyphs,result.anchors);
+    for (const [i,g] of result.glyphs.entries()) {
+      assert.equal(g.rotation, rotation);
+      assert(Math.abs(g.originX-glyphs[i].originX-15)<.001);
+      assert(Math.abs(g.baseline-glyphs[i].baseline+7)<.001);
+      const [x,y] = at(i*13+2,-3);
+      assert.equal(hit(x+15,y-7),i);
+      assert.equal(hitGlyph(result.glyphs,x+15,y-7),g);
+      const [right,bottom] = at(i*13+7,-3);
+      assert.equal(hitOffset(result.glyphs,right+15,bottom-7),i+1);
+      assert.equal(result.anchors[i].rotation,rotation);
+    }
+    assert.equal(visualCaretMove({...result,model:m,start:1,end:1,key:"End"}).end,2);
+    assert.equal(visualCaretMove({...result,model:m,start:1,end:1,key:"Home"}).end,0);
+    assert.equal(textDirection({...src,matrix:[1,1,0,1,0,0]}).supported,false);
+    assert.equal(textDirection({...src,matrix:[1,1,1,-1,0,0]}).supported,false);
+  });
+}
 
 for (const rotation of [90,180,270]) {
   test("formatting keeps source glyph anchors at "+rotation+" degrees", () => {

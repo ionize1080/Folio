@@ -6,6 +6,7 @@ import { PageSpatialIndex } from "./page-spatial.mjs";
 import { bitmapTextRows } from "./bitmap-text.mjs";
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
+const numericLabel = /^[+\-−(]?\p{N}[\p{N}.,'’\s]*[%‰)]?$/u;
 export const intersects = (a, b, t = 0) =>
   a[2] > b[0] + t && a[0] < b[2] - t && a[3] > b[1] + t && a[1] < b[3] - t;
 export const topBounds = (o, h) => [
@@ -19,10 +20,11 @@ export const frameBounds = (f) => [f.x, f.y, f.x + f.width, f.y + f.height];
 // Graph and spreadsheet exports often place each label in a separate clip.
 // A single replacement would have to fit their intersection, sometimes just
 // a hairline. Compare extents, since raw clips and visible object coordinates
-// can have different CropBox origins. Keep tagged and saved ranges intact.
+// can have different CropBox origins. Keep certified paragraphs and saved
+// ranges intact. An unowned MCID alone is not a paragraph boundary.
 function clipGroups(items) {
   if (items.length < 2 || !items.some(o => o.clipBounds?.length) ||
-      items.some(o => o.flowGroup != null || o.structureParagraph != null || o.structureRange != null))
+      items.some(o => o.flowGroup != null || o.structureParagraph != null))
     return [items];
   const groups = new Map();
   let left = -Infinity, bottom = -Infinity, right = Infinity, top = Infinity;
@@ -64,6 +66,65 @@ function savedParagraph(src) {
     breaks.every((n) => Number.isInteger(n) && n >= 0 && text[n] === "\n") &&
     new Set(breaks).size === breaks.length;
   return { text, softBreaks: valid ? [...breaks] : [] };
+}
+
+// A marked-content range can cover an entire chart or unruled table. A
+// visual column may then skip several cells on every line of the PDF stream.
+// Preserve intervening text in its original reading position by exposing
+// contiguous selections. Never split a single text show or a saved paragraph.
+function splitInterleavedRange(candidate, byIndex, order, h, barriers) {
+  if (candidate.sources.length < 2) return [candidate];
+  const items = candidate.sources.map(s => byIndex.get(s.index));
+  if (items[0].structureRange == null || items.some(o => o.flowGroup != null ||
+      o.structureRange !== items[0].structureRange || !order.has(o.index))) return [candidate];
+  items.sort((a, b) => order.get(a.index) - order.get(b.index));
+  const successive = (a, b) => order.get(a.index) + 1 === order.get(b.index);
+  if (items.every((o, i) => !i || successive(items[i - 1], o))) return [candidate];
+  const runs = [[items[0]]];
+  for (let i = 1; i < items.length; i++) {
+    const a = items[i - 1], b = items[i];
+    const size = Math.max(a.size, b.size);
+    const separateNumbers = Math.abs(a.matrix[5] - b.matrix[5]) < size * 0.25 &&
+      b.bounds[0] - a.bounds[2] > size && numericLabel.test(a.text.trim()) && numericLabel.test(b.text.trim());
+    if (!successive(a, b) || separateNumbers) runs.push([]);
+    runs.at(-1).push(b);
+  }
+  return runs.flatMap(run => paragraphCandidates(run, h, barriers));
+}
+
+// Independent map labels can look like consecutive lines, yet be painted
+// thousands of text shows apart. If merging them would move an earlier label
+// across unrelated ink, keep the runs on either side independently editable.
+// Native save still checks the actual replacement ink and all graphic objects.
+function splitCrossingLabels(candidate, byIndex, indexForText, h, barriers) {
+  if (candidate.sources.length < 2) return [candidate];
+  const items = candidate.sources.map(s => byIndex.get(s.index)).sort((a, b) => a.index - b.index);
+  const last = items.at(-1).index;
+  if (last - items[0].index < items.length ||
+      items.some(o => o.flowGroup != null || o.structureParagraph != null || o.structureRange != null))
+    return [candidate];
+  const selected = new Set(items.map(o => o.index));
+  const index = indexForText();
+  const cuts = new Set();
+  for (const o of items) {
+    if (o.index >= last - 1) break;
+    for (const other of index.search(topBounds(o, h), .1)) {
+      if (o.index < other.index && other.index < last && !selected.has(other.index))
+        cuts.add(other.index);
+    }
+  }
+  if (!cuts.size) return [candidate];
+  const stops = [...cuts].sort((a,b) => a-b);
+  const runs = [[]];
+  let cursor = 0;
+  for (const o of items) {
+    if (stops[cursor] < o.index) {
+      runs.push([]);
+      while (stops[cursor] < o.index) cursor++;
+    }
+    runs.at(-1).push(o);
+  }
+  return runs.flatMap(run => paragraphCandidates(run, h, barriers));
 }
 
 export function pageCandidates(objects, w, h, regions = [], tables = []) {
@@ -197,7 +258,8 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
   // Keep those saved groups out of both ownership and grid evidence.
   // A caption that wraps into a cell must not disqualify its real contents.
   const textObjects = objects.filter(o=>o.type==='text'&&o.text?.trim()&&!crossCell.has(o.flowGroup));
-  const textIndex = allCells.length ? new PageSpatialIndex(textObjects,o=>topBounds(o,h)) : null;
+  let textIndex;
+  const indexForText = () => textIndex ??= new PageSpatialIndex(textObjects, o => topBounds(o,h));
   // A detector rectangle is not proof of a cell. Multiple separated columns
   // on several baselines are an unsafe grid: expose the original row elements.
   const unsafe = new Set();
@@ -213,7 +275,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     if (touched.length > 1) for (const c of touched) unsafe.add(c.id);
   }
   for (const cell of allCells) {
-    const overlapping = textIndex.search(cell.bounds);
+    const overlapping = indexForText().search(cell.bounds);
     // Match the centre-based ownership test below, including punctuation
     // inside the one-point inset used only for row and grid evidence.
     const owners = overlapping.filter(o => {
@@ -340,8 +402,18 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     groups.get(key).push(o);
   }
   const barriers = objects.filter((o) => o.type === "path");
+  let markedOrder;
   let candidates = [...groups.values()].flatMap(clipGroups).flatMap((g) => {
     const cs = paragraphCandidates(g, h, barriers);
+    if (g[0].structureRange != null && g[0].flowGroup == null) {
+      if (!markedOrder) {
+        markedOrder = new Map();
+        for (const o of objects) {
+          if (o.type === "text" && o.text?.trim()) markedOrder.set(o.index, markedOrder.size);
+        }
+      }
+      return cs.flatMap(c => splitInterleavedRange(c, objectByIndex, markedOrder, h, barriers));
+    }
     if (!cs.length || cs.some(c => !sameReadingDirection(c, cs[0]))) return cs;
     // A tag can survive editing even when its physical lines have rewrapped.
     // Verified saved text and source order take precedence over X/Y sorting:
@@ -369,6 +441,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     }
     return cs;
   });
+  candidates = candidates.flatMap(c => splitCrossingLabels(c, objectByIndex, indexForText, h, barriers));
   // Native deletion now preserves advances inside shared BT groups; never merge columns by BT identity.
   candidates = candidates.map((c, i) => {
     const cs = [c];
@@ -376,7 +449,6 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     // Geometry supplies physical wraps; only persisted logical metadata proves
     // which newlines were soft before saving. Legacy files stay conservative.
     if (Array.isArray(c.savedSoftBreaks)) m.softBreaks = [...c.savedSoftBreaks];
-    const selectedIndices = new Set(m.sources.map((s) => s.index));
     const src = m.sources
       .map((s) => objectByIndex.get(s.index))
       .filter(Boolean);
@@ -412,10 +484,12 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     const originX = Math.min(...src.map((o) => o.matrix[4]));
     const right = Math.max(...src.map((o) => paragraphRight.get(o.paragraphLane) ?? o.bounds[2]));
     m.frame.x = Math.max(0, originX);
-    m.frame.width = Math.min(
+    // A diagram's dot or tick can be smaller than one point. Maintain the
+    // source anchor and font size while meeting the editor's frame minimum.
+    m.frame.width = Math.max(1, Math.min(
       w - m.frame.x,
       Math.max(m.size * 2, right - m.frame.x),
-    );
+    ));
     // Story uses a line box, while PDF bounds describe ink only.
     m.frame.y = Math.max(0, h - firstBase - m.size * (m.lineHeight / 2 + 0.3));
     m.frame.height = Math.max(
@@ -426,15 +500,26 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     // small amount of measured free space for single-line corrections so a
     // wider letter doesn't wrap a whole word. Do this only when inferring the
     // initial frame; keep table widths and any subsequent user sizing exact.
+    const numeric = src.length === 1 && numericLabel.test(m.text.trim());
     if (
       bases.length === 1 && !m.rotation && !m.writingMode?.startsWith("vertical") &&
-      m.align === "left" && !m.text.includes("\n") && /\p{L}/u.test(m.text) &&
+      m.align === "left" && !m.text.includes("\n") && (numeric || /\p{L}/u.test(m.text)) &&
       right <= Math.max(...src.map(o => o.bounds[2])) + 0.1 &&
-      !src.some(o => o.clipBounds?.length || o.cell || o.flowGroup != null ||
+      !src.some(o => (!numeric && o.clipBounds?.length) || o.cell || o.flowGroup != null ||
         o.structureOwner != null || o.structureParagraph != null)
     ) {
       const edge = m.frame.x + m.frame.width;
-      let limit = Math.min(w - 2, edge + Math.min(m.size, m.frame.width * 0.12));
+      // Tabular digits can share an advance but have different right bearings.
+      // A final 1 changed to 0 should fit the same slot, even in a clipped
+      // table. Keep the inferred margin inside every known source clip.
+      const room = Math.min(m.size * (numeric ? 0.3 : 1), m.frame.width * 0.12);
+      let limit = Math.min(w - 2, edge + room);
+      if (numeric) {
+        for (const clip of src[0].clipBounds || []) {
+          if (!clip || clip[0] > m.frame.x || !Number.isFinite(clip[2])) { limit = edge; break; }
+          limit = Math.min(limit, clip[2]);
+        }
+      }
       if (limit > edge) {
         lineObstacles ||= new PageSpatialIndex(objects, o => topBounds(o, h));
         const strip = [edge - 0.1, m.frame.y, limit + 2, m.frame.y + m.frame.height];
@@ -482,11 +567,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     if (m.writingMode?.startsWith("vertical") || m.rotation) {
       m.frame = {
         ...c.frame,
-        width: Math.max(m.size * 2, c.frame.width),
-        height: Math.max(m.size * 2, c.frame.height),
+        width: Math.max(1, m.size * 2, c.frame.width),
+        height: Math.max(1, m.size * 2, c.frame.height),
       };
     }
     sourceStyles(m, src);
+    if (m.rotation % 90 && !m.originalLayout?.glyphs?.length)
+      m.directionSupported = false;
     if (src[0].verticalColumn && m.originalLayout) {
       const gs = m.originalLayout.glyphs;
       for (let i = 1; i + 1 < gs.length; i++) {
@@ -509,12 +596,23 @@ export function pageCandidates(objects, w, h, regions = [], tables = []) {
     return { id: "page-paragraph-" + i, model: m, original, reason };
   });
   for (const cell of cellList) {
-    const src = [...(cellObjects.get(cell.id) || [])].sort(
+    const occupants = [...(cellObjects.get(cell.id) || [])].sort(
       (a, b) => a.index - b.index,
     );
+    // A spreadsheet can leave a separate blank text show in the original
+    // cell after a paragraph edit. It must not invalidate the saved reading
+    // order or become part of the next edit. Require exact ownership of all
+    // nonblank text and a complete match against the stored paragraph.
+    const group = occupants.find(o => o.text?.trim())?.flowGroup;
+    let src = occupants;
+    if (group != null && occupants.some(o => o.flowGroup !== group) &&
+        occupants.every(o => o.flowGroup === group || /^\s+$/u.test(o.text))) {
+      const owned = occupants.filter(o => o.flowGroup === group);
+      if (savedParagraph(owned)) src = owned;
+    }
     if (
       src.length === 0 &&
-      textIndex.search(cell.bounds, 1).some(
+      indexForText().search(cell.bounds, 1).some(
         (o) => o.type === "text" && intersects(topBounds(o, h), cell.bounds, 1),
       )
     )
@@ -613,9 +711,10 @@ export function flowConflicts(
 ) {
   const ids = new Set(model.sources.map((s) => s.index)),
     conflicts = rubyConflicts(model, objects, glyphs);
+  const inkBox = (g) => [g.x, g.y + g.h * 0.13, g.x + g.w, g.y + g.h * 0.87];
   const ink = (glyphs || [])
     .filter((g) => g.w > 0.05)
-    .map((g) => [g.x, g.y + g.h * 0.13, g.x + g.w, g.y + g.h * 0.87])
+    .map(inkBox)
     .sort((a, b) => a[1] - b[1]);
   const bucketHeight = 24,
     buckets = new Map();
@@ -628,14 +727,27 @@ export function flowConflicts(
       if (!buckets.has(y)) buckets.set(y, []);
       buckets.get(y).push(g);
     }
-  const touches = (box) => {
+  // Chart grid lines and underlines often intersect the source text. Compare
+  // each hit, not the paragraph bounds, so new crossings are still reported.
+  const sourceInk = model.originalLayout?.glyphs?.filter(
+    (g) => g.w > 0.05 && g.h > 0.05,
+  );
+  let priorInk;
+  const key = (box) => box.map((v) => Math.round(v * 1000)).join(",");
+  const retained = (g) => {
+    if (!sourceInk?.length) return false;
+    priorInk ??= new Set(sourceInk.filter((s) => !s.synthetic).map((s) => key(inkBox(s))));
+    return priorInk.has(key(g));
+  };
+  const touches = (box, ignoreRetained = false) => {
     if (!glyphs) return intersects(frameBounds(model.frame), box, 1);
     for (
       let y = Math.floor(box[1] / bucketHeight);
       y <= Math.floor(box[3] / bucketHeight);
       y++
     )
-      if ((buckets.get(y) || []).some((g) => intersects(g, box, 0.65)))
+      if ((buckets.get(y) || []).some((g) =>
+        intersects(g, box, 0.65) && (!ignoreRetained || !retained(g))))
         return true;
     return false;
   };
@@ -659,7 +771,7 @@ export function flowConflicts(
         g.x + g.w,
         g.y + g.h * 0.87,
       ]) || [frameBounds(e.model.frame)];
-      const b = boxes.find(touches);
+      const b = boxes.find((box) => touches(box));
       if (b)
         conflicts.push({
           kind: "text",
@@ -668,9 +780,6 @@ export function flowConflicts(
         });
     }
   }
-  const sourceInk = model.originalLayout?.glyphs?.filter(
-    (g) => g.w > 0.05 && g.h > 0.05,
-  );
   const firstSource = Math.min(...ids),
     lastSource = Math.max(...ids);
   const originalInkBox = sourceInk?.length
@@ -744,7 +853,11 @@ export function flowConflicts(
     if (
       o.type === "path" &&
       Math.min(box[2] - box[0], box[3] - box[1]) < 3 &&
-      touches([box[0] - 0.5, box[1] - 0.5, box[2] + 0.5, box[3] + 0.5])
+      touches(
+        [box[0] - 0.5, box[1] - 0.5, box[2] + 0.5, box[3] + 0.5],
+        ids.size > 0 && Number.isInteger(o.index) &&
+          (o.index < firstSource || o.index > lastSource),
+      )
     )
       conflicts.push({
         kind: "rule",

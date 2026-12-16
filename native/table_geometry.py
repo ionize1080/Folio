@@ -1,5 +1,30 @@
 """Ruled table geometry; merged cells keep their original rectangle and borders."""
 
+def _table_paths(page):
+    """Retain the path bounds and all primitives used as potential cell edges.
+
+    The ruled and segmented line detectors only read points of straight
+    segments, rectangles and quads. A plot can have millions of Bézier
+    control points. Keep these as raw tuples, including the original first
+    and last command so a closed curve never gains an artificial edge.
+    """
+    import fitz
+    paths=page.get_cdrawings()
+    for path in paths:
+        path['rect']=fitz.Rect(path['rect'])
+        for name in ('closePath','color','fill','width','dashes'):
+            path.setdefault(name,None)
+        items=path['items']
+        for i,item in enumerate(items):
+            if item[0]=='l':
+                items[i]=('l',fitz.Point(item[1]),fitz.Point(item[2]))
+            elif item[0]=='re':
+                items[i]=('re',fitz.Rect(item[1]).normalize(),item[2])
+            elif item[0]=='qu':
+                items[i]=('qu',fitz.Quad(item[1]))
+    return paths
+
+
 def _text_boxes(page):
     """Index a table detector's own TextPage for repeated rectangle queries.
 
@@ -65,7 +90,7 @@ def inspect_tables(data, number):
     import fitz
     with fitz.open(stream=data,filetype='pdf') as doc:
         page=doc[number-1];page.set_rotation(0);result=[]
-        drawings=page.get_drawings()
+        drawings=_table_paths(page)
         # Office exporters paint separate background rectangles behind each
         # wrapped text line and each cell's padding. Treating those fills as
         # rules splits one cell into tiny empty cells and isolates continuation

@@ -8,7 +8,7 @@ import base64
 import re
 import unicodedata
 
-from ligatures import LIGATURES, cluster
+from ligatures import LIGATURES, cluster, variation_selector
 
 
 def project_show(op, args, encoding, decoded, logical):
@@ -65,7 +65,7 @@ def project_show(op, args, encoding, decoded, logical):
 def source_projection(m):
     old = m.get('originalLayout')
     text = m['text']
-    if not old or not re.search('[\x80-\x9f\xad]', text):
+    if not old or not re.search('[\x80-\x9f\xad\ufe00-\ufe0f\U000e0100-\U000e01ef]', text):
         return None
     from original_layout import _edit_mapping
     from font_match import load_font
@@ -92,9 +92,11 @@ def source_projection(m):
         while ri < len(runs) and runs[ri]['end'] <= pos:
             ri += 1
         run = runs[ri] if ri < len(runs) and runs[ri]['start'] <= pos else m
-        key = run.get('latinFontKey', m.get('latinFontKey')) or run.get('fontKey') or m.get('fontKey')
+        script = 'latinFontKey' if ord(c)<0x300 else 'cjkFontKey'
+        key = run.get(script, m.get(script)) or run.get('fontKey') or m.get('fontKey')
         if (j is not None and key and inherited[j].get('fontKey') == key and
-                not inherited[j].get('synthetic') and c in ('\xad', 'f', 's')):
+                not inherited[j].get('synthetic') and (c in ('\xad', 'f', 's') or
+                (i+1<len(text) and variation_selector(text[i+1])))):
             if key not in fonts:
                 fonts[key] = load_font(key)
             font = fonts[key]
@@ -108,22 +110,23 @@ def source_projection(m):
                     scalar = '-'
             elif font and c != '\xad':
                 paint, logical, size = cluster(inherited, j, font['coverage'])
-                if (size > 1 and 128 <= ord(logical[-1]) < 160 and
+                units = len(logical.encode('utf-16-le'))//2
+                if (size > 1 and (128 <= ord(logical[-1]) < 160 or variation_selector(logical[-1])) and
                         text[i:i+size] == logical and mapping[i:i+size] == list(range(j, j+size)) and
-                        run.get('end', 2**31) >= pos+size and
-                        (run is not m or ri == len(runs) or runs[ri]['start'] >= pos+size) and
+                        run.get('end', 2**31) >= pos+units and
+                        (run is not m or ri == len(runs) or runs[ri]['start'] >= pos+units) and
                         not (run.get('cjkFontKey') or m.get('cjkFontKey'))):
                     count, scalar = size, paint
         logical = text[i:i+count]
         changed |= logical != scalar
         tokens.append((scalar, logical))
         size = 2 if ord(scalar) > 0xffff else 1
-        if count > 1:
-            offsets.extend([offsets[-1]] * (count-1))
+        units = len(logical.encode('utf-16-le'))//2 if count > 1 else size
+        offsets.extend([offsets[-1]] * (units-size))
         for k in range(size):
             offsets.append(offsets[-1]+1)
-            inverse.append(inverse[-1] + count)
-        pos += count if count > 1 else size
+            inverse.append(pos + (units if k==size-1 else k+1))
+        pos += units
         i += count
     if not changed:
         return None

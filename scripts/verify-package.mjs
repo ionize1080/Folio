@@ -287,6 +287,8 @@ for (const f of [
   "type3_paths.py",
   "fit_ink.py",
   "symbolic_text.py",
+  "cid_variants.py",
+  "shaped_cmaps.py",
   "bookmark_sources.py",
   "source_clusters.py",
   "ocr_raster.py",

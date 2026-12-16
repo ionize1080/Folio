@@ -204,7 +204,7 @@ def layout(model):
     from original_layout import render as anchored_layout
     anchored=anchored_layout(m)
     if anchored:return anchored
-    if m.get('originalLayout') and re.search('[\x80-\x9f\xad]',text):
+    if m.get('originalLayout') and re.search('[\x80-\x9f\xad\ufe00-\ufe0f\U000e0100-\U000e01ef]',text):
         from source_clusters import source_projection, restore_projection
         projected=source_projection(m)
         if projected:
@@ -246,6 +246,8 @@ def layout(model):
     writer.end_page(); writer.close()
     from generated_cmaps import repair
     blob=repair(buf.getvalue())
+    from shaped_cmaps import repair_story_ligatures
+    blob=repair_story_ligatures(blob,text)
     if m.get('allowOverflow'):
         # These are Story's own layout-frame clips, never inherited PDF clips.
         # A long word or an unusual side bearing can extend past its advance.
@@ -305,20 +307,24 @@ def map_glyphs(page, text):
     import fitz
     offsets = [0]
     for c in text: offsets.append(offsets[-1]+len(c.encode('utf-16-le'))//2)
+    def same_drawn_char(source, drawn):
+        # A discretionary hyphen can either vanish at a wrap or paint '-'.
+        # Do not consume it as a skipped control when its glyph is present.
+        return source == drawn or (source == '\xad' and drawn == '-')
     cursor = 0; out = []; ok = True; line_id = 0
     for block in page.get_text('rawdict',clip=fitz.INFINITE_RECT())['blocks']:
         for line in block.get('lines', []):
             for span in line['spans']:
                 for c in span['chars']:
                     ch = c['c']; normalized = unicodedata.normalize('NFKC', ch)
-                    if cursor < len(text) and ch != text[cursor]:
-                        while cursor < len(text) and text[cursor] in ' \t\n\r\u200b\ufeff\u00ad' and text[cursor] != ch:
+                    if cursor < len(text) and not same_drawn_char(text[cursor], ch):
+                        while cursor < len(text) and text[cursor] in ' \t\n\r\u200b\ufeff\u00ad' and not same_drawn_char(text[cursor], ch):
                             cursor += 1
                     count = 1
                     if cursor >= len(text):
                         if not ch.isspace(): ok = False
                         continue
-                    if ch != text[cursor]:
+                    if not same_drawn_char(text[cursor], ch):
                         decomposed=unicodedata.normalize('NFD',ch)
                         if normalized and text.startswith(normalized, cursor): count = len(normalized)
                         elif decomposed and text.startswith(decomposed,cursor):count=len(decomposed)
@@ -361,12 +367,12 @@ def map_glyphs(page, text):
     for span in page.get_texttrace():
         for cp,gid,origin,bbox in span['chars']:
             ch=chr(cp)
-            while cursor<len(text) and text[cursor] in ' \t\n\r\u200b\ufeff\u00ad' and text[cursor]!=ch:cursor+=1
+            while cursor<len(text) and text[cursor] in ' \t\n\r\u200b\ufeff\u00ad' and not same_drawn_char(text[cursor],ch):cursor+=1
             if cursor>=len(text):
                 if ch.isspace():continue
                 return out,False
             count=1
-            if ch!=text[cursor]:
+            if not same_drawn_char(text[cursor],ch):
                 normalized=unicodedata.normalize('NFKC',ch);decomposed=unicodedata.normalize('NFD',ch)
                 if normalized and text.startswith(normalized,cursor):count=len(normalized)
                 elif decomposed and text.startswith(decomposed,cursor):count=len(decomposed)

@@ -29,6 +29,12 @@ with patch('fontTools.t1Lib.T1Font',Type1Fixture):
  different,_=restore_type1(b'fixture',{'\x0b':'ff','f':'f'},'Synthetic',pdf_encoding={'/Differences':[11,'/f',102,'/f']})
  assert different!=restored
  assert TTFont(io.BytesIO(restored)).getBestCmap()[0xfb00]=='ff'
+ variants={};alias={'/Differences':[11,'/ff',102,'/f']}
+ for _ in range(2):
+  variant,available=restore_type1(b'fixture',{'\x0b':'f\ufe01','f':'f'},'Variant',
+                                  pdf_encoding=alias,code_gids=variants)
+  assert available=={ord('f')} and variants[11]!=variants[102]
+  variants.clear()
 from ligatures import cluster
 gs=[dict(text=c,originX=10,baseline=40,start=i,end=i+1) for i,c in enumerate('fi\x8d')]
 assert cluster(gs,0,{0xfb01})==('ﬁ','fi\x8d',3)

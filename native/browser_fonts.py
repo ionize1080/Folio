@@ -4,6 +4,39 @@ Chromium FontFace accepts sfnt/WOFF; PDF standard fonts may be raw CFF.
 import io,math,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+BROWSER_READY_VERSION = 2
+
+
+def _normalize_cid(top, *, wrap=False):
+    """Normalize the derived OpenType copy, leaving the source CFF untouched."""
+    if not hasattr(top, 'ROS'):
+        return False
+    changed = False
+    # Some TeX subsets include a redundant identity matrix in a Font DICT.
+    # The top-level transform already maps the outlines to the em. Windows
+    # may reject the face, and PDF viewers can end up drawing blank glyphs
+    # if they take the nested identity for the character-space scale.
+    if list(top.FontMatrix) == [0.001, 0, 0, 0.001, 0, 0]:
+        for fd in getattr(top, 'FDArray', ()):
+            if fd.rawDict.get('FontMatrix') == [1, 0, 0, 1, 0, 0]:
+                del fd.rawDict['FontMatrix']
+                fd.__dict__.pop('FontMatrix', None)
+                changed = True
+    # MuPDF emits OpenType GIDs as the PDF character codes. Keep GID order,
+    # metrics, hinting, subroutines and the FDSelect mapping intact.
+    order = top.charset
+    renamed = {name: ('.notdef' if not gid else 'cid%05d' % gid)
+               for gid, name in enumerate(order)}
+    if wrap or any(name != target for name, target in renamed.items()):
+        top.CharStrings.charStrings = {renamed[name]: value
+                                       for name, value in top.CharStrings.charStrings.items()}
+        top.charset = [renamed[name] for name in order]
+        top.ROS = ('Adobe', 'Identity', 0)
+        top.CIDCount = len(order)
+        changed = True
+    return changed
+
+
 def read_cff(blob):
     from fontTools.cffLib import CFFFontSet,CharsetConverter
     cff=CFFFontSet();cff.decompile(io.BytesIO(blob),None);top=cff.topDictIndex[0]
@@ -33,11 +66,7 @@ def opentype(blob,mapping=None):
             parts=tables(blob)
             if b'CFF ' in parts:
                 cff,top=read_cff(parts[b'CFF '])
-                order=list(top.charset)
-                if hasattr(top,'ROS') and any(name!=('.notdef' if gid==0 else 'cid%05d'%gid) for gid,name in enumerate(order)):
-                    renamed={name:('.notdef' if gid==0 else 'cid%05d'%gid) for gid,name in enumerate(order)}
-                    top.CharStrings.charStrings={renamed[name]:value for name,value in top.CharStrings.charStrings.items()}
-                    top.charset=[renamed[name] for name in order];top.ROS=('Adobe','Identity',0);top.CIDCount=len(order)
+                if _normalize_cid(top):
                     from types import SimpleNamespace
                     out=io.BytesIO();cff.compile(out,SimpleNamespace(recalcBBoxes=False,getGlyphOrder=lambda:top.charset))
                     parts[b'CFF ']=out.getvalue();blob=build(blob[:4],parts)
@@ -50,16 +79,9 @@ def opentype(blob,mapping=None):
     from fontTools.fontBuilder import FontBuilder
     from fontTools.ttLib import newTable
     from fontTools.pens.boundsPen import BoundsPen
-    cff,top=read_cff(blob);order=list(top.charset)
-    if hasattr(top,'ROS'):
-        # MuPDF's PDF writer emits the OpenType GID as the character code.
-        # A nonidentity CID charset would make PDF readers paint a different
-        # outline. Canonicalize only CID names; retain GID order, programs,
-        # FDSelect/FDArray, hinting and subroutines byte-for-byte in meaning.
-        renamed={name:('.notdef' if gid==0 else 'cid%05d'%gid) for gid,name in enumerate(order)}
-        top.CharStrings.charStrings={renamed[name]:value for name,value in top.CharStrings.charStrings.items()}
-        top.charset=[renamed[name] for name in order];order=list(top.charset)
-        top.ROS=('Adobe','Identity',0);top.CIDCount=len(order)
+    cff,top=read_cff(blob)
+    _normalize_cid(top, wrap=True)
+    order=list(top.charset)
     face=fitz.Font(fontbuffer=blob);cmap={}
     source=mapping if mapping is not None else {cp:face.has_glyph(cp) for cp in face.valid_codepoints()}
     for cp,gid in source.items():

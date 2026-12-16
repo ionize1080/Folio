@@ -26,6 +26,37 @@ def visible_bounds(page):
     crop=max(l,x),max(b,y),min(r,u),min(t,v)
     return crop if crop[0]<crop[2] and crop[1]<crop[3] else (l,b,r,t)
 
+def visible_owned_groups(mapped, descriptions, crop):
+    """Keep a partly cropped saved paragraph a single text selection.
+
+    A source text show may extend across the CropBox. After saving its
+    replacement as individual glyphs, hiding the off-page members from the
+    flow model would leave stale text behind on the next edit. Require an
+    exact, complete generated scope with some visible ink. Generic off-page
+    objects, wholly hidden paragraphs and incomplete roles stay protected.
+    """
+    if not mapped or len(mapped)!=len(descriptions):return set()
+    groups={}
+    for entry,desc in zip(mapped,descriptions):
+        scope=entry.get('flowScope')
+        if scope is not None and scope['at']==desc.get('flowGroup'):
+            groups.setdefault(scope['at'],[]).append((entry,desc))
+    keep=set()
+    left,bottom,right,top=crop
+    for group,items in groups.items():
+        first=items[0][0]
+        text=first.get('flowText','')
+        if not text or len(items)!=first['flowScope']['count']:continue
+        if any(not d.get('flowEditable') or d.get('flowText')!=text or
+               e.get('flowScope')!=first['flowScope'] for e,d in items):continue
+        if not any(d.get('text','').strip() and
+                   min(x1,right)>max(x0,left) and min(y1,top)>max(y0,bottom)
+                   for _,d in items for x0,y0,x1,y1 in [d['bounds']]):continue
+        logical=''.join(d.get('text','') for _,d in items)
+        if logical.split() and ''.join(logical.split())==''.join(text.split()):
+            keep.add(group)
+    return keep
+
 def map_objects(page):
     from clip_contract import clip_states,source_content
     stream=source_content(page.get('/Contents'),page.pdf)
@@ -57,6 +88,10 @@ def map_objects(page):
             from text_semantics import soft_break_offsets
             flow_soft=soft_break_offsets(flow_text,properties.get('/FolioSoftBreaks')) if isinstance(properties,dict) else None
             marks.append({'flowText':flow_text,'flowSoftBreaks':flow_soft,'text':value,'mcid':properties.get('/MCID') if isinstance(properties,dict) else None,'owned':bool(args and args[0]=='/FolioOwnedContent'),'insideOwned':any(m.get('owned') for m in marks),'objects':[],'at':i})
+            if isinstance(properties,dict) and '/Lang' in properties:
+                language=properties['/Lang']
+                if isinstance(language,str):
+                    marks[-1]['language']=language.casefold()
             if args and is_scope(args[0]): marks[-1]['form']=True
             if args and args[0]=='/OC' and len(args)==2 and isinstance(args[1],NameObject):
                 marks[-1]['layer']=args[1]
@@ -78,7 +113,9 @@ def map_objects(page):
                     if mark.get('flowSoftBreaks') is not None:obj.setdefault('flowSoftBreaks',mark['flowSoftBreaks'])
                     if reflowable:obj.setdefault('flowScope',scope)
             if mark['mcid'] is not None:
-                for obj in mark['objects']:obj.setdefault('structureScopes',[]).append({'at':mark['at'],'end':i,'count':len(mark['objects']),'mcid':int(mark['mcid'])})
+                tag={'at':mark['at'],'end':i,'count':len(mark['objects']),'mcid':int(mark['mcid'])}
+                if 'language' in mark:tag['language']=mark['language']
+                for obj in mark['objects']:obj.setdefault('structureScopes',[]).append(tag)
             if isinstance(mark['text'],str):
                 for obj in mark['objects']:obj.setdefault('semanticScopes',[]).append({'at':mark['at'],'end':i,'count':len(mark['objects']),'text':mark['text']})
                 if len(mark['objects'])==1:mark['objects'][0]['actualText']=mark['text']
@@ -176,7 +213,10 @@ def omitted_owned_glyph(entry, description, decoded):
     return bool(scope and scope['at']==entry.get('flowGroup')
             and len(marks)==1 and marks[0]['count']==1
             and scope['at']<marks[0]['at']<entry['at']<marks[0]['end']<scope['end']
-            and isinstance(actual,str) and len(actual)==1 and actual.isprintable()
+            # U+00AD is normally discretionary. In a generated one-glyph
+            # show it can also be an explicitly painted line-end hyphen.
+            and isinstance(actual,str) and len(actual)==1
+            and (actual.isprintable() or actual=='\xad')
             and not actual.isspace() and actual in entry.get('flowText','')
             and (decoded==actual or (actual=='-' and decoded=='\xad'))
             and len(box)==4 and box[2]>box[0] and box[3]>box[1])
@@ -190,6 +230,82 @@ def actual_ligature(entry,description,decoded):
     return bool(actual in LIGATURES and decoded==LIGATURES[actual]
                 and description.get('text')==actual
                 and all(s['count']==1 for s in entry.get('semanticScopes',())))
+
+_LIGATURE_TEXT=str.maketrans(dict(zip('ﬀﬁﬂﬃﬄﬅﬆ',('ff','fi','fl','ffi','ffl','st','st'))))
+_MIRRORED_PUNCTUATION=str.maketrans('()[]{}<>«»‹›“”‘’',')(][}{><»«›‹”“’‘')
+
+def restore_ltr_run(entry,description,decoded):
+    """Verify a left-to-right text show in a right-to-left document.
+
+    PDFium may reorder Latin words or mirror parentheses according to the
+    catalog direction. Only accept a single horizontal baseline where the
+    glyph positions independently reproduce every decoded character. Keep
+    the original PDFium signature for conflict detection.
+    """
+    if not decoded or not isinstance(decoded,str) or entry.get('actualText') not in (None,decoded):
+        return
+    text=description.get('text') or ''
+    glyphs=description.get('glyphs')
+    if not glyphs or not text or decoded==text:
+        return
+    import unicodedata
+    if any(unicodedata.bidirectional(c) in ('R','AL','AN','RLE','RLO','RLI','LRI','FSI','PDI','PDF')
+           for c in decoded):
+        return
+    m=description.get('matrix')
+    if not m or m[0]<=0 or abs(m[1])>.001 or abs(m[2])>.001:
+        return
+    base=glyphs[0]['baseline']
+    if any(abs(g['baseline']-base)>.1 for g in glyphs):
+        return
+    expected=decoded.translate(_LIGATURE_TEXT)
+    if not expected.strip(' ') or text==expected:
+        return
+    # An in-place correction marks one complete TJ with the exact logical
+    # text. PDFium reports the same origin for every character of ActualText.
+    # The source encoding, paragraph and replacement must all agree, and the
+    # extraction must account for every character. Never use the synthetic
+    # distribution of boxes as the next edit's original anchors.
+    scopes=entry.get('semanticScopes',())
+    if (decoded==entry.get('actualText')==entry.get('flowText') and len(scopes)==1
+            and scopes[0].get('count')==1 and scopes[0].get('at')==entry.get('flowGroup')
+            and entry.get('flowGroup') is not None and len(glyphs)>1
+            and all(abs(g['originX']-glyphs[0]['originX'])<.001 for g in glyphs)
+            and sorted(text.strip(' '))==sorted(expected.strip(' '))):
+        description['text']=decoded
+        description.pop('glyphs',None)
+        return
+    ordered=sorted(glyphs,key=lambda g:g['originX'])
+    if len(ordered)>len(expected):
+        first=0
+        while first<len(ordered)-len(expected) and ordered[first]['text']==' ':
+            first+=1
+        ordered=ordered[first:]
+        while len(ordered)>len(expected) and ordered[-1]['text']==' ':
+            ordered.pop()
+    if len(ordered)!=len(expected):
+        return
+    for g,ch in zip(ordered,expected):
+        if g['text']!=ch and g['text']!=ch.translate(_MIRRORED_PUNCTUATION):
+            return
+    description['text']=expected
+    description['glyphs']=[{**g,'text':ch} for g,ch in zip(ordered,expected)]
+
+def discretionary_end(entry,description,source):
+    """Verify a PDFium line-end marker against the original decoded scalar.
+
+    Some runs contain presentation ligatures before a painted soft hyphen.
+    PDFium expands those into separate characters and offsets. Compare those
+    specific expansions without normalizing unrelated text or changing offsets.
+    """
+    if not isinstance(source,str) or not source.endswith('\xad'):
+        return False
+    text=description.get('text') or ''
+    glyphs=description.get('glyphs')
+    if (not text.endswith('-') or not glyphs or glyphs[-1]['text']!='-' or
+            entry.get('actualText') not in (None,source)):
+        return False
+    return text[:-1]==source[:-1] or text[:-1]==source[:-1].translate(_LIGATURE_TEXT)
 
 def align_text_objects(page,stream,mapped,descriptions,decoded=None):
     """Recover text ownership only when non-path order AND decoded text agree.
@@ -232,6 +348,10 @@ def align_text_objects(page,stream,mapped,descriptions,decoded=None):
 def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache=None):
     try:
         stream,mapped=parsed if parsed is not None else map_objects(page)
+        doc=getattr(page,'pdf',None) or getattr(getattr(page,'indirect_reference',None),'pdf',None)
+        prefs=getattr(doc,'root_object',{}).get('/ViewerPreferences')
+        if hasattr(prefs,'get_object'):prefs=prefs.get_object()
+        rtl=isinstance(prefs,dict) and prefs.get('/Direction')=='/R2L'
         from text_advance import advances
         aligned=len(mapped)==len(descriptions) and all(a['type']==b['type'] for a,b in zip(mapped,descriptions))
         if not artwork_only:
@@ -271,6 +391,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 if a.get('complexGraphics'):
                     b['editable']=False;b['flowEditable']=False;b['reason']='此文字含透明度、混合或传递函数，保留原绘制状态';continue
                 source_text=decoded.get(a['at'])
+                if rtl:
+                    restore_ltr_run(a,b,source_text)
                 if omitted_microtext(a,b,source_text):
                     b['text']=source_text
                     b.pop('glyphs',None)
@@ -285,11 +407,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                         and b.get('text') == '-' and len(b.get('glyphs',[])) == 1
                         and b['glyphs'][0]['text'] == '-'):
                     b['text']=b['glyphs'][0]['text']='\xad'
-                if (isinstance(source_text,str) and source_text.endswith('\xad')
-                        and b.get('text') == source_text[:-1] + '-'
-                        and a.get('actualText') in (None, source_text) and b.get('glyphs')
-                        and b['glyphs'][-1]['text'] == '-'):
-                    b['text']=source_text
+                if discretionary_end(a,b,source_text):
+                    b['text']=b['text'][:-1]+'\xad'
                     b['glyphs'][-1]['text']='\xad'
                 # PDFium's object extraction can attach a generated separator
                 # between distant calls to the preceding object. It has no
@@ -477,7 +596,12 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         intern(p['/Resources'])
         resources_clone=p['/Resources'].clone(writer)
         writer._id_translated.pop(id(source),None)
-        x=DecodedStreamObject();x.set_data(p.get_contents().get_data())
+        # A Form inherits the caller's text state, even across ET/BT. Our
+        # layout already contains all spacing, rise and scale in page space.
+        # Establish the same initial values as on the standalone preview page
+        # inside the Form, leaving the caller's subsequent text untouched.
+        reset=b'BT 0 Tc 0 Tw 100 Tz 0 TL 0 Tr 0 Ts ET\n' if align_top else b''
+        x=DecodedStreamObject();x.set_data(reset+p.get_contents().get_data())
         x.update({NameObject('/Type'):NameObject('/XObject'),NameObject('/Subtype'):NameObject('/Form'),
           NameObject('/BBox'):ArrayObject([FloatObject(x) for x in page.mediabox]),
           NameObject('/Resources'):resources_clone})
@@ -660,7 +784,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     else:owned_scope=None
                     if not structured and not owned_scope:
                         from text_advance import shared_line_site
-                        split_site=shared_line_site(original_stream,[mapped[s['index']] for s in sources])
+                        split_site=shared_line_site(original_stream,[mapped[s['index']] for s in sources],page_cache)
                         if split_site:position=split_site[0]
                     clips=owned_scope['clips'] if owned_scope else [clip for source in sources for clip in desc[source['index']].get('clipBounds',[])]
                     crossed=list(crossed_paints(mapped,desc,indices,deleted_indices,position,page_cache))

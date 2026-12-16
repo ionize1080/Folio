@@ -48,7 +48,7 @@ def share_widths(page):
                 widths[key]=w
 
 
-def paragraph_hints(original, page):
+def paragraph_hints(original, page, direct=None):
     """Copy only MCID -> P/heading evidence, never the page-tree backrefs."""
     tree=original.Root.get('/StructTreeRoot',{})
     if not isinstance(tree,(dict,pikepdf.Dictionary)):return []
@@ -75,15 +75,32 @@ def paragraph_hints(original, page):
         owner=block_owner(element,role_map,pikepdf.Dictionary)
         if owner is None or owner.objgen==(0,0):continue
         identity=owner.objgen
+        if direct is not None and element.objgen==identity:
+            direct.append(mcid)
         if identity not in groups:groups[identity]=len(groups)
         result.append([mcid,groups[identity]])
     return result
+
+
+def copy_reading_direction(original, selected):
+    """Keep the PDFium text-object order identical in single-page copies.
+
+    ISO 32000-2 12.2 permits an R2L reading direction. PDFium uses it even
+    when extracting Latin runs and separating adjacent numbers. Copy only
+    this name, never print settings or unrelated references to other pages.
+    """
+    prefs = original.Root.get('/ViewerPreferences')
+    if isinstance(prefs, pikepdf.Dictionary):
+        direction = prefs.get('/Direction')
+        if isinstance(direction, pikepdf.Name) and str(direction) in ('/L2R', '/R2L'):
+            selected.Root.ViewerPreferences = pikepdf.Dictionary(Direction=pikepdf.Name(str(direction)))
 
 
 def focused_page(original, number):
     """Materialize only this page while the caller owns the source document."""
     with pikepdf.Pdf.new() as selected:
         selected.add_pages_from(original, [number-1])
+        copy_reading_direction(original, selected)
         try:
             share_widths(selected.pages[0])
         except (AttributeError,ValueError,TypeError,pikepdf.PdfError):
@@ -94,8 +111,10 @@ def focused_page(original, number):
         if '/StructTreeRoot' in original.Root:
             selected.Root.StructTreeRoot = pikepdf.Dictionary(
                 Type=pikepdf.Name.StructTreeRoot, K=pikepdf.Array())
-            hints=paragraph_hints(original,original.pages[number-1])
+            direct=[]
+            hints=paragraph_hints(original,original.pages[number-1],direct)
             selected.pages[0].obj.FolioInspectionParagraphs=pikepdf.Array(hints)
+            if direct:selected.pages[0].obj.FolioInspectionDirect=pikepdf.Array(direct)
         # Optional-content visibility and color intent can influence native
         # extraction. These catalog entries do not need the full page tree.
         for name in ('/OCProperties', '/OutputIntents', '/MarkInfo', '/Extensions'):

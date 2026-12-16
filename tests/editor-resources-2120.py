@@ -1,8 +1,10 @@
 """Dense edit layers, shared CID data, CFF geometry and table hit tests."""
 import base64
 import io
+import json
 from pathlib import Path
 import random
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -60,6 +62,70 @@ def raw_cff():
     return tables(out.getvalue())[b'CFF ']
 
 
+def cid_wrapper(matrix):
+    from fontTools.cffLib import FDArrayIndex,FDSelect,FontDict
+    font=TTFont(io.BytesIO(opentype(raw_cff(),{65:1,66:2,32:3})),recalcTimestamp=False)
+    top=font['CFF '].cff.topDictIndex[0]
+    order=font.getGlyphOrder()
+    names={s:('.notdef' if i==0 else 'cid%05d'%i) for i,s in enumerate(order)}
+    top.CharStrings.charStrings={names[s]:idx for s,idx in top.CharStrings.charStrings.items()}
+    top.charset=[names[s] for s in order]
+    top.ROS=('Adobe','Identity',0)
+    top.CIDCount=len(order)
+    top.FDArray=FDArrayIndex()
+    fd=FontDict()
+    fd.Private=top.Private
+    fd.FontMatrix=matrix
+    top.FDArray.append(fd)
+    del top.Private
+    top.FDSelect=FDSelect(format=3)
+    top.FDSelect.gidArray=[0]*len(order)
+    # Arm the CFF compiler with the CID names without renaming the sfnt cmap.
+    from types import SimpleNamespace
+    out=io.BytesIO()
+    font['CFF '].cff.compile(out,SimpleNamespace(recalcBBoxes=False,getGlyphOrder=lambda:top.charset))
+    from font_sfnt import build
+    original=opentype(raw_cff(),{65:1,66:2,32:3})
+    parts=tables(original)
+    parts[b'CFF ']=out.getvalue()
+    return build(original[:4],parts)
+
+
+def ligature_fragment():
+    """One Identity-H glyph that is reachable only through an OpenType ligature."""
+    from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
+    from fontTools.pens.ttGlyphPen import TTGlyphPen
+    glyphs={}
+    for i,name in enumerate(['.notdef','virama','ya','joined']):
+        pen=TTGlyphPen(None)
+        if i:
+            pen.moveTo((30,0))
+            pen.lineTo((380,0))
+            pen.lineTo((380,160*i))
+            pen.closePath()
+        glyphs[name]=pen.glyph()
+    f=FontBuilder(1000,isTTF=True)
+    f.setupGlyphOrder(list(glyphs))
+    f.setupCharacterMap({0x9cd:'virama',0x9af:'ya'})
+    f.setupGlyf(glyphs)
+    f.setupHorizontalMetrics({name:(500,30) for name in glyphs})
+    f.setupHorizontalHeader(ascent=800,descent=-200)
+    f.setupOS2(sTypoAscender=800,sTypoDescender=-200,usWinAscent=800,usWinDescent=200)
+    f.setupNameTable({'familyName':'FolioGSUB','styleName':'Regular','psName':'FolioGSUB'})
+    f.setupPost()
+    addOpenTypeFeaturesFromString(f.font,'feature liga { sub virama ya by joined; } liga;')
+    out=io.BytesIO()
+    f.save(out)
+    with fitz.open() as doc:
+        page=doc.new_page(width=120,height=80)
+        page.insert_font(fontname='FQA',fontbuffer=out.getvalue())
+        ref=doc.get_new_xref()
+        doc.update_object(ref,'<<>>')
+        doc.update_stream(ref,b'BT /FQA 18 Tf 20 40 Td <0003> Tj ET')
+        page.set_contents(ref)
+        return doc.tobytes()
+
+
 def dense_forms():
     with p.Pdf.new() as doc:
         page=doc.add_blank_page(page_size=(600,720))
@@ -84,6 +150,374 @@ def dense_forms():
 
 
 class EditorResources(unittest.TestCase):
+    def test_rotated_shows_keep_scale_rise_and_neighbours_after_three_saves(self):
+        # One BT contains several independently positioned, overlapping
+        # labels. The final label leaves a different rise, width and spacing.
+        with fitz.open() as doc:
+            page=doc.new_page(width=420,height=330)
+            page.insert_font(fontname='helv')
+            x=doc.get_new_xref()
+            doc.update_object(x,'<<>>')
+            doc.update_stream(x,b'''BT
+/helv 16 Tf 1 Tc 3 Tw 75 Tz 2 Ts 26 TL .96 .72 -.6 .8 45 105 Tm 0 0 0 rg (Hello A) Tj
+/helv 18 Tf 1.3 Tc 2 Tw 130 Tz 3 Ts .8 .6 -.6 .8 47 101 Tm .3 .3 .5 rg (Next) Tj
+/helv 17 Tf 0 Tc 1 Tw 120 Tz 4 Ts 1 0 0 1 50 50 Tm .8 .1 .5 rg (Keep) Tj T* (Line 2) Tj ET''')
+            page.set_contents(x)
+            raw=doc.tobytes()
+        def trace(data):
+            with fitz.open(stream=data,filetype='pdf') as doc:
+                return [(ch[0],*ch[2],*s['dir'],s['size'])
+                        for s in doc[0].get_texttrace() for ch in s['chars']]
+        before=trace(raw)
+        runner="""
+            import {fastLayout} from './src/fast-layout.mjs';
+            let s=''; for await(const part of process.stdin) s+=part;
+            const m=JSON.parse(s);
+            const {glyphs,anchors}=fastLayout(m,()=>({fontKey:m.fontKey,width:8}));
+            console.log(JSON.stringify({version:1,text:m.text,glyphs,anchors}));
+        """
+        for color in ('#002255','#552200','#005522'):
+            info,choices=models(raw)
+            m=next(m for m in choices if m['text']=='Hello A')
+            self.assertAlmostEqual(m['rotation'],323.13,places=3)
+            self.assertTrue(m['directionSupported'])
+            self.assertAlmostEqual(m['runs'][0]['horizontalScale'],90,places=3)
+            for run in m['runs']:run['color']=color
+            m['fastLayout']=json.loads(subprocess.check_output(
+                ['node','--input-type=module','-e',runner],input=json.dumps(m).encode(),cwd=ROOT))
+            raw=save(raw,m)
+            after=trace(raw)
+            self.assertEqual(len(before),len(after))
+            for a,b in zip(before,after):
+                self.assertEqual(a[0],b[0])
+                for x,y in zip(a[1:],b[1:]):self.assertAlmostEqual(x,y,delta=.002)
+
+    def test_partial_crop_needs_complete_visible_saved_scope(self):
+        from content import visible_owned_groups
+        crop=[30,40,220,160]
+        scope=dict(at=3,end=42,count=2)
+        mapped=[dict(flowScope=scope,flowText='ab') for _ in range(2)]
+        objects=[dict(flowGroup=3,flowText='ab',text=t,flowEditable=True,bounds=b)
+                 for t,b in zip('ab',([210,50,215,55],[221,50,228,55]))]
+        self.assertEqual(visible_owned_groups(mapped,objects,crop),{3})
+        self.assertFalse(visible_owned_groups(mapped,objects,[0,0,100,90]))
+        for change in (dict(text='c'),dict(flowEditable=False),dict(flowGroup=5),dict(flowText='b')):
+            self.assertFalse(visible_owned_groups(mapped,[objects[0],{**objects[1],**change}],crop))
+        self.assertFalse(visible_owned_groups(mapped[:1],objects[:1],crop))
+
+    def test_variation_selector_belongs_to_one_verified_glyph(self):
+        from ligatures import cluster, mapped_scalar
+        for text,units in [('∑\ufe01',2),('漢\U000e0101',3),('\U00020000\U000e0100',4)]:
+            mid=2 if ord(text[0])>0xffff else 1
+            gs=[dict(text=c,originX=10,baseline=20,start=a,end=b,fontKey='a')
+                for c,a,b in zip(text,[0,mid],[mid,units])]
+            available={ord(text[0])}
+            self.assertEqual(mapped_scalar(text),text[0])
+            self.assertEqual(cluster(gs,0,available),(text[0],text,2))
+            self.assertEqual(cluster(gs,0,set())[2],1)
+            for change in (dict(originX=12),dict(fontKey='other'),dict(start=mid+1)):
+                self.assertEqual(cluster([gs[0],{**gs[1],**change}],0,available)[2],1)
+
+    def test_split_ligature_keeps_a_legacy_suffix_with_the_surviving_letter(self):
+        from ligatures import split_suffix
+        glyphs=[dict(text=c,start=i,end=i+1,originX=25,baseline=40)
+                for i,c in enumerate('fi\x8d')]
+        self.assertTrue(split_suffix(glyphs,[1,2],1,{0xfb01}))
+        self.assertFalse(split_suffix(glyphs,[1,2],1,set()))
+        self.assertFalse(split_suffix(glyphs,[None,2],1,{0xfb01}))
+        self.assertFalse(split_suffix(glyphs,[0,2],1,{0xfb01}))
+        glyphs[2]['originX']=32
+        self.assertFalse(split_suffix(glyphs,[1,2],1,{0xfb01}))
+        glyphs[2].update(originX=25,text='o')
+        self.assertFalse(split_suffix(glyphs,[1,2],1,{0xfb01}))
+
+    def test_generated_maps_prefer_the_written_math_symbol_for_shared_outlines(self):
+        from generated_cmaps import prefer_written_scalars
+        from glyph_writer import GlyphWriter
+        import tempfile
+        data=(b'1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n'
+              b'2 beginbfchar\n<0001> <2a7e>\n<0002> <2295>\nendbfchar\n'
+              b'1 beginbfrange\n<0003> <0005> <1000>\nendbfrange\n')
+        fixed=prefer_written_scalars(data,{1:0x2212,2:None,4:0x20000})
+        self.assertEqual(fixed,data.replace(b'<2a7e>',b'<2212>').replace(
+            b'<1000>',b'[<1000> <d840dc00> <1002>]'))
+        self.assertEqual(prefer_written_scalars(data,{1:None,2:0x2295,4:0x1001}),data)
+        with tempfile.TemporaryDirectory() as tmp, fitz.open() as doc:
+            path=Path(tmp)/'alias.otf'
+            path.write_bytes(opentype(raw_cff(),{0x2212:1,0x2a7e:1,66:2,32:3}))
+            page=doc.new_page(width=120,height=80)
+            writer=GlyphWriter(page)
+            writer.add('−','−',str(path),10,40,18,(0,0,0))
+            writer.finish()
+            blob=doc.tobytes()
+        from content import map_objects, decoded_texts
+        page=PdfReader(io.BytesIO(blob)).pages[0]
+        stream,_=map_objects(page)
+        self.assertEqual(list(decoded_texts(page,stream).values()),['−'])
+        with fitz.open(stream=blob,filetype='pdf') as doc:
+            self.assertEqual(doc[0].get_text().strip(),'−')
+
+    def test_rtl_catalog_keeps_latin_text_and_source_ownership_in_preview_and_apply(self):
+        from preview_page import render_page
+        with fitz.open() as doc:
+            doc.new_page(width=300,height=140)
+            page=doc.new_page(width=300,height=140)
+            page.insert_text((20,70),'Allen, D. 2023. (1)',fontsize=14)
+            doc.xref_set_key(doc.pdf_catalog(),'ViewerPreferences','<< /Direction /R2L /PrintScaling /None >>')
+            raw=doc.tobytes()
+        for copy in (inspection_source(raw,2)[0],render_page(raw,2)):
+            with p.open(io.BytesIO(copy)) as pdf:
+                self.assertEqual(pdf.Root.ViewerPreferences.Direction,p.Name.R2L)
+                self.assertNotIn('/PrintScaling',pdf.Root.ViewerPreferences)
+        info,choices=models(raw,2)
+        item,=choices
+        self.assertEqual(item['text'],'Allen, D. 2023. (1)')
+        self.assertEqual(item['sources'][0]['signature'],info['objects'][0]['signature'])
+        item['text']='Allen, D. 2024. (1)'
+        saved=save(raw,item,2)
+        self.assertEqual(models(saved,2)[1][0]['text'],item['text'])
+        with p.open(io.BytesIO(saved)) as pdf:
+            self.assertEqual(pdf.Root.ViewerPreferences.Direction,p.Name.R2L)
+            self.assertEqual(str(pdf.Root.ViewerPreferences.PrintScaling),'/None')
+        item['sources'][0]['signature']='0'*20
+        with self.assertRaises(ValueError):
+            save(raw,item,2)
+
+    def test_latin_order_requires_matching_glyphs_on_one_baseline(self):
+        from content import restore_ltr_run
+        def latin():
+            return {'text':'B )A(', 'matrix':[1,0,0,1,10,20], 'signature':'original',
+                    'glyphs':[dict(text=c,originX=x,baseline=50) for c,x in
+                              zip('B )A(',(40,35,10,20,30))]}
+        d=latin()
+        restore_ltr_run({},d,'(A) B')
+        self.assertEqual((d['text'],d['signature']),('(A) B','original'))
+        self.assertEqual(''.join(g['text'] for g in d['glyphs']),d['text'])
+        for src in ('(C) B','(A) ب','(A)'):
+            d=latin()
+            restore_ltr_run({},d,src)
+            self.assertEqual(d,latin())
+        d=latin()
+        d['glyphs'][0]['baseline']=15
+        restore_ltr_run({},d,'(A) B')
+        self.assertEqual(d['text'],'B )A(')
+        quote={'text':'“','matrix':[1,0,0,1,0,0],
+               'glyphs':[dict(text='“',originX=20,baseline=30)]}
+        restore_ltr_run({'actualText':'”'},quote,'”')
+        self.assertEqual(quote['text'],'”')
+
+    def test_direct_form_font_uses_the_embedded_type1c_program(self):
+        from font_match import load_font
+        with p.Pdf.new() as doc:
+            page=doc.add_blank_page(page_size=(300,140))
+            program=doc.make_stream(raw_cff())
+            program.Subtype=p.Name.Type1C
+            descriptor=p.Dictionary(Type=p.Name.FontDescriptor,FontFile3=program,
+                FontName=p.Name('/ABCDEF+FolioQA'),Flags=32,FontBBox=[-200,-200,900,1000],
+                Ascent=800,Descent=-200,CapHeight=700,ItalicAngle=0,StemV=80)
+            font=p.Dictionary(Type=p.Name.Font,Subtype=p.Name.Type1,BaseFont=descriptor.FontName,
+                FirstChar=65,LastChar=66,Widths=[653,415],Encoding=p.Name.WinAnsiEncoding,
+                FontDescriptor=descriptor)
+            form=doc.make_stream(b'BT /F1 16 Tf 10 70 Td (AB) Tj ET')
+            form.Type=p.Name.XObject
+            form.Subtype=p.Name.Form
+            form.BBox=[0,0,300,140]
+            form.Resources=p.Dictionary(Font=p.Dictionary(F1=font))
+            page.Resources=p.Dictionary(XObject=p.Dictionary(X=form))
+            page.Contents=doc.make_stream(b'q /X Do Q')
+            raw=save_bytes(doc)
+        with p.open(io.BytesIO(raw)) as doc:
+            self.assertFalse(doc.pages[0].Resources.XObject.X.Resources.Font.F1.is_indirect)
+        info,choices=models(raw)
+        obj=next(o for o in info['objects'] if o.get('text')=='AB')
+        self.assertTrue(obj['fontEmbedded'])
+        self.assertEqual(obj['fontResolution'],'embedded',obj.get('fontFallback'))
+        face=fitz.Font(fontfile=load_font(obj['fontKey'])['path'])
+        self.assertAlmostEqual(face.glyph_advance(ord('A')),.653,places=5)
+        self.assertAlmostEqual(face.glyph_advance(ord('B')),.415,places=5)
+        first,=choices
+        first['text']='BA'
+        saved=save(raw,first)
+        self.assertEqual([m['text'] for m in models(saved)[1]],['BA'])
+
+    def test_sparse_identity_subset_keeps_used_gids_and_nonprinting_characters(self):
+        import struct
+        from fontTools.pens.ttGlyphPen import TTGlyphPen
+        from font_match import prepared_font, populated_coverage
+        from font_metrics import sparse_identity_map, identity_coverage, restore_cid_advances
+        from font_sfnt import build
+        order=['.notdef']+['gid%d'%gid for gid in range(1,530)]
+        glyphs={name:TTGlyphPen(None).glyph() for name in order}
+        for gid in (4,521):
+            pen=TTGlyphPen(None)
+            pen.moveTo((0,0))
+            pen.lineTo((200,0))
+            pen.lineTo((100,300))
+            pen.closePath()
+            glyphs[order[gid]]=pen.glyph()
+        codes={i:0x4e00+i for i in range(1,len(order))}
+        codes.update({1:32,2:0x301,3:0x200d,4:65,521:0x20001})
+        cmap={chr(i):chr(cp) for i,cp in codes.items()}
+        f=FontBuilder(1000,isTTF=True)
+        f.setupGlyphOrder(order)
+        f.setupCharacterMap({cp:order[i] for i,cp in codes.items()})
+        f.setupGlyf(glyphs)
+        f.setupHorizontalMetrics({name:(500 if i in (1,4) else 0,0) for i,name in enumerate(order)})
+        f.setupHorizontalHeader(ascent=800,descent=-200)
+        f.setupOS2(sTypoAscender=800,sTypoDescender=-200,usWinAscent=800,usWinDescent=200)
+        f.setupNameTable({'familyName':'FolioSparse','styleName':'Regular','psName':'FolioSparse'})
+        f.setupPost()
+        stream=io.BytesIO()
+        f.save(stream)
+        blob=stream.getvalue()
+        parts=tables(blob)
+        self.assertEqual(parts[b'head'][50:52],b'\0\0')
+        parts[b'head']=parts[b'head'][:50]+b'\0\1'+parts[b'head'][52:]
+        parts[b'loca']=b''.join(struct.pack('>I',2*n) for n, in struct.iter_unpack('>H',parts[b'loca']))
+        shared={}
+        for program in (blob,build(blob[:4],parts)):
+            small=sparse_identity_map(program,cmap,shared)
+            self.assertEqual(set(map(ord,small)),{1,2,3,4,521})
+            self.assertEqual(len(cmap),529)
+            mapping={ord(char):ord(code) for code,char in small.items()}
+            fixed=restore_cid_advances(program,{'/W':[521,[620]]},mapping)
+            converted=prepared_font(fixed,mapping)
+            face=fitz.Font(fontbuffer=converted)
+            actual=identity_coverage(converted,mapping,face)
+            self.assertEqual(actual,{32,0x301,0x200d,65,0x20001})
+            self.assertEqual(actual,populated_coverage(converted,mapping))
+            self.assertAlmostEqual(face.glyph_advance(0x20001),.62,places=5)
+        self.assertEqual(len(shared),1)
+
+    def test_preflight_counts_operators_and_skips_embedded_data(self):
+        from form_compat import exceeds_form_budget
+        pad=b'%'+b' BT c m Tj '*100000+b'\n'
+        stream=pad+b'q BI /W 1 /H 1 /CS /G /BPC 8 ID x EI Q BT [(m c l)] TJ ET'
+        self.assertFalse(exceeds_form_budget(stream,6))
+        self.assertTrue(exceeds_form_budget(stream,5))
+        self.assertTrue(exceeds_form_budget(b'1 2 m 3 4 l S\n'*81000,200000))
+
+    def test_curves_do_not_add_or_remove_table_borders(self):
+        from table_geometry import inspect_tables
+        import table_geometry
+        with fitz.open() as doc:
+            page=doc.new_page(width=300,height=230)
+            for i in range(4):
+                page.draw_line((20+i*70,30),(20+i*70,120))
+                page.draw_line((20,30+i*30),(230,30+i*30))
+                page.draw_circle((30+i*50,170),8)
+            page.draw_rect((250,30,260,120))
+            page.insert_text((27,50),'A')
+            page.insert_text((110,80),'B')
+            data=doc.tobytes()
+        with patch.object(table_geometry,'_table_paths',lambda page:page.get_drawings()):
+            expected=inspect_tables(data,1)
+        self.assertTrue(expected)
+        self.assertEqual(inspect_tables(data,1),expected)
+
+    def test_exact_gsub_ligature_repairs_only_absent_generated_mappings(self):
+        from shaped_cmaps import repair_story_ligatures
+        from story import map_glyphs
+        blob=ligature_fragment()
+        word='\u09cd\u09af'
+        corrected=repair_story_ligatures(blob,word)
+        self.assertNotEqual(corrected,blob)
+        with fitz.open(stream=blob,filetype='pdf') as before, fitz.open(stream=corrected,filetype='pdf') as after:
+            self.assertEqual(before[0].get_pixmap().samples,after[0].get_pixmap().samples)
+            self.assertEqual(after[0].get_text().strip(),word)
+            glyphs,complete=map_glyphs(after[0],word)
+            self.assertTrue(complete)
+            self.assertEqual(glyphs[-1]['end'],2)
+        for wrong in (word[::-1],word+'x','x'+word,'\u09cd\u09b0','\u09cd'):
+            self.assertEqual(repair_story_ligatures(blob,wrong),blob)
+        self.assertEqual(repair_story_ligatures(corrected,word[::-1]),corrected)
+
+    def test_soft_hyphen_after_expanded_ligatures_needs_an_exact_prefix(self):
+        from content import discretionary_end
+        source='oﬃ\x81ce ﬁ\x8dles\xad'
+        description={'text':'offi\x81ce fi\x8dles-','glyphs':[{'text':'-'}]}
+        self.assertTrue(discretionary_end({},description,source))
+        self.assertTrue(discretionary_end({'actualText':source},description,source))
+        self.assertFalse(discretionary_end({'actualText':description['text']},description,source))
+        for other in (source[:-1]+'-',source.replace('\x8d',''),source.replace('o','ⓞ'),None):
+            self.assertFalse(discretionary_end({},description,other))
+        self.assertFalse(discretionary_end({},{**description,'glyphs':[]},source))
+
+    def test_story_discretionary_hyphens_have_valid_offsets_whether_drawn_or_suppressed(self):
+        from story import map_glyphs
+        for painted in ('co-', 'co'):
+            with fitz.open() as doc:
+                page=doc.new_page(width=140,height=80)
+                page.insert_text((10,20),painted)
+                page.insert_text((10,40),'op')
+                glyphs,ok=map_glyphs(page,'co\xad\nop')
+                self.assertTrue(ok)
+                self.assertEqual(glyphs[-2]['start'],4)
+                self.assertFalse(map_glyphs(page,'co+\nop')[1])
+
+    def test_one_character_with_distinct_outlines_keeps_the_original_identity_codes(self):
+        from cid_variants import CIDVariants, identity_codes
+        from pypdf.generic import ByteStringObject as B, NumberObject as N
+        import font_match
+        import tempfile
+        program=opentype(cid_wrapper([1,0,0,1,0,0]))
+        # Both CIDs decode to 'A'. The second refers to a different contour
+        # with a different advance. Simulate CID values unrelated to GIDs.
+        def variants():
+            return CIDVariants(program, 'Folio', {65:1, 32:3},
+                               {'\x14':'A','\x05':'A','\x09':'𑀑'},
+                               {65:{1,2}}, {20:1,5:2,9:3}, None, 'base')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(font_match,'CACHE',Path(tmp)):
+            choice=variants()
+            budget=[1024*1024,1]
+            regular={'text':'A','fontKey':'base'}
+            choice.assign(regular,([B(b'\0\x14')],b'Tj'),budget)
+            self.assertEqual(regular['fontKey'],'base')
+            cap={'text':'A','fontKey':'base'}
+            choice.assign(cap,([N(80),N(5),B(b'\0\x05')],b'"'),budget)
+            key=cap['fontKey']
+            self.assertNotEqual(key,'base')
+            face=TTFont(io.BytesIO((Path(tmp)/(key+'.ttf')).read_bytes()))
+            self.assertEqual(face.getGlyphID(face.getBestCmap()[65]),2)
+            self.assertEqual(face['hmtx'][face.getBestCmap()[65]][0],415)
+            mixed={'text':'A𑀑AA','fontKey':'base'}
+            op=([ArrayObject([B(b'\0\x14\0\x09'),N(-150),B(b'\0\x05\0\x14')])],b'TJ')
+            self.assertEqual(list(identity_codes(op)),[20,9,5,20])
+            choice.assign(mixed,op,budget)
+            self.assertEqual(mixed['fontSpans'],[
+                {'start':0,'fontKey':'base'},{'start':3,'fontKey':key},{'start':4,'fontKey':'base'}])
+            self.assertEqual(budget[1],0)
+            with self.assertRaises(ValueError):choice.assign({'text':'AAAA'},op,budget)
+            with self.assertRaises(ValueError):choice.assign(cap,([B(b'\0')],b'Tj'),budget)
+            with self.assertRaises(ValueError):variants().assign(cap,([B(b'\0\x05')],b"'"),budget)
+
+    def test_cid_identity_matrix_preserves_text_shape_and_advances(self):
+        from fontTools.pens.recordingPen import RecordingPen
+        source=cid_wrapper([1,0,0,1,0,0])
+        raw=tables(source)[b'CFF ']
+        original=TTFont(io.BytesIO(source))
+        def shapes(f):
+            glyphs=f.getGlyphSet()
+            for name in f.getGlyphOrder():
+                pen=RecordingPen()
+                glyphs[name].draw(pen)
+                yield pen.value, f['hmtx'][name][0]
+        for blob in (opentype(source),opentype(raw,{65:1,66:2,32:3})):
+            face=TTFont(io.BytesIO(blob))
+            top=face['CFF '].cff.topDictIndex[0]
+            self.assertNotIn('FontMatrix',top.FDArray[0].rawDict)
+            self.assertEqual(top.FDSelect.gidArray,[0]*4)
+            self.assertEqual(list(shapes(face)),list(shapes(original)))
+            self.assertEqual(face.getBestCmap(),original.getBestCmap())
+            # The raw CFF wrapper is serialized in FontBuilder table order.
+            # Subsequent sfnt normalization must retain the same CFF program.
+            normalized=opentype(blob)
+            self.assertEqual(tables(blob)[b'CFF '],tables(normalized)[b'CFF '])
+            self.assertEqual(normalized,opentype(normalized))
+        matrix=[1,0,0,1,4,0]
+        font=TTFont(io.BytesIO(opentype(cid_wrapper(matrix))))
+        self.assertEqual(font['CFF '].cff.topDictIndex[0].FDArray[0].rawDict['FontMatrix'],matrix)
+
     def test_symbolic_subset_requires_all_outlines_advances_and_original_bytes(self):
         from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
         from symbolic_text import _reference,match_face,suggest
@@ -229,6 +663,13 @@ class EditorResources(unittest.TestCase):
         o=dict(text="",renderMode=0,bounds=[10,10,13,11])
         self.assertTrue(omitted_owned_glyph(e,o,"-"))
         self.assertTrue(omitted_owned_glyph(e,o,"\xad"))
+        soft={**e,'actualText':'\xad','flowText':'\xad\xad'}
+        self.assertTrue(omitted_owned_glyph(soft,o,'\xad'))
+        self.assertFalse(omitted_owned_glyph(soft,o,'-'))
+        self.assertFalse(omitted_owned_glyph(soft,{**o,'bounds':[10,10,10,11]},'\xad'))
+        self.assertFalse(omitted_owned_glyph({**soft,'flowText':'--'},o,'\xad'))
+        for c in ('\u200b','\u200d','\u202e','\x00'):
+            self.assertFalse(omitted_owned_glyph({**e,'actualText':c,'flowText':c},o,c))
         self.assertFalse(omitted_owned_glyph(e,o,"+"))
         for override in [dict(flowScope=None),dict(flowGroup=3),dict(flowText="ABC"),
                          dict(semanticScopes=[]),dict(at=35)]:

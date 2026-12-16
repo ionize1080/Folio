@@ -21,6 +21,47 @@ PATH_BUILD = (b'm', b'l', b'c', b'v', b'y', b're', b'h', b'W', b'W*')
 PATH_END = (b'n', b'S', b's', b'f', b'F', b'f*', b'B', b'B*', b'b', b'b*')
 
 
+def exceeds_form_budget(data, remaining):
+    """Stop parsing large plots once even their operator count exceeds the limit.
+
+    Count PDF operators with qpdf, not substrings in text, comments or image
+    bytes. The ordinary expansion still verifies the complete pypdf operation
+    list. A failed preflight must not change whether a Form is editable.
+    """
+    if remaining < 0:
+        return True
+    if len(data) < 1024 * 1024:
+        return False
+    import pikepdf
+    inline = b'BI' in data
+
+    class Exhausted(Exception):
+        pass
+
+    class Count(pikepdf.StreamParser):
+        def handle_object(self, obj, offset, length):
+            nonlocal remaining
+            if isinstance(obj, pikepdf.Operator):
+                # pypdf combines BI ... ID ... EI into one INLINE IMAGE.
+                if inline and str(obj) in ('ID', 'EI'):
+                    return
+                remaining -= 1
+                if remaining < 0:
+                    raise Exhausted
+
+        def handle_eof(self):
+            pass
+
+    try:
+        with pikepdf.Pdf.new() as pdf:
+            pikepdf.Object._parse_stream(pdf.make_stream(data), Count())
+    except Exhausted:
+        return True
+    except (pikepdf.PdfError, AttributeError, RuntimeError, TypeError, ValueError):
+        pass
+    return False
+
+
 def plain(form):
     return form.get('/Subtype') == '/Form' and not any(k in form for k in PROTECTED)
 
@@ -84,6 +125,7 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
     destination = DictionaryObject(dict(resources))
     serial = outside = aliases = 0
     copied = set()
+    oversized = set()
     budget = len(original.operations)
 
     def emit(ops, scope, ancestors, depth, allow_external=False):
@@ -123,6 +165,12 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
             colors = local.get('/ColorSpace', {})
             colors = colors.get_object() if hasattr(colors, 'get_object') else colors
             if any(k in colors for k in ('/DefaultRGB', '/DefaultCMYK', '/DefaultGray')):
+                out.append((args, op)); continue
+            # The remaining budget only decreases. Repeated uses of a plot
+            # must not tokenize its many megabytes on every Do instruction.
+            if identity in oversized or (hasattr(form, 'get_data') and
+                    exceeds_form_budget(form.get_data(), MAX_OPERATIONS-budget-7)):
+                oversized.add(identity)
                 out.append((args, op)); continue
             content = source_content(form, page.pdf)
             if external and (not wrappers or group is not None or transparency):

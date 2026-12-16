@@ -135,7 +135,7 @@ def normalize(blob):
     metrics = struct.unpack_from('>H', parts[b'hhea'], 34)[0]
     if not 1 <= metrics <= count or len(parts[b'hmtx']) < 4*metrics+2*(count-metrics):
         raise ValueError('字体字宽数量不一致')
-    maximum = max(struct.unpack_from('>H', parts[b'hmtx'], 4*i)[0] for i in range(metrics))
+    maximum = max(struct.iter_unpack('>H2x', memoryview(parts[b'hmtx'])[:4*metrics]))[0]
     if not parts.get(b'OS/2'):
         # PDF subsets may omit Windows metadata. Recover conservative metrics
         # from existing head/hhea/hmtx; never change outline or advance tables.

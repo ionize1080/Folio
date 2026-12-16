@@ -13,6 +13,19 @@ const image = (index = 0, bounds = [0, 0, 200, 200], type = "image") => ({
   bounds,
   type,
 });
+test("unchanged ink over chart rules is quiet, new or reordered crossings still warn", () => {
+  const check = (index, ink, changes = {}) =>
+    flowConflicts({ ...model, ...changes }, [image(index, [20, 164, 80, 165], "path")],
+      [], 1, null, ink).map((c) => c.kind);
+  for (const index of [0, 4]) {
+    assert.deepEqual(check(index, [{ ...glyph, y: glyph.y + 1e-8 }]), []);
+    assert.deepEqual(check(index, [glyph, { ...glyph, x: 50 }]), ["rule"]);
+    assert.deepEqual(check(index, [{ ...glyph, y: 32 }]), ["rule"]);
+    assert.deepEqual(check(index, [glyph], { originalLayout: null }), ["rule"]);
+    assert.deepEqual(check(index, [glyph], { sources: [] }), ["rule"]);
+  }
+  assert.deepEqual(check(2, [glyph], { sources: [{ index: 1 }, { index: 5 }] }), ["rule"]);
+});
 test("existing text over a fully containing background image is editable", () => {
   assert.deepEqual(
     flowConflicts(model, [image()], [], 1, null, [{ ...glyph, x: 40 }]),

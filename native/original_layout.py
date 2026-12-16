@@ -146,6 +146,12 @@ def _render_lines(m):
     gs, old, text = original['glyphs'], original['text'], m['text']
     old_map, _ = _flat_offsets(old)
     new_map, new_full = _flat_offsets(text)
+    # Restored drafts and callers that replace the whole string may still
+    # carry the previous UTF-16 style ranges. They cannot index this line
+    # projection. Use normal paragraph layout for the current text.
+    if (any(not 0<=r['start']<=r['end']<len(new_map) for r in m.get('runs',[])) or
+            any(not 0<=g['start']<=g['end']<len(old_map) for g in gs)):
+        return None
     newlines = [i for i in range(len(new_map)-1) if new_map[i] == new_map[i+1]]
     if 'softBreaks' in original:
         breaks = {i for i in range(len(old_map)-1) if old_map[i] == old_map[i+1]}
@@ -158,6 +164,12 @@ def _render_lines(m):
                         if c=='\n' and 0<i<len(text)-1))
     baselines = []
     if not soft:
+        # A widened frame can join words on either side of an English soft
+        # wrap. Story supplies the separator and remeasures the joined line.
+        # Flattening it here would lose the space or keep a stale line break.
+        if soft_source and newlines and (set(newlines)!=set(m.get('softBreaks',[]))
+                or m['frame']['width']>original['frame']['width']+.01):
+            return None
         # Typed paragraphs and English word separators cannot be rewrapped
         # as one continuous string. Preserve each existing line independently.
         rows, original_rows = text.split('\n'), old.split('\n')
@@ -248,7 +260,7 @@ def render(m):
     mapping,change_start,change_end=_edit_mapping(old,text)
     # A subset can contain only the ligature outline, without standalone f/i.
     # Resolve unchanged source clusters before per-character fallback.
-    from ligatures import LIGATURES, cluster
+    from ligatures import LIGATURES, cluster, split_suffix, variation_selector
     initials={s[0] for s in LIGATURES}
     # PDFium exposes ligatures as several logical letters at one coordinate.
     # Replacing just one of those letters cannot reuse the shared origin.
@@ -258,6 +270,7 @@ def render(m):
             if (old[i:i+2]!=text[i:i+2] and abs(gs[i]['originX']-gs[i+1]['originX'])<.001
                     and abs(gs[i]['baseline']-gs[i+1]['baseline'])<.001):return None
     ligature_members=set()
+    suffixes=set()
     inherited=None
     for i,old_index in enumerate(mapping):
         if old_index is None or text[i] not in initials:continue
@@ -295,13 +308,30 @@ def render(m):
         if any(bool(run.get(k,m.get(k)))!=bool(source['style'].get(k)) for k in ('bold','italic')):return None
         if source['style'].get('syntheticBold') or source['style'].get('syntheticItalic'):return None
         actual=font
-        if ord(ch) not in font['coverage'] and not (i in ligature_members and key==source['style'].get('fontKey')):
+        if variation_selector(ch):
+            # An unchanged selector follows the same physical source glyph,
+            # even if neighbouring text moved. Never paint it as a second
+            # glyph or assume it applies to a replacement character.
+            if (not i or old_index is None or old_index<1 or mapping[i-1]!=old_index-1
+                    or tokens[-1]['fontKey']!=key or tokens[-1]['color']!=color):
+                return None
+            if inherited is None:inherited=[{**g,**g['style']} for g in gs]
+            if cluster(inherited,old_index-1,font['coverage'])[1]!=text[i-1:i+1]:
+                return None
+            suffixes.add(i)
+        if (0x80<=ord(ch)<=0x9f and i not in ligature_members and i>0
+                and not tokens[-1]['synthetic'] and tokens[-1]['fontKey']==key):
+            if inherited is None:inherited=[{**g,**g['style']} for g in gs]
+            if split_suffix(inherited,mapping,i,font['coverage']):
+                suffixes.add(i)
+        if (ord(ch) not in font['coverage'] and i not in suffixes
+                and not (i in ligature_members and key==source['style'].get('fontKey'))):
             actual=fallback(key,ch)
             if not actual:return None
             details.append({'start':offsets[i],'end':offsets[i+1],'text':ch,'original':font['name'],'actual':actual['name'],'match':actual['match'],'confidence':actual['confidence']})
         path=actual['path']
         size=source['style']['size'];scale=source['style'].get('horizontalScale',100)/100
-        width=measure(path,ch,size)*scale
+        width=0 if i in suffixes else measure(path,ch,size)*scale
         reference_width=(measure(font['path'],old[i],size)*scale
                          if len(text)==len(old) and old[i]!=ch else width)
         spacing=source['style'].get('charSpacing',0)
@@ -432,6 +462,9 @@ def render(m):
         if (not t['synthetic'] or t['text'].isspace()) and i>=painted:
             scalar,actual,count=cluster(tokens,i,t['coverage']) if t['text'] in initials else (t['text'],t['text'],1)
             painted=i+count
+            if painted in suffixes:
+                actual+=tokens[painted]['text']
+                painted+=1
             writer.add(scalar,actual,t['path'],x,y,t['size'],color,t['scale'])
         source=gs[t['old']] if t['old'] is not None else None
         if source and abs(x-source['originX'])<.001 and abs(y-source['baseline'])<.001:

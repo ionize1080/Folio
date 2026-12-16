@@ -46,10 +46,12 @@ export function sourceStyles(model, objects) {
     .sort((a, b) => order.get(a.index) - order.get(b.index));
   const inferred = src.find(o => o.outlineInferred);
   if (inferred) model.characterWarning = inferred.fontFallback;
+  if (src.some(o => o.fontVariantWarning))
+    model.characterWarning = "同一字符有多种字形，部分字形无法定位，请核对外观";
   const savedParagraph = src.length && src.every(
     (o) => o.flowGroup != null && o.flowText === model.text,
   );
-  for (const o of src) {
+  for (const [index, o] of src.entries()) {
     const text = o.text.replace(/[\r\n]+/g, "");
     if (!text || (o.textSpacingExplicit && !text.trim())) continue;
     while (
@@ -94,10 +96,26 @@ export function sourceStyles(model, objects) {
           .join(""),
       charSpacing: o.charSpacing || 0,
       wordSpacing: o.wordSpacing || 0,
-      horizontalScale:
-        ((o.horizontalScale || 100) * Math.hypot(o.matrix[0], o.matrix[1])) /
+      // PDFium already includes Tz in the text object's first axis. The
+      // second axis sets its effective point size. Applying the raw Tz a
+      // second time would progressively stretch text on repeated edits.
+      horizontalScale: 100 * Math.hypot(o.matrix[0], o.matrix[1]) /
         Math.hypot(o.matrix[2], o.matrix[3]),
     };
+    // A text show can mix two outlines for the same Unicode scalar. Keep
+    // the run boundaries on the same logical offsets as the glyph anchors.
+    const end = mapped?.end ?? start + text.length;
+    const faces = [];
+    for (const span of o.fontSpans || []) {
+      const at = span.start === 0 ? start :
+        mapped ? mapped.offsets.get(span.start)?.start : start + span.start;
+      if (!Number.isInteger(at) || at < start || at >= end ||
+          (faces.length && at <= faces.at(-1).start)) continue;
+      faces.push({ start: at, fontKey: span.fontKey });
+    }
+    if (!faces.length || faces[0].start !== start)
+      faces.unshift({ start, fontKey: style.fontKey });
+    let faceIndex = 0;
     // PDFium may omit nonpainting spaces from its glyph list. Keep real
     // anchors and fill only missing whitespace below, rather than dropping
     // the whole object's geometry because a trailing space has no glyph.
@@ -125,19 +143,40 @@ export function sourceStyles(model, objects) {
       if (!mapped || positions.length) {
         const from = mapped ? positions[0].start : start + objectOffset;
         const to = mapped ? positions.at(-1).end : start + objectOffset + g.text.length;
+        while (faceIndex+1 < faces.length && from >= faces[faceIndex+1].start) faceIndex++;
         captured.push({
           ...g,
           text: mapped ? model.text.slice(from, to) : g.text,
           start: from,
           end: to,
-          style: { ...style },
+          style: { ...style, fontKey: faces[faceIndex].fontKey },
         });
       }
       objectOffset += g.text.length;
     }
-    if (aligned && !text.slice(objectOffset).trim()) glyphs.push(...captured);
-    const end = mapped?.end ?? start + text.length;
-    runs.push({ start, end, ...style });
+    if (aligned && !text.slice(objectOffset).trim()) {
+      glyphs.push(...captured);
+      // The reader appends explicit unpainted spaces to the preceding show.
+      // Each still has its own Tm. On rotated text the right edge of the
+      // preceding ink box is not the origin of the next space.
+      if (savedParagraph && o.textSpacingExplicit && text.endsWith(" ")) {
+        let j = index + 1;
+        for (let at = text.trimEnd().length; at < text.length; at++, j++) {
+          const space = src[j], pos = mapped.offsets.get(at)?.start;
+          if (text[at] !== " " || !space?.textSpacingExplicit || space.text !== " " ||
+              space.flowGroup !== o.flowGroup || space.index !== o.index + j - index ||
+              !Array.isArray(space.matrix) || space.matrix.length !== 6 ||
+              !Number.isFinite(space.matrix[4]) || !Number.isFinite(space.matrix[5]) ||
+              !Number.isFinite(model.pageHeight)) break;
+          if (at < objectOffset || pos == null || model.text[pos] !== " ") continue;
+          const x = space.matrix[4], baseline = model.pageHeight - space.matrix[5];
+          glyphs.push({ text: " ", start: pos, end: pos + 1, originX: x, baseline,
+            x, y: baseline, w: 0, h: 0, style: { ...style } });
+        }
+      }
+    }
+    for (let i=0; i<faces.length; i++)
+      runs.push({ ...style, ...faces[i], end: faces[i+1]?.start ?? end });
     cursor = end;
   }
   model.runs = runs;

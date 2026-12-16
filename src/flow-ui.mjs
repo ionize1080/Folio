@@ -1982,12 +1982,15 @@ export function installFlowUI(ctx) {
         if (g.end <= a || g.start >= b) continue;
         if (preview?.overflow && !model.allowOverflow &&
             (g.y < model.frame.y || g.y + g.h > model.frame.y + model.frame.height)) continue;
-        boxes.push({ x: g.x, y: g.y, width: Math.max(g.w, 1), height: g.h, axis });
+        const box = g.local || g;
+        boxes.push({ x: box.x, y: box.y, width: Math.max(box.w, 1), height: box.h, axis });
       }
       const bands = mergeSelectionRects(boxes);
       while (marks.childElementCount > bands.length) marks.lastElementChild.remove();
       bands.forEach(({ x, y, width, height }, index) => {
         const band = marks.children[index] || document.createElementNS(marks.namespaceURI, "rect");
+        if (glyphs[0]?.local) band.setAttribute("transform", "rotate(" + glyphs[0].rotation + ")");
+        else band.removeAttribute("transform");
         for (const [key, value] of Object.entries({ x, y, width, height }))
           band.setAttribute(key, value);
         if (!band.parentElement) marks.append(band);
@@ -2064,6 +2067,8 @@ export function installFlowUI(ctx) {
       caret.hidden = a !== b || composing || outside;
       if (!caret.hidden) {
         const dpr = devicePixelRatio || 1;
+        caret.style.transformOrigin = "0 0";
+        caret.style.transform = c.rotation % 90 ? "rotate(" + c.rotation + "deg)" : "";
         caret.style.left = Math.round(c.x * z * dpr) / dpr + "px";
         caret.style.top = Math.round(c.y * z * dpr) / dpr + "px";
         caret.style.width =
@@ -2191,6 +2196,7 @@ export function installFlowUI(ctx) {
       const ctrl = e.ctrlKey || e.metaKey;
       if (
         !ctrl &&
+        preview?.glyphs?.length &&
         model.writingMode?.startsWith("vertical") &&
         [
           "ArrowLeft",
@@ -2278,7 +2284,9 @@ export function installFlowUI(ctx) {
         else bar.querySelector("#pe-size").focus();
         return;
       }
-      if (!ctrl && ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+      // Let the textarea handle navigation while the first layout is pending.
+      if (!ctrl && preview?.glyphs?.length &&
+          ["ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
         e.preventDefault();
         const moved = visualCaretMove({
           glyphs: preview?.glyphs || [],

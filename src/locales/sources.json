@@ -7067,6 +7067,9 @@
   "表格边界不确定，按文档中的段落标签编辑": [
     "src/flow-page-model.mjs"
   ],
+  "同一字符有多种字形，部分字形无法定位，请核对外观": [
+    "src/flow-style.mjs"
+  ],
   "根据本机字体的字形推测了拉丁文字，请在应用前核对字符。": [
     "src/../native/symbolic_text.py"
   ],
