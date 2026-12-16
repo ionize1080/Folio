@@ -666,11 +666,11 @@ async function loadPDF(
     if (bytes.length > 768 * 1024 * 1024)
       throw Error("当前版本单文件上限为 768 MB");
     const prepared = await preparePDFOpen(bytes, {
-      parse: (data) => {
+      parse: async (data) => {
         const temp = new Worker(new URL("./pdf-worker.mjs", import.meta.url), {
           type: "module",
         });
-        return new Promise((resolve, reject) => {
+        const candidate = await new Promise((resolve, reject) => {
           temp.onmessage = (e) => {
             if (e.data.error) {
               temp.terminate();
@@ -686,6 +686,24 @@ async function loadPDF(
             copy.buffer,
           ]);
         });
+        // The structural reader may recover the outline even when PDF.js
+        // cannot resolve the final root. Admit the document only after both
+        // have accepted the same candidate. A recoverable display failure
+        // must go through the existing confirmed, copy-only repair path.
+        setBusy(true, "正在加载页面与书签…");
+        try {
+          const pdf=await pdfjs.getDocument({
+            ...pdfLoadingOptions,
+            data:new Uint8Array(composedBytes || data),
+          }).promise;
+          return {...candidate,pdf};
+        } catch (error) {
+          temp.terminate();
+          if (!composedBytes && (error.name === "InvalidPDFException" ||
+              /Invalid Root reference|Invalid PDF structure|Invalid XRef/i.test(error.message)))
+            throw Object.assign(Error(error.message), { code:"PDF_INVALID_OBJECT" });
+          throw error;
+        }
       },
       repair: !restoredState && window.desktop?.qpdf ? async (data) => {
         if (requestEpoch !== loadEpoch) return null;
@@ -709,24 +727,13 @@ async function loadPDF(
         }),
     });
     if (!prepared) return false;
-    const { temp, info, openedEncrypted } = prepared;
+    const { temp, info, openedEncrypted, pdf } = prepared;
     if (prepared.repaired) {
       info.repaired = true;
       handle = null;
       name = name.replace(/\.pdf$/i, "") + "-recovered.pdf";
     }
     bytes = prepared.bytes;
-    setBusy(true, "正在加载页面与书签…");
-    let pdf;
-    try {
-      pdf = await pdfjs.getDocument({
-        ...pdfLoadingOptions,
-        data: new Uint8Array(composedBytes || bytes),
-      }).promise;
-    } catch (e) {
-      temp.terminate();
-      throw e;
-    }
     if (restoredState) {
       try {
         validate(restoredState.nodes, info.pageCount);
@@ -918,6 +925,7 @@ async function loadPDF(
           (prepared.signed ? "；重写后的文档需重新签署" : ""),
       );
     else if (info.repaired) toast("已打开修复副本。请检查内容并另存为新文件。");
+    else if (info.misplacedIndex) toast("文件索引位置异常。可以继续编辑，首次保存将另存为副本。");
     else if (info.warnings.length) toast(info.warnings.join("；"));
     return true;
   } finally {
@@ -957,7 +965,8 @@ async function savePDF(forceAs = false, skipSummary = false) {
     )
       return;
   }
-  const protect = settings.protect || !!S.openedEncrypted || !!S.info?.archiveProfile || !!S.info?.repaired;
+  const protect = settings.protect || !!S.openedEncrypted || !!S.info?.archiveProfile ||
+    !!S.info?.repaired || !!S.info?.misplacedIndex;
   const name =
     !S.working && (protect || forceAs)
       ? S.name.replace(/\.pdf$/i, "").replace(/-edited$/i, "") + "-edited.pdf"

@@ -70,6 +70,17 @@ function readSectionAt(bytes, offset) {
   return {offset, classic, trailer, ranges, size:size.asNumber()};
 }
 
+// A parsable but misplaced index needs a new save destination. Do not equate
+// every unsupported incremental-save feature with a damaged document.
+export function misplacedIndex(bytes) {
+  const tail = ascii.decode(bytes.subarray(Math.max(0, bytes.length - 4096)));
+  const marker = /startxref\s+(\d{1,16})\s+%%EOF\s*$/.exec(tail);
+  if (!marker) return false;
+  const offset = Number(marker[1]);
+  return offset >= bytes.length ||
+    !/^(?:xref\b|[0-9]+\s+[0-9]+\s+obj\b)/.test(ascii.decode(bytes.subarray(offset,offset+100)));
+}
+
 function readLastSection(bytes) {
   const tail = ascii.decode(bytes.subarray(Math.max(0, bytes.length - 4096)));
   const marker = /startxref\s+(\d+)\s+%%EOF\s*$/.exec(tail);

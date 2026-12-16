@@ -14,7 +14,7 @@ import {
   StandardFonts,
 } from "./vendor/pdf-lib.js";
 import { MODES, validate, uid, childrenMap } from "./model.mjs";
-import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable} from './incremental-pdf.mjs';
+import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable,misplacedIndex} from './incremental-pdf.mjs';
 import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearanceCommands,isHighlighter} from './annotation-style.mjs';
 import {commentIndex, replyParent} from "./annotation-review.mjs";
 import {byteKey, destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
@@ -81,6 +81,7 @@ export class PdfEngine {
     return {
       nodes,
       pageCount: this.pages.length,
+      ...(!this.incrementalSafe && misplacedIndex(bytes) ? { misplacedIndex:true } : {}),
       pages: this.pages.map((p) => {
         const media = p.getMediaBox(),
           crop = p.getCropBox();

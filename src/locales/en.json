@@ -3797,5 +3797,9 @@
   "字符待核对 · 查看": "Check inferred text",
   "确认注音位置": "Check pronunciation labels",
   "“{0}”的注音是独立文字，无法确定新位置。可先保留注音原位，再单独编辑注音，也可以取消并调整正文。": "The pronunciation labels for “{0}” are separate text. Their new positions are unclear. Keep the labels in place to edit them separately, or cancel to adjust the paragraph.",
-  "保留注音原位": "Keep labels in place"
+  "保留注音原位": "Keep labels in place",
+  "文件索引位置异常。可以继续编辑，首次保存将另存为副本。": "The PDF index is misplaced. You can keep editing. Your first save will create a copy.",
+  "点击页面放置文字，按 Esc 取消": "Click the page to place text. Press Esc to cancel.",
+  "第 {0} 页 · 点击“添加文字”创建文本框": "Page {0} · Select Add text to create a text box",
+  "点击“添加文字”创建文本框": "Select Add text to create a text box"
 }

@@ -13,7 +13,7 @@ import pypdfium2 as pdfium
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'native'))
-from qpdf_tools import _rebuild_xref, process
+from qpdf_tools import _rebuild_xref, indexed_edit_source, process
 
 
 def fixture():
@@ -99,6 +99,27 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             _rebuild_xref(self.options)
         self.assertFalse(self.output.exists())
+
+    def test_misplaced_final_pointer_only_affects_the_edit_buffer(self):
+        with fitz.open() as doc:
+            doc.new_page().insert_text((40,50),'Keep this line')
+            doc.set_toc([[1,'First',1]])
+            good=doc.tobytes()
+        self.assertIsNone(indexed_edit_source(good))
+        damaged=re.sub(rb'startxref\s+[0-9]+\s+%%EOF',b'startxref\n1\n%%EOF',good)
+        original=hashlib.sha256(damaged).digest()
+        repaired=indexed_edit_source(damaged)
+        self.assertEqual(hashlib.sha256(damaged).digest(),original)
+        with fitz.open(stream=repaired,filetype='pdf') as check:
+            self.assertFalse(check.is_repaired)
+            self.assertEqual(check.get_toc(),[[1,'First',1]])
+            self.assertIn('Keep this line',check[0].get_text())
+        with pikepdf.open(io.BytesIO(good)) as doc:
+            doc.Root.Perms=pikepdf.Dictionary()
+            protected=io.BytesIO()
+            doc.save(protected)
+        guarded=re.sub(rb'startxref\s+[0-9]+\s+%%EOF',b'startxref\n1\n%%EOF',protected.getvalue())
+        with self.assertRaises(ValueError):indexed_edit_source(guarded)
 
 
 if __name__=='__main__':

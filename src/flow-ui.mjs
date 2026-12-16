@@ -177,7 +177,7 @@ export function installFlowUI(ctx) {
       linkMode = false;
     const bar = document.createElement("div");
     bar.className = "page-edit-bar";
-    bar.innerHTML = `<div class="pe-primary"><strong>页面编辑</strong><button id="pe-font" title="选择字体">原文样式</button><label>字号 <input id="pe-size" type="number" min="0.01" max="1296" step="any" value="12"></label><button id="pe-bold" title="粗体">B</button><button id="pe-italic" title="斜体"><i>I</i></button><input id="pe-color" type="color" value="#202020" aria-label="文字颜色"><select id="pe-align" aria-label="对齐"><option value="left">左对齐</option><option value="justify">两端对齐</option><option value="center">居中</option><option value="right">右对齐</option></select><button id="pe-more" aria-expanded="false"><i data-icon="sliders"></i>格式</button></div><div class="pe-actions"><button id="pe-cancel">取消本段</button><button id="pe-done" class="primary">完成编辑</button></div><aside class="pe-properties" hidden><div class="pe-panel-heading"><strong>文字与布局</strong><button id="pe-close-properties" aria-label="关闭格式面板">×</button></div><div class="pe-properties-grid"><label>排版方式<select id="pe-layout-mode"><option value="preserve">优先保留原字位</option><option value="reflow">重新排版整段</option></select></label><label>字距（pt）<input id="pe-spacing" type="number" min="-2" max="10" step="0.1" value="0"></label><label>行距（倍）<input id="pe-leading" type="number" min="1" max="3" step="0.1" value="1.4"></label><label>分栏<select id="pe-columns"><option value="1">单栏</option><option value="2">双栏续排</option><option value="3">三栏续排</option></select></label><label>首行缩进（pt）<input id="pe-indent" type="number" min="0" step="0.5" value="0"></label><label>段前距（pt）<input id="pe-before" type="number" min="0" max="100" value="0"></label><label>段后距（pt）<input id="pe-after" type="number" min="0" max="100" value="0"></label><label>扩展方向<select id="pe-growth"><option value="auto">自动预选</option><option value="down">向下</option><option value="right">向右</option><option value="fixed">固定文本框</option></select></label></div><p id="pe-growth-reason"></p><details class="pe-position"><summary>位置与尺寸</summary><div class="pe-properties-grid"><label>X（pt）<input data-frame="x" type="number" step="1"></label><label>Y（pt）<input data-frame="y" type="number" step="1"></label><label>宽度（pt）<input data-frame="width" type="number" min="1"></label><label>高度（pt）<input data-frame="height" type="number" min="1"></label></div></details><button id="pe-recommend">重新评估方向</button><div class="pe-object-tools"><button id="pe-tables"><i data-icon="table"></i>表格单元格</button><button id="pe-link">接续段落</button><button id="pe-new">添加文字</button><button id="pe-compare">本段原文对照</button><button id="pe-full-diff">全页输出对照</button><label>格式刷范围<select id="pe-style-scope"><option value="all">字符与段落</option><option value="character">仅字符</option><option value="paragraph">仅段落</option></select></label><button id="pe-copy-style">吸取样式</button><button id="pe-paste-style" disabled>应用样式</button><button id="pe-problems">查看遮挡</button><button id="pe-default-style">设为新增默认</button><label>新增样式<select id="pe-new-style"><option value="nearby">沿用附近文字</option><option value="default">使用默认样式</option></select></label></div><details class="pe-layers"><summary>叠放与选择</summary><label>相对原页面<select id="pe-page-layer"><option value="above">位于原页面上方</option><option value="below">位于原页面下方</option></select></label><div class="pe-object-tools"><button data-order="up">上移一层</button><button data-order="down">下移一层</button><button data-order="top">置于顶层</button><button data-order="bottom">置于底层</button></div><select id="pe-overlap-select" aria-label="选择重叠段落"><option value="">选择重叠段落…</option></select></details><p class="pe-scope">修改范围：当前段落。接续后仅影响所选段落。</p></aside><aside class="pe-font-panel" hidden><div class="pe-panel-heading"><strong>选择字体</strong><button id="pe-close-font" aria-label="关闭字体选择">×</button></div><button id="pe-font-match">按原文字形推荐</button><p id="pe-font-evidence">缺字自动优先匹配原字体轮廓与字宽。</p><input id="pe-font-search" type="search" placeholder="搜索字体名称…" aria-label="搜索字体"><label>应用于<select id="pe-font-script"><option value="all">全部文字</option><option value="latin">英文字母与数字</option><option value="cjk">中文等非拉丁文字</option></select></label><div id="pe-font-list"></div><p>有选区时应用于选区；没有选区时用于后续输入。换行效果直接显示在原页。</p></aside><div class="pe-notice" hidden><span id="pe-warning"></span><button id="pe-accept">保留重叠</button><button id="pe-overflow">显示溢出并保留</button><label class="pe-session-warning"><input id="pe-warning-only" type="checkbox">本次仅标记</label></div><div class="pe-status-row"><span id="pe-font-source" title="当前字符的字体解析来源"></span><span id="pe-status" role="status" aria-live="polite"></span><button id="pe-resolve-font" hidden>选择整段替代字体</button><button id="pe-fallback" hidden>字体替代详情</button></div><aside id="pe-fallback-panel" class="pe-font-panel" hidden></aside>`;
+    bar.innerHTML = `<div class="pe-primary"><strong>页面编辑</strong><button id="pe-new" title="添加文字" aria-label="添加文字" aria-pressed="false">添加文字</button><button id="pe-font" title="选择字体">原文样式</button><label>字号 <input id="pe-size" type="number" min="0.01" max="1296" step="any" value="12"></label><button id="pe-bold" title="粗体">B</button><button id="pe-italic" title="斜体"><i>I</i></button><input id="pe-color" type="color" value="#202020" aria-label="文字颜色"><select id="pe-align" aria-label="对齐"><option value="left">左对齐</option><option value="justify">两端对齐</option><option value="center">居中</option><option value="right">右对齐</option></select><button id="pe-more" aria-expanded="false"><i data-icon="sliders"></i>格式</button></div><div class="pe-actions"><button id="pe-cancel">取消本段</button><button id="pe-done" class="primary">完成编辑</button></div><aside class="pe-properties" hidden><div class="pe-panel-heading"><strong>文字与布局</strong><button id="pe-close-properties" aria-label="关闭格式面板">×</button></div><div class="pe-properties-grid"><label>排版方式<select id="pe-layout-mode"><option value="preserve">优先保留原字位</option><option value="reflow">重新排版整段</option></select></label><label>字距（pt）<input id="pe-spacing" type="number" min="-2" max="10" step="0.1" value="0"></label><label>行距（倍）<input id="pe-leading" type="number" min="1" max="3" step="0.1" value="1.4"></label><label>分栏<select id="pe-columns"><option value="1">单栏</option><option value="2">双栏续排</option><option value="3">三栏续排</option></select></label><label>首行缩进（pt）<input id="pe-indent" type="number" min="0" step="0.5" value="0"></label><label>段前距（pt）<input id="pe-before" type="number" min="0" max="100" value="0"></label><label>段后距（pt）<input id="pe-after" type="number" min="0" max="100" value="0"></label><label>扩展方向<select id="pe-growth"><option value="auto">自动预选</option><option value="down">向下</option><option value="right">向右</option><option value="fixed">固定文本框</option></select></label></div><p id="pe-growth-reason"></p><details class="pe-position"><summary>位置与尺寸</summary><div class="pe-properties-grid"><label>X（pt）<input data-frame="x" type="number" step="1"></label><label>Y（pt）<input data-frame="y" type="number" step="1"></label><label>宽度（pt）<input data-frame="width" type="number" min="1"></label><label>高度（pt）<input data-frame="height" type="number" min="1"></label></div></details><button id="pe-recommend">重新评估方向</button><div class="pe-object-tools"><button id="pe-tables"><i data-icon="table"></i>表格单元格</button><button id="pe-link">接续段落</button><button id="pe-compare">本段原文对照</button><button id="pe-full-diff">全页输出对照</button><label>格式刷范围<select id="pe-style-scope"><option value="all">字符与段落</option><option value="character">仅字符</option><option value="paragraph">仅段落</option></select></label><button id="pe-copy-style">吸取样式</button><button id="pe-paste-style" disabled>应用样式</button><button id="pe-problems">查看遮挡</button><button id="pe-default-style">设为新增默认</button><label>新增样式<select id="pe-new-style"><option value="nearby">沿用附近文字</option><option value="default">使用默认样式</option></select></label></div><details class="pe-layers"><summary>叠放与选择</summary><label>相对原页面<select id="pe-page-layer"><option value="above">位于原页面上方</option><option value="below">位于原页面下方</option></select></label><div class="pe-object-tools"><button data-order="up">上移一层</button><button data-order="down">下移一层</button><button data-order="top">置于顶层</button><button data-order="bottom">置于底层</button></div><select id="pe-overlap-select" aria-label="选择重叠段落"><option value="">选择重叠段落…</option></select></details><p class="pe-scope">修改范围：当前段落。接续后仅影响所选段落。</p></aside><aside class="pe-font-panel" hidden><div class="pe-panel-heading"><strong>选择字体</strong><button id="pe-close-font" aria-label="关闭字体选择">×</button></div><button id="pe-font-match">按原文字形推荐</button><p id="pe-font-evidence">缺字自动优先匹配原字体轮廓与字宽。</p><input id="pe-font-search" type="search" placeholder="搜索字体名称…" aria-label="搜索字体"><label>应用于<select id="pe-font-script"><option value="all">全部文字</option><option value="latin">英文字母与数字</option><option value="cjk">中文等非拉丁文字</option></select></label><div id="pe-font-list"></div><p>有选区时应用于选区；没有选区时用于后续输入。换行效果直接显示在原页。</p></aside><div class="pe-notice" hidden><span id="pe-warning"></span><button id="pe-accept">保留重叠</button><button id="pe-overflow">显示溢出并保留</button><label class="pe-session-warning"><input id="pe-warning-only" type="checkbox">本次仅标记</label></div><div class="pe-status-row"><span id="pe-font-source" title="当前字符的字体解析来源"></span><span id="pe-status" role="status" aria-live="polite"></span><button id="pe-resolve-font" hidden>选择整段替代字体</button><button id="pe-fallback" hidden>字体替代详情</button></div><aside id="pe-fallback-panel" class="pe-font-panel" hidden></aside>`;
     let fontCatalog = null,
       styleClipboard = null,
       lastConflicts = [],
@@ -2503,8 +2503,7 @@ export function installFlowUI(ctx) {
         const p = point(e),
           x = Math.max(0, Math.min(w - 80, p.x)),
           y = Math.max(0, Math.min(h - 40, p.y));
-        newMode = false;
-        bar.querySelector("#pe-new").setAttribute("aria-pressed", "false");
+        setAdding(false);
         const nearest = [...candidates]
           .filter((c) => !c.reason)
           .sort(
@@ -3423,16 +3422,35 @@ export function installFlowUI(ctx) {
       hits.style.pointerEvents = linkMode ? "auto" : "";
       status("点击下一个文本框：保留各框边界，按连接顺序续排");
     });
+    function setAdding(enabled) {
+      newMode=enabled;
+      bar.querySelector("#pe-new").setAttribute("aria-pressed",String(enabled));
+      layer.classList.toggle("placing-text",enabled);
+      hits.inert=enabled;
+      bar.querySelector("#pe-cancel").disabled=!enabled && !model;
+      if (enabled) status("点击页面放置文字，按 Esc 取消");
+      else if (!model) status(candidates.length
+        ? t("第 {0} 页 · 已识别版面，可点击文字开始编辑",[page])
+        : t("第 {0} 页 · 点击“添加文字”创建文本框",[page]));
+    }
+    listen(document,"keydown",e=>{
+      if (!newMode || e.key!=="Escape" || e.isComposing || document.querySelector("#modal[open]"))return;
+      e.preventDefault();
+      e.stopPropagation();
+      setAdding(false);
+      bar.querySelector("#pe-new").focus({preventScroll:true});
+    },{capture:true});
     listen(bar.querySelector("#pe-new"), "click", () =>
       guarded(async () => {
+        closePanel();
+        if(newMode)return setAdding(false);
         await finish(false);
-        newMode = true;
-        bar.querySelector("#pe-new").setAttribute("aria-pressed", "true");
-        status("点击页面空白处添加文字");
+        if (!closed) setAdding(true);
       }),
     );
     listen(bar.querySelector("#pe-cancel"), "click", () => {
       closePanel();
+      if (newMode) return setAdding(false);
       cancelDraft();
     });
     listen(bar.querySelector("#pe-tables"), "click", () => {
@@ -3715,13 +3733,13 @@ export function installFlowUI(ctx) {
       ["pe-close-font", "close", ""],
     ])
       bar.querySelector("#" + id).innerHTML =
-        `<i data-icon="${iconName}"></i>${id === "pe-done" ? "<span>" + label + "</span>" : label}`;
+        `<i data-icon="${iconName}"></i>${id === "pe-done" || id === "pe-new" ? "<span>" + label + "</span>" : label}`;
     icons(bar);
     candidateButtons();
     status(
       candidates.length
         ? `第 ${page} 页 · 点击原页文字开始编辑 · 版式分析在后台进行`
-        : `第 ${page} 页 · ${result.editSummary?.message || "没有可直接替换的文字，可在格式面板添加文字"}`,
+        : `第 ${page} 页 · ${result.editSummary?.message || "点击“添加文字”创建文本框"}`,
     );
     return {
       page,
@@ -3730,11 +3748,12 @@ export function installFlowUI(ctx) {
       updateAI: (r) => {
         if (closed) return;
         ai = r;
-        if (!model) {
+        if (!model && !newMode) {
           status(
             ai.error
               ? "版式分析暂不可用，当前使用几何布局"
-              : `第 ${page} 页 · 已识别版面，可点击文字开始编辑`,
+              : candidates.length ? `第 ${page} 页 · 已识别版面，可点击文字开始编辑`
+              : t("第 {0} 页 · 点击“添加文字”创建文本框",[page]),
           );
           bar.querySelector("#pe-status").title = ai.error || "";
         }

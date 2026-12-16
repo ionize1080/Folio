@@ -119,6 +119,39 @@ def _recovery_inventory(doc):
     return meta,bookmarks,files,doc.is_tagged(),doc.get_formtype(),doc.get_pagemode(),pages
 
 
+def indexed_edit_source(data):
+    """Read a misplaced final index into a private working buffer for edits.
+
+    The viewer may already have resolved this document. Accept an alternate
+    parse only when the index is demonstrably misplaced and PDFium sees the
+    same page, text, outline and attachment inventory. No source file is
+    written. Object-stream and unsupported-filter repairs stay separate.
+    """
+    import io
+    import re
+    import pikepdf
+    import pypdfium2 as pdfium
+    if len(data)>64*1024**2:return None
+    match=re.search(rb'startxref\s+([0-9]{1,16})\s+%%EOF\s*$',data[-4096:])
+    if not match:return None
+    pos=int(match[1])
+    if re.match(rb'(?:xref\b|[0-9]+\s+[0-9]+\s+obj\b)',data[pos:pos+100]):return None
+    source=io.BytesIO(data)
+    out=io.BytesIO()
+    with pikepdf.open(source) as pdf:
+        _check_repair_source(pdf,False)
+        if not pdf.pages or len(pdf.pages)>2000:return None
+        if any('giving up on reading object' in w or 'unfilterable stream' in w
+               for w in pdf.get_warnings()):return None
+        pdf.save(out,stream_decode_level=pikepdf.StreamDecodeLevel.none,fix_metadata_version=False)
+    result=out.getvalue()
+    with pikepdf.open(io.BytesIO(result),attempt_recovery=False) as doc:
+        _check_repair_source(doc,False)
+    with pdfium.PdfDocument(data) as before,pdfium.PdfDocument(result) as after:
+        if _recovery_inventory(before)!=_recovery_inventory(after):return None
+    return result
+
+
 def _rebuild_xref(args):
     """Last resort for unreadable cross-reference streams, on a copy only.
 

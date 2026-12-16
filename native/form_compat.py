@@ -345,7 +345,16 @@ def _private_copy(data, page):
 def reopen(data, numbers, *, edit_view=False, private_page=False):
     from form_scopes import isolated
     from pdf_writer import clone_document
-    reader = PdfReader(io.BytesIO(data))
+    from pypdf.errors import PdfReadError
+    try:
+        reader = PdfReader(io.BytesIO(data))
+    except PdfReadError as exc:
+        if not edit_view or 'xref' not in str(exc).lower():raise
+        from qpdf_tools import indexed_edit_source
+        verified=indexed_edit_source(data)
+        if verified is None:raise
+        data=verified
+        reader=PdfReader(io.BytesIO(data))
     # Avoid a full clone for ordinary PDFs without eligible page-level calls.
     wanted = sorted(set(n for n in numbers if isinstance(n,int) and 1 <= n <= len(reader.pages)))
     selected = []

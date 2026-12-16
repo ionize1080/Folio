@@ -182,6 +182,9 @@ jobs:
       - name: Text outlines, inherited clips and recovery copies
         if: matrix.suite == 'prepress'
         run: node tests/text-outlines-2120.cjs && node tests/fit-ink-2120.cjs && node tests/xref-recovery-2120.cjs && node tests/ruby-edit-2120.cjs
+      - name: Preserve the source when the final cross-reference offset is misplaced
+        if: matrix.suite == 'prepress'
+        run: node tests/misplaced-index-2120.cjs
       - name: Localized compact panels and keyboard search
         if: matrix.suite == 'languages'
         run: node tests/panels-languages-2120.cjs
