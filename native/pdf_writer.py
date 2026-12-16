@@ -8,7 +8,39 @@ import sys
 from decimal import Decimal
 from math import isfinite
 from pypdf import PdfWriter
-from pypdf.generic import FloatObject, DictionaryObject, ArrayObject
+from pypdf.generic import FloatObject, DictionaryObject, ArrayObject, NameObject
+
+
+class _JoinedName(ValueError):
+    """A PDF separator was consumed as part of a name by the input parser."""
+
+
+def _normalized_reader(reader):
+    """Retokenize dictionaries only when an impossible NUL name was found.
+
+    ISO 32000-2 7.2.3 includes NUL as white space. pypdf 6.10 can parse the
+    palette base and upper bound in /DeviceRGB<NUL>255 as one name. A raw
+    byte replacement would corrupt literal strings, embedded files and images.
+    Let qpdf parse the object grammar and leave stream payloads encoded.
+    """
+    import io
+    import pikepdf
+    from pypdf import PdfReader
+    source=reader.stream
+    position=source.tell()
+    buffer=io.BytesIO()
+    try:
+        source.seek(0)
+        with pikepdf.open(source) as document:
+            if len(document.pages)!=len(reader.pages):
+                raise ValueError('规范化 PDF 分隔符后页数不符，原文已保留')
+            document.save(buffer,fix_metadata_version=False,
+                          stream_decode_level=pikepdf.StreamDecodeLevel.none,
+                          object_stream_mode=pikepdf.ObjectStreamMode.disable)
+    finally:
+        source.seek(position)
+    buffer.seek(0)
+    return PdfReader(buffer)
 
 
 class SourceFloat(FloatObject):
@@ -33,6 +65,8 @@ def preserve_source_numbers(writer):
     """
     numbers={}
     def preserve(value):
+        if isinstance(value,NameObject) and '\x00' in value:
+            raise _JoinedName('PDF 名称含无效的空字符')
         if not isinstance(value,FloatObject) or isinstance(value,SourceFloat):return value
         identity=id(value)
         if identity not in numbers:
@@ -48,6 +82,8 @@ def preserve_source_numbers(writer):
         seen.add(id(value))
         if isinstance(value,DictionaryObject):
             for key,child in list(value.items()):
+                if '\x00' in key:
+                    raise _JoinedName('PDF 名称含无效的空字符')
                 value[key]=preserve(child)
                 if isinstance(child,(DictionaryObject,ArrayObject)):pending.append(child)
         elif isinstance(value,ArrayObject):
@@ -56,7 +92,7 @@ def preserve_source_numbers(writer):
                 if isinstance(child,(DictionaryObject,ArrayObject)):pending.append(child)
     return writer
 
-def clone_document(reader):
+def clone_document(reader, *, _retry=True):
     before=sys.getrecursionlimit()
     try:
         sys.setrecursionlimit(max(before,5000))
@@ -67,6 +103,9 @@ def clone_document(reader):
         if header in ('%PDF-1.4','%PDF-1.5','%PDF-1.6','%PDF-1.7','%PDF-2.0') and header>writer.pdf_header:
             writer.pdf_header=header
         return preserve_source_numbers(writer)
+    except _JoinedName:
+        if not _retry or reader.is_encrypted:raise
+        return clone_document(_normalized_reader(reader),_retry=False)
     except RecursionError as exc:
         raise ValueError('PDF 对象层级超过安全写入预算；原文件和编辑草稿已保留') from exc
     finally:

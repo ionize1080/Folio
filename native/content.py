@@ -586,6 +586,50 @@ def _inverse_at(stream,position,cache):
     if abs(det)<1e-12:raise ValueError('页面变换不可逆')
     return [d/det,-b/det,-c/det,a/det,(c*f-d*e)/det,(b*e-a*f)/det]
 
+def _opaque_stream(refs):
+    # ISO 32000-2 7.4. A reader can stop at an unknown content filter instead
+    # of skipping it. Place independent additions before that stream; do not
+    # feed opaque data through the content parser or drop the original bytes.
+    ordinary={'/ASCIIHexDecode','/ASCII85Decode','/LZWDecode','/FlateDecode',
+              '/RunLengthDecode','/CCITTFaxDecode','/JBIG2Decode','/DCTDecode',
+              '/JPXDecode','/Crypt','/AHx','/A85','/LZW','/Fl','/RL','/CCF','/DCT'}
+    for ref in refs:
+        stream=ref.get_object()
+        if not isinstance(stream,StreamObject):continue
+        filters=stream.get('/Filter')
+        if filters is None:continue
+        filters=filters.get_object()
+        if any(str(f.get_object()) not in ordinary for f in (filters if isinstance(filters,ArrayObject) else [filters])):
+            return True
+    return False
+
+
+def _ocr_slot(page, owned):
+    """Recognize a standalone Folio paint trailer without parsing source ink.
+
+    On repeated OCR the paint can stay in place. Swapping the page-local
+    Form preserves the source streams, their exact coordinates and colors,
+    and avoids adding a new graphics-state wrapper for every correction.
+    """
+    import re
+    if len(owned)!=1:return
+    name=next(iter(owned))
+    if not re.fullmatch(r'/FolioEdit[0-9]+',str(name)):return
+    contents=page.get('/Contents')
+    contents=contents.get_object() if hasattr(contents,'get_object') else contents
+    if not isinstance(contents,ArrayObject):return
+    # Only inspect wrappers created by compose(), never scan image bytes or
+    # treat a Do inside a literal string as a Form invocation.
+    target=str(name).encode('ascii')
+    for ref in reversed(contents):
+        stream=ref.get_object()
+        if not isinstance(stream,StreamObject) or stream.get('/Filter'):
+            continue
+        data=stream.get_data()
+        if not data or len(data)>65536 or not re.fullmatch(rb'(?:Q\n)?(?:q\n/FolioEdit[0-9]+ Do\nQ\n)+',data):continue
+        if data.count(b'\n'+target+b' Do\n')==1:return name
+
+
 def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tagged_preview_page=None,targeted=False,column_ids=None,patch_streams=None):
     from pdf_writer import clone_document
     reader=PdfReader(io.BytesIO(data))
@@ -603,7 +647,7 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
     bypage={};stream_cache={};width_cache={}
     for e in edits:bypage.setdefault(e['page'],{'edits':[],'blocks':[]})['edits'].append(e)
     # blocks can be an iterator read from a JSON-lines file. At most one page's result is held per fragment.
-    def form(page,blob,align_top=False,ocr_layer=False):
+    def form(page,blob,align_top=False,ocr_layer=False,slot=None):
         from generated_cmaps import repair
         blob=repair(blob)
         source=PdfReader(io.BytesIO(blob));p=source.pages[0]
@@ -659,6 +703,9 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         resources=DictionaryObject(dict(current or {}));page[NameObject('/Resources')]=resources
         old=resources.get('/XObject',{});old=old.get_object() if hasattr(old,'get_object') else old
         xs=DictionaryObject(dict(old));resources[NameObject('/XObject')]=xs
+        if slot is not None:
+            xs[slot]=ref
+            return []
         j=1
         while NameObject(f'/FolioEdit{j}') in xs:j+=1
         name=NameObject(f'/FolioEdit{j}');xs[name]=ref
@@ -984,9 +1031,15 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
         if bs:
             # Replace only our own identified layer. Unknown third-party hidden
             # text and original vector content remain untouched.
-            resources=page.get('/Resources',{});xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs
+            resources=page.get('/Resources',{})
+            resources=resources.get_object() if hasattr(resources,'get_object') else resources
+            xs=resources.get('/XObject',{});xs=xs.get_object() if hasattr(xs,'get_object') else xs
             owned={name for name,ref in xs.items() if ref.get_object().get('/FolioOCRVersion')==1}
-            if owned:
+            slot=_ocr_slot(page,owned)
+            if slot is not None:
+                form(page,fragment(width,height,[],bs),ocr_layer=True,slot=slot)
+                bs=[]
+            elif owned:
                 from clip_contract import source_content
                 stream=source_content(page.get('/Contents'),writer)
                 stream.operations=[(a,o) for a,o in stream.operations if not(o==b'Do' and a and a[0] in owned)]
@@ -1001,11 +1054,15 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
             for blob,align_top,behind,is_ocr in blobs:
                 if behind:before.operations+=form(page,blob,align_top,is_ocr)
                 else:end.operations+=form(page,blob,align_top,is_ocr)
-            before.operations.append(([],b'q'))
             oldref=page.raw_get('/Contents') if '/Contents' in page else None
             old=oldref.get_object() if oldref is not None else None
             refs=list(old) if isinstance(old,ArrayObject) else ([oldref] if oldref is not None else [])
-            page[NameObject('/Contents')]=ArrayObject([writer._add_object(before),*refs,writer._add_object(end)])
+            if _opaque_stream(refs):
+                before.operations+=end.operations[1:]
+                page[NameObject('/Contents')]=ArrayObject([writer._add_object(before),*refs])
+            else:
+                before.operations.append(([],b'q'))
+                page[NameObject('/Contents')]=ArrayObject([writer._add_object(before),*refs,writer._add_object(end)])
         images=[e for e in es if e.get('type')=='inserted-image' and not e.get('delete')]
         if images:
             from image_edit import operations as image_operations
