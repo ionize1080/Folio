@@ -210,16 +210,25 @@ def omitted_owned_glyph(entry, description, decoded):
     actual=entry.get('actualText')
     marks=entry.get('semanticScopes',())
     box=description.get('bounds',())
-    return bool(scope and scope['at']==entry.get('flowGroup')
-            and len(marks)==1 and marks[0]['count']==1
-            and scope['at']<marks[0]['at']<entry['at']<marks[0]['end']<scope['end']
-            # U+00AD is normally discretionary. In a generated one-glyph
-            # show it can also be an explicitly painted line-end hyphen.
-            and isinstance(actual,str) and len(actual)==1
-            and (actual.isprintable() or actual=='\xad')
-            and not actual.isspace() and actual in entry.get('flowText','')
-            and (decoded==actual or (actual=='-' and decoded=='\xad'))
-            and len(box)==4 and box[2]>box[0] and box[3]>box[1])
+    if (not scope or scope['at']!=entry.get('flowGroup') or len(marks)!=1 or marks[0]['count']!=1
+            or not scope['at']<marks[0]['at']<entry['at']<marks[0]['end']<scope['end']
+            or not isinstance(actual,str) or actual not in entry.get('flowText','') or len(box)!=4):
+        return False
+    # A generated blank may carry a legacy C1 code, either the original
+    # missing standard-font slot or an NBSP with its source code suffix.
+    # Require one actual space show, zero ink and exact paragraph ownership.
+    if decoded in (' ','\xa0'):
+        return bool(len(actual) in (1,2) and 0x80<=ord(actual[-1])<=0x9f
+                    and actual[:-1] in ('','\xa0') and box[0]==box[2] and box[1]==box[3])
+    if len(actual)!=1 or actual.isspace() or not (box[2]>box[0] and box[3]>box[1]):
+        return False
+    # Legacy Type1C fonts sometimes map visible ink to a C0 code. An
+    # empty fallback glyph is not evidence of that source character.
+    if 0<ord(actual)<32:
+        return decoded==actual and box[2]-box[0]>.1 and box[3]-box[1]>.1
+    # A discretionary hyphen can be an explicitly painted line-end hyphen.
+    return ((actual.isprintable() or actual=='\xad')
+            and (decoded==actual or (actual=='-' and decoded=='\xad')))
 
 def actual_ligature(entry,description,decoded):
     # A PDF producer may explicitly spell a single fi glyph as two letters

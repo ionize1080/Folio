@@ -103,7 +103,7 @@ class CIDVariants:
                 spans.append((offset if spans else 0, rank))
             offset += len(source.encode('utf-16-le')) // 2
             cursor += len(source)
-        if cursor != len(text):
+        if text[cursor:].strip(' '):
             raise ValueError('Ambiguous glyph offsets')
         obj['fontSpans'] = [{'start': start, 'fontKey': self._key(rank, budget)}
                             for start, rank in spans]

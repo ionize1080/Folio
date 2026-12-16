@@ -145,12 +145,16 @@ def _cached_expansion(blob):
     return fixed
 
 
-def subset_fonts(doc):
+def subset_fonts(doc, written=None):
     """Use the fast native subsetter after making its metric input lossless."""
     seen = set()
+    cff = set()
     for xref in range(1, doc.xref_length()):
         kind, value = doc.xref_get_key(xref, 'FontFile2')
         if kind != 'xref':
+            kind, value = doc.xref_get_key(xref, 'FontFile3')
+            if kind == 'xref':
+                cff.add(int(value.split()[0]))
             continue
         ref = int(value.split()[0])
         if ref in seen:
@@ -164,7 +168,16 @@ def subset_fonts(doc):
             # much smaller subset normally.
             doc.update_stream(ref, fixed, compress=False)
             doc.xref_set_key(ref, 'Length1', str(len(fixed)))
-    doc.subset_fonts()
+    if not cff:
+        doc.subset_fonts()
+        return
+    from cff_subset import protected_programs
+    programs = dict(protected_programs(doc,cff,written))
+    if seen or cff-programs.keys():
+        doc.subset_fonts()
+    for stream,subset in programs.items():
+        doc.update_stream(stream,subset)
+        doc.xref_set_key(stream,'Length1',str(len(subset)))
 
 
 def cid_widths(cid):

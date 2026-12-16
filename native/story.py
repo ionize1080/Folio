@@ -245,7 +245,7 @@ def layout(model):
         if not more: break
     writer.end_page(); writer.close()
     from generated_cmaps import repair
-    blob=repair(buf.getvalue())
+    blob=repair(buf.getvalue(),story_text=text)
     from shaped_cmaps import repair_story_ligatures
     blob=repair_story_ligatures(blob,text)
     if m.get('allowOverflow'):

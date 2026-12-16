@@ -91,6 +91,10 @@ class GlyphWriter:
                           f'{rgb} rg {rgb} RG {2 if bold else 0} Tr {number((stroke or size*.025) if bold else 0)} w 1 M\n'+
                           f'/Span << /ActualText <{semantic}> >> BDC\n{show}\nEMC\n')
 
+    @property
+    def written_gids(self):
+        return self._written
+
     def finish(self):
         from generated_cmaps import prefer_written_scalars
         doc=self.page.parent

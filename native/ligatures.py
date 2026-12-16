@@ -16,17 +16,33 @@ def mapped_scalar(text):
         return text[0]
     return LIGATURES.get(text,text)
 
-def split_suffix(glyphs, mapping, index, coverage):
+def split_suffix(glyphs, mapping, index, coverage, text=None):
     """A legacy code can survive deletion of the first letter of a ligature.
 
-    Keep it with the surviving final letter, never with an inserted or
-    unrelated neighbour. Verify the complete original cluster first.
+    Keep it with the surviving final letter or its immediately repeated
+    copy. Verify the complete original cluster first.
     """
-    if not 1<=index<len(mapping) or mapping[index] is None or mapping[index-1]!=mapping[index]-1:
+    if not 1<=index<len(mapping) or mapping[index] is None:
         return False
     end=mapping[index]
     if not 0<=end<len(glyphs) or len(glyphs[end]['text'])!=1 or not 0x80<=ord(glyphs[end]['text'])<=0x9f:
         return False
+    if mapping[index-1]!=end-1:
+        # The prefix matcher assigns the original i to the first i in
+        # fi -> fii. The repeated letter immediately before the source
+        # suffix is identical. No other insertion may inherit that suffix.
+        if (not text or index<2 or end<1 or mapping[index-1] is not None or
+                mapping[index-2]!=end-1 or text[index-2:index]!=glyphs[end-1]['text']*2
+                or text[index]!=glyphs[end]['text']):
+            return False
+    if end and glyphs[end-1]['text']=='\xa0':
+        first,second=glyphs[end-1:end+1]
+        return bool(0xa0 in coverage and not first.get('synthetic') and not second.get('synthetic')
+                    and first['end']==second['start'] and all(first.get(k)==second.get(k) for k in FIELDS)
+                    and abs(first['originX']-second['originX'])<=.001
+                    and abs(first['baseline']-second['baseline'])<=.001
+                    and 0<first.get('w',0) and abs(first['w']-second.get('w',0))<=.001
+                    and max(first.get('h',1),second.get('h',1))<=.025)
     for sequence,scalar in LIGATURES.items():
         start=end-len(sequence)
         if start<0 or ord(scalar) not in coverage:

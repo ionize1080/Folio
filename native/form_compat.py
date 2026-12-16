@@ -111,6 +111,24 @@ def balanced(ops, foreign=False, orphan_mcids=False, optional_resources=None, *,
     return not text and (not (depth or marked) or (allow_open_tail and not foreign))
 
 
+def _finish_abandoned_widget_path(ops):
+    """End an unfinished path in an isolated, flattened /Tx appearance.
+
+    A few producers emit 're W BT ... ET Q' with no path-ending operator.
+    The W never takes effect (ISO 32000-2, 8.5.4). Adding n *after* W
+    would incorrectly clip text at the edge. In the private expansion,
+    replace the abandoned W with n so it cannot consume the next Form's
+    BBox or keep a replacement paragraph opaque on reopening.
+    """
+    if (len(ops)<11 or [op for _,op in ops[:6]]!=[b'q',b'BMC',b'q',b're',b'W',b'BT']
+            or ops[1][0]!=['/Tx'] or len(ops[3][0])!=4 or ops[4][0]
+            or [op for _,op in ops[-4:]]!=[b'ET',b'Q',b'EMC',b'Q']):
+        return
+    allowed=(b'Tf',b'g',b'rg',b'k',b'Td',b'Tm',b'Tc',b'Tw',b'Tz',b'TL',b'Ts',b'T*',*SHOWS)
+    if all(op in allowed for _,op in ops[6:-4]) and any(op in SHOWS for _,op in ops[6:-4]):
+        ops[4]=([],b'n')
+
+
 def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
     from form_scopes import enclose, isolated
     from content_layers import eligible, RESOURCE_OPERATORS
@@ -249,6 +267,8 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
                     if (len(values) > index if index >= 0 else bool(values)) and isinstance(values[index], NameObject):
                         values[index] = renames.get((kind, str(values[index])), values[index])
                 rewritten.append((values, operator))
+            if external:
+                _finish_abandoned_widget_path(rewritten)
             scoped = scoped and external and (not wrappers or group is not None or transparency)
             begin = len(out)
             out.extend([([], b'q'), ([FloatObject(v) for v in matrix], b'cm'),

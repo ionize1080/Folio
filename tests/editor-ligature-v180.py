@@ -62,6 +62,41 @@ with patch('fontTools.t1Lib.T1Font',ExtensionFixture):
  obj=copy.deepcopy(original);suggest_delimiter(obj,{},show,{16:'('})
  assert obj['outlineInferred'] and obj['text']==obj['glyphs'][0]['text']=='('
  assert obj['signature']=='stable' and obj['fontKey']=='face'
+ group=copy.deepcopy(original)
+ group.update(text='\x10\x11 ',glyphs=[dict(text=c,w=4,h=21) for c in '\x10\x11'])
+ pair=([[b'\x10',-5,b'\x11']],b'TJ')
+ broken=copy.deepcopy(group)
+ broken['glyphs'][1]['text']='x'
+ suggest_delimiter(broken,{},pair,{16:'(',17:')'})
+ assert broken['text']=='\x10\x11 ' and broken['glyphs'][0]['text']=='\x10'
+ suggest_delimiter(group,{},pair,{16:'(',17:')'})
+ assert group['text']=='() ' and group['outlineInferred']
+ assert ''.join(g['text'] for g in group['glyphs'])=='()'
+ gap=copy.deepcopy(original)
+ gap.update(text='\x10 \x11',glyphs=[dict(text=c,w=0 if c==' ' else 4,h=0 if c==' ' else 21) for c in '\x10 \x11'])
+ ambiguous=copy.deepcopy(gap);ambiguous['glyphs'][1]['w']=1
+ suggest_delimiter(ambiguous,{},pair,{16:'(',17:')'})
+ assert ambiguous['text']=='\x10 \x11'
+ suggest_delimiter(gap,{},pair,{16:'(',17:')'})
+ assert gap['text']=='( )'
+class MathFixture(Type1Fixture):
+ def __init__(self,*args):
+  super().__init__(*args)
+  self.font['Encoding'][4:6]=['squaresolid','squaresmallsolid']
+  self.font['Encoding'][65]='A'
+ def getGlyphSet(self):
+  return {n:Glyph() for n in ['.notdef','squaresolid','squaresmallsolid','A']}
+with patch('fontTools.t1Lib.T1Font',MathFixture):
+ for _ in range(2):
+  hints={};resolved={}
+  _,chars=restore_type1(b'math',None,'ABCDEF+MSAM10',code_hints=hints,code_map=resolved)
+  assert chars==set(map(ord,'A■⋅')) and hints=={4:'■',5:'⋅'}
+  assert resolved=={'A':'A','\x04':'■','\x05':'⋅'}
+  hints.clear();resolved.clear()
+ hints={};_,chars=restore_type1(b'math',{'\x05':'X'},'MSAM10',code_hints=hints)
+ assert chars==set(map(ord,'X■')) and hints=={4:'■'}
+ hints={};_,chars=restore_type1(b'math',None,'Other',code_hints=hints)
+ assert chars=={ord('A')} and not hints
 from ligatures import cluster
 gs=[dict(text=c,originX=10,baseline=40,start=i,end=i+1) for i,c in enumerate('fi\x8d')]
 assert cluster(gs,0,{0xfb01})==('ﬁ','fi\x8d',3)

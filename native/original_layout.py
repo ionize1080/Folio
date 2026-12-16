@@ -373,18 +373,38 @@ def render(m):
                 return None
             suffixes.add(i)
         if (0x80<=ord(ch)<=0x9f and i not in ligature_members and i>0
-                and not tokens[-1]['synthetic'] and tokens[-1]['fontKey']==key):
+                and not tokens[-1]['synthetic'] and tokens[-1]['fontKey']==key
+                and tokens[-1]['color']==color):
             if inherited is None:inherited=[{**g,**g['style']} for g in gs]
-            if split_suffix(inherited,mapping,i,font['coverage']):
+            if split_suffix(inherited,mapping,i,font['coverage'],text):
                 suffixes.add(i)
-        if (ord(ch) not in font['coverage'] and i not in suffixes
+        physical=ch
+        if (0x80<=ord(ch)<=0x9f and i not in suffixes and i not in ligature_members
+                and old_index is not None and old_index+1<len(gs)
+                and source['style'].get('fontResolution')=='standard'
+                and not source.get('synthetic') and ord(ch) not in font['coverage']
+                and 32 in font['coverage']):
+            # A missing code of a nonembedded standard face can occupy a
+            # blank slot. PDFium reports a .001 em minimum height there.
+            # Verify the em fraction, actual width and next origin separately.
+            size=source['style']['size']
+            blank=measure(font['path'],' ',size)*source['style'].get('horizontalScale',100)/100
+            following=gs[old_index+1]
+            if (blank>0 and 0<source.get('h',0)<=size*.0015
+                    and abs(source['w']-blank)<.002
+                    and abs(following['baseline']-source['baseline'])<.002
+                    and abs(following['originX']-source['originX']-blank)<.002):
+                physical=' '
+        if (ord(physical) not in font['coverage'] and i not in suffixes
                 and not (i in ligature_members and key==source['style'].get('fontKey'))):
+            if ord(ch)<32 or 127<=ord(ch)<=159:
+                return None
             actual=fallback(key,ch)
             if not actual:return None
             details.append({'start':offsets[i],'end':offsets[i+1],'text':ch,'original':font['name'],'actual':actual['name'],'match':actual['match'],'confidence':actual['confidence']})
         path=actual['path']
         size=source['style']['size'];scale=source['style'].get('horizontalScale',100)/100
-        width=0 if i in suffixes else measure(path,ch,size)*scale
+        width=0 if i in suffixes else measure(path,physical,size)*scale
         reference_width=(measure(font['path'],old[i],size)*scale
                          if len(text)==len(old) and old[i]!=ch else width)
         spacing=source['style'].get('charSpacing',0)
@@ -408,7 +428,14 @@ def render(m):
         if old_index is not None and old_index+1<len(gs) and abs(gs[old_index+1]['baseline']-source['baseline'])<.5:
             original_advance=gs[old_index+1]['originX']-source['originX']
             if original_advance>=0:advance=original_advance
-        tokens.append({'text':ch,'path':path,'size':size,'scale':scale,'color':color,'coverage':actual['coverage'],'advance':advance,'width':width,'referenceWidth':reference_width,'fontKey':key,'fallbackFont':path!=font['path'],'old':old_index,'synthetic':bool(source.get('synthetic') and old_index is not None),'start':offsets[i],'end':offsets[i+1]})
+        if i in suffixes and i>=2 and mapping[i-1] is None and mapping[i-2]==old_index-1:
+            # A source ligature and its trailing code share a single origin.
+            # Move the cluster advance before the insertion, so a repeated
+            # letter starts after the ligature rather than painting on it.
+            if advance<=0:return None
+            tokens[i-2]['advance']+=advance
+            advance=0
+        tokens.append({'text':ch,'physical':physical,'path':path,'size':size,'scale':scale,'color':color,'coverage':actual['coverage'],'advance':advance,'width':width,'referenceWidth':reference_width,'fontKey':key,'fallbackFont':path!=font['path'],'old':old_index,'synthetic':bool(source.get('synthetic') and old_index is not None),'start':offsets[i],'end':offsets[i+1]})
     boundaries=set();previous=None
     for i,g in enumerate(gs):
         if not g['text'].strip():continue
@@ -514,7 +541,7 @@ def render(m):
         # They paint no ink, but otherwise ActualText on adjacent letters can
         # suppress the reader's geometric word separator on reopening.
         if (not t['synthetic'] or t['text'].isspace()) and i>=painted:
-            scalar,actual,count=cluster(tokens,i,t['coverage']) if t['text'] in initials else (t['text'],t['text'],1)
+            scalar,actual,count=cluster(tokens,i,t['coverage']) if t['text'] in initials else (t['physical'],t['text'],1)
             painted=i+count
             if painted in suffixes:
                 actual+=tokens[painted]['text']
@@ -538,7 +565,7 @@ def render(m):
     original_box,preview_bounds=expand_preview(page)
     svg=page.get_svg_image(text_as_path=True);page.set_mediabox(original_box)
     from font_metrics import subset_fonts
-    subset_fonts(doc);blob=doc.tobytes(garbage=3,deflate=True);doc.close()
+    subset_fonts(doc,writer.written_gids);blob=doc.tobytes(garbage=3,deflate=True);doc.close()
     from generated_cmaps import repair
     blob=repair(blob,generated=True)
     # PDFium can give an invisible trailing space an advance beyond the ink

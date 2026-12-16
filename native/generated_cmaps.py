@@ -9,7 +9,7 @@ _GENERATED_ENTRY=re.compile(
     rb'(?m)^([ \t]*<([a-fA-F0-9]{4})>[ \t]+(?:<([a-fA-F0-9]{4})>[ \t]+)?)'
     rb'<([a-fA-F0-9]{4,6})>(?=[ \t]*\r?$)')
 
-def prefer_written_scalars(data, written):
+def prefer_written_scalars(data, written, *, originals=None):
     """Fix ambiguous inverses only in a fresh MuPDF Identity-H CMap.
 
     A Type 1 subset can map U+2212 and U+2A7E to the same minus outline.
@@ -30,17 +30,43 @@ def prefer_written_scalars(data, written):
         base=int(match[4],16)
         if not match[3]:
             cp=written[first]
+            if originals is not None and originals.get(first)!=base:return match[0]
             return match[0] if cp==base else match[1]+target(cp)
         # Keep one range record so the block's declared count stays exact.
         # An array preserves every unaffected target, including the neighbours.
         if base+last-first>0x10ffff or base<=0xdfff and base+last-first>=0xd800:
             return match[0]
         changed={gid:written[gid] for gid in gids[start:bisect_right(gids,last)]
-                 if written[gid]!=base+gid-first}
+                 if written[gid]!=base+gid-first and
+                 (originals is None or originals.get(gid)==base+gid-first)}
         if not changed:return match[0]
         return match[1]+b'['+b' '.join(target(changed.get(gid,base+gid-first))
                                      for gid in range(first,last+1))+b']'
     return _GENERATED_ENTRY.sub(replace,data)
+
+
+def _story_aliases(doc, font, data, requested, unexpected):
+    """Recover a unique Unicode alias in a freshly shaped Story fragment.
+
+    Some TeX fonts give vertical bar and club suit the same code in the
+    underlying font program. Verify both scalars against this exact face,
+    the emitted GID and the generated ToUnicode destination before editing.
+    A fragment using two aliases of a glyph needs per-show handling.
+    """
+    import fitz
+    if not unexpected or font[1] not in ('otf','ttf') or font[2]!='Type0' or font[5]!='Identity-H':
+        return data
+    program=doc.extract_font(font[0])[3]
+    if not program:return data
+    face=fitz.Font(fontbuffer=program)
+    original={gid:cp for cp,gid in unexpected if face.has_glyph(cp)==gid}
+    if not original:return data
+    chosen={}
+    for cp in requested:
+        gid=face.has_glyph(cp)
+        if gid in original and chosen.setdefault(gid,cp)!=cp:
+            chosen[gid]=None
+    return prefer_written_scalars(data,chosen,originals=original)
 
 RANGE=re.compile(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{5,6})>\s*$')
 CHAR=re.compile(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{5,6})>\s*$')
@@ -83,11 +109,17 @@ def expand_ligatures(data):
     data=re.sub(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{4})>\s*$',interval,data)
     return re.sub(rb'(?m)^(\s*<[0-9a-fA-F]{1,4}>\s*)<([fF][bB]0[0-6])>\s*$',lambda m:m[1]+destination(int(m[2],16)),data)
 
-def repair(blob, generated=False, logical_text=''):
+def repair(blob, generated=False, logical_text='', *, story_text=''):
     import fitz
     with fitz.open(stream=blob,filetype='pdf') as doc:
         changed=False;seen=set()
+        requested=set(map(ord,story_text))
         for page in doc:
+            unexpected=set()
+            if requested:
+                unexpected={(cp,gid) for s in page.get_texttrace() for cp,gid,*_ in s['chars']
+                            if gid>0 and 0<cp<=0x10ffff and cp!=0xfffd and cp not in requested
+                            and not chr(cp).isspace()}
             for font in page.get_fonts(full=True):
                 if generated and doc.xref_get_key(font[0],'Subtype')==('name','/Type0') and doc.xref_get_key(font[0],'Encoding')==('name','/Identity-H'):
                     doc.xref_set_key(font[0],'FolioGIDEncoding','/Identity');changed=True
@@ -95,7 +127,8 @@ def repair(blob, generated=False, logical_text=''):
                 if kind!='xref':continue
                 ref=int(value.split()[0])
                 if ref in seen:continue
-                seen.add(ref);data=doc.xref_stream(ref);fixed=repair_map(data)
+                seen.add(ref);data=doc.xref_stream(ref)
+                fixed=repair_map(_story_aliases(doc,font,data,requested,unexpected) if unexpected else data)
                 if generated:fixed=expand_ligatures(fixed)
                 # A shared hyphen glyph may invert to U+00AD after subsetting.
                 # For a generated fragment that contains only visible hyphens,

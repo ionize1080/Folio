@@ -267,18 +267,25 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                         if name not in aliases:raise ValueError(reason)
                         original=fitz.Font(aliases[name]);blob=original.buffer
                     original=fitz.Font(fontbuffer=blob);coverage=set(original.valid_codepoints())
-                    if ext in ('pfa','pfb'):
+                    if (ext=='cff' and f.get('/Subtype')=='/Type1' and
+                            '/ToUnicode' not in f and '/Encoding' not in f):
+                        from type1_restore import cff_symbols
+                        mapping,hints=cff_symbols(blob,name,original,coverage)
+                        if hints:
+                            coverage=mapping.keys()
+                            delimiters[str(resource)]=hints
+                    elif ext in ('pfa','pfb'):
                         from type1_restore import restore_type1
                         cmap,_=parse_unicode(f) if f.get('/ToUnicode') else (None,None)
                         descriptor=f.get('/FontDescriptor',{}).get_object()
                         program=descriptor.get('/FontFile')
                         program=program.get_object() if program else {}
                         segments=tuple(int(program.get(k,-1)) for k in ('/Length1','/Length2','/Length3'))
-                        hints={}
+                        hints={};resolved={}
                         blob,coverage=restore_type1(blob,cmap,name,segments,f.get('/Encoding'),
-                                                    code_gids=simple_gids,code_hints=hints)
+                                                    code_gids=simple_gids,code_hints=hints,code_map=resolved)
                         if hints:
-                            cmap={**{chr(i):s for i,s in hints.items()},**cmap}
+                            cmap=resolved
                             delimiters[str(resource)]=hints
                         if cmap and simple_gids:
                             from ligatures import mapped_scalar

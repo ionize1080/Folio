@@ -3786,7 +3786,7 @@
   "没有符合条件的工具，请换个关键词。": "No matching tools. Try another search.",
   "此对象的页面变换参数不完整，已保留原对象。其他区域仍可编辑。": "This object has an incomplete transformation matrix. It was preserved. You can still edit other areas.",
   "表格边界不确定，按文档中的段落标签编辑": "The table grid is uncertain. Editing follows the document’s paragraph tags.",
-  "根据内嵌字体中的字形名称恢复了数学括号，请在应用前核对。": "The math brackets were inferred from glyph names in the embedded font. Check them before applying.",
+  "根据内嵌字体中的字形名称恢复了符号，请在应用前核对。": "Symbols were inferred from glyph names in the embedded font. Check them before applying.",
   "根据本机字体的字形推测了拉丁文字，请在应用前核对字符。": "Latin text was inferred from matching glyph shapes in a local font. Check the characters before applying.",
   "根据本机字体的轮廓和字宽推测了文字，请在应用前核对字符。": "Text was inferred from matching outlines and advances in a local font. Check the characters before applying.",
   "同一字符有多种字形，部分字形无法定位，请核对外观": "This text uses multiple shapes for the same character. Some could not be matched. Check their appearance.",

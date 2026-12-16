@@ -8,29 +8,83 @@ _restored = OrderedDict()
 _MAX_BYTES = 16 * 1024**2
 
 
-_DELIMITER = re.compile(r'(parenleft|parenright|braceleft|braceright|bracketleft|bracketright)(?:big|Big|bigg|Bigg)')
-_REVIEW = '根据内嵌字体中的字形名称恢复了数学括号，请在应用前核对。'
+_DELIMITER = re.compile(r'((?:paren|brace|bracket|floor|ceiling)(?:left|right))(?:big|Big|bigg|Bigg)')
+_CORNERS = {'ceilingleft':'⌈','ceilingright':'⌉','floorleft':'⌊','floorright':'⌋'}
+_REVIEW = '根据内嵌字体中的字形名称恢复了符号，请在应用前核对。'
+# AMS and Latin Modern glyph names not covered by AGL. Limit the aliases to
+# the corresponding families and embedded names, never a byte position alone.
+_TEX_SYMBOLS = (
+    (re.compile(r'MSAM\d+'), {'squaresolid':'■','squaresmallsolid':'⋅',
+                             'forcesbar':'⊪','satisfies':'⊨','circleminus':'⊖'}),
+    (re.compile(r'MSBM\d+'), {'epsiloninv':'϶'}),
+    (re.compile(r'(?:LMMathSymbols\d+-Regular|CMSY\d+)'),
+        {'equivasymptotic':'≍','negationslash':'\u0338'}),
+    (re.compile(r'LMRoman\d+-Regular'), {'hyphendbl.alt':'⹀'}),
+)
+
+
+def _symbols(name):
+    family=name.split('+')[-1]
+    return next((aliases for pattern,aliases in _TEX_SYMBOLS if pattern.fullmatch(family)),{})
+
+
+def cff_symbols(blob,name,face,coverage):
+    """Resolve a Type1C built-in encoding only with an unambiguous charset."""
+    symbols=_symbols(name)
+    if not symbols or blob[:1]!=b'\x01':return None,{}
+    from browser_fonts import read_cff
+    _,top=read_cff(blob)
+    if hasattr(top,'ROS') or not isinstance(top.Encoding,list):return None,{}
+    gids={glyph:gid for gid,glyph in enumerate(top.charset)}
+    if len(gids)!=len(top.charset):return None,{}
+    mapping={cp:face.has_glyph(cp) for cp in coverage}
+    hints={}
+    for i,glyph in enumerate(top.Encoding[:256]):
+        if glyph not in symbols or not gids.get(glyph):continue
+        scalar=symbols[glyph]
+        if mapping.setdefault(ord(scalar),gids[glyph])!=gids[glyph]:
+            return None,{}
+        hints[i]=scalar
+    return (mapping,hints) if hints else (None,{})
 
 
 def suggest_delimiter(obj,entry,operation,hints):
-    """Relabel only one missing byte, never a tagged or substituted range."""
+    """Relabel exact source bytes, never a tagged or substituted range."""
     if (not obj.get('flowEditable') or not obj.get('fontKey') or
             entry.get('semanticScopes') or entry.get('structureScopes') or
             'flowGroup' in entry or obj.get('renderMode') not in (0,2)):
         return
     from cid_variants import identity_codes
     codes=list(identity_codes(operation,True))
-    if len(codes)!=1 or codes[0] not in hints:return
     glyphs=obj.get('glyphs',())
-    literal=chr(codes[0])
-    if (obj.get('text')!=literal or len(glyphs)!=1 or glyphs[0].get('text')!=literal
-            or not (glyphs[0].get('w',0)>0 and glyphs[0].get('h',0)>0)):
+    text=obj.get('text','')
+    if not codes or len(text)<len(glyphs) or text[len(glyphs):].strip(' '):
         return
-    obj.update(text=hints[codes[0]],outlineInferred=True,fontFallback=_REVIEW)
-    glyphs[0]['text']=obj['text']
+    # A generated inter-word space has no ink or advance in the glyph list.
+    # Skip it only when the show contains no space bytes and counts agree.
+    indices=range(len(glyphs))
+    if len(codes)!=len(glyphs) and 32 not in codes:
+        indices=[i for i,g in enumerate(glyphs) if not
+                 (g.get('text')==text[i]==' ' and g.get('w')==g.get('h')==0)]
+    if len(indices)!=len(codes):return
+    changes={}
+    for code,i in zip(codes,indices):
+        glyph=glyphs[i]
+        if text[i]!=glyph.get('text'):return
+        if code not in hints:continue
+        if text[i]==hints[code]:continue
+        if (text[i]!=chr(code) or not (glyph.get('w',0)>0 and glyph.get('h',0)>0)):
+            return
+        changes[i]=hints[code]
+    if not changes:
+        return
+    new=list(text)
+    for i,value in changes.items():
+        new[i]=glyphs[i]['text']=value
+    obj.update(text=''.join(new),outlineInferred=True,fontFallback=_REVIEW)
 
 
-def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_gids=None,code_hints=None):
+def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_gids=None,code_hints=None,code_map=None):
     """Reuse converted outlines without retaining any PDF reader or source."""
     encoding = pdf_encoding.get_object() if hasattr(pdf_encoding, 'get_object') else pdf_encoding
     if isinstance(encoding, dict):
@@ -48,17 +102,19 @@ def restore_type1(blob,unicode_map,name,segments=None,pdf_encoding=None,*,code_g
     key = (hashlib.sha256(blob).digest(), hashlib.sha256(metadata).digest())
     if key in _restored:
         _restored.move_to_end(key)
-        program, coverage, gids, hints = _restored[key]
+        program, coverage, gids, hints, resolved = _restored[key]
+        if code_map is not None:code_map.update(resolved)
         if code_gids is not None:code_gids.update(gids)
         if code_hints is not None:code_hints.update(hints)
         return program, set(coverage)
     hints={}
-    program, coverage, gids = _convert(blob, unicode_map, name, segments, pdf_encoding,
-                                       hints if code_hints is not None else None)
+    program, coverage, gids, resolved = _convert(blob, unicode_map, name, segments, pdf_encoding,
+                                                 hints if code_hints is not None else None)
+    if code_map is not None:code_map.update(resolved)
     if code_gids is not None:code_gids.update(gids)
     if code_hints is not None:code_hints.update(hints)
     if len(program) <= _MAX_BYTES:
-        _restored[key] = program, frozenset(coverage), gids, hints
+        _restored[key] = program, frozenset(coverage), gids, hints, resolved
         while len(_restored) > 48 or sum(len(v[0]) for v in _restored.values()) > _MAX_BYTES:
             _restored.popitem(last=False)
     return program, coverage
@@ -119,18 +175,23 @@ def _convert(blob,unicode_map,name,segments,pdf_encoding,hints):
                     index+=1
     if unicode_map is None:
         from fontTools.agl import toUnicode
-        unicode_map={chr(i):toUnicode(g) for i,g in enumerate(encoding) if g in glyphs and g!='.notdef'}
-    elif hints is not None and unicode_map:
+        unicode_map={chr(i):u for i,g in enumerate(encoding)
+                     if g in glyphs and g!='.notdef' and (u:=toUnicode(g))}
+    if hints is not None:
         # TeX extension programs often map only some sizes of a delimiter.
         # Do not infer from the byte value or replace any existing ToUnicode.
         # Preserve each outline by GID, even for multiple sizes of one bracket.
         from fontTools.agl import toUnicode
+        symbols=_symbols(name)
         for i,g in enumerate(encoding[:256]):
             if chr(i) in unicode_map or g not in glyphs:continue
+            if g in symbols:
+                hints[i]=symbols[g]
+                continue
             match=_DELIMITER.fullmatch(g)
             if match:
-                scalar=toUnicode(match[1])
-                if scalar in ('(',')','{','}','[',']'):hints[i]=scalar
+                scalar=_CORNERS.get(match[1]) or toUnicode(match[1])
+                if scalar in ('(',')','{','}','[',']','⌈','⌉','⌊','⌋'):hints[i]=scalar
         if hints:
             unicode_map={**{chr(i):s for i,s in hints.items()},**unicode_map}
     from ligatures import mapped_scalar
@@ -165,4 +226,4 @@ def _convert(blob,unicode_map,name,segments,pdf_encoding,hints):
     fb.font.recalcTimestamp=False
     fb.font['head'].created=fb.font['head'].modified=2082844800
     out=io.BytesIO();fb.save(out)
-    return out.getvalue(),set(cmap),gids
+    return out.getvalue(),set(cmap),gids,{chr(i):unicode_map[chr(i)] for i in gids}

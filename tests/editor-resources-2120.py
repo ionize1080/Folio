@@ -62,7 +62,7 @@ def raw_cff():
     return tables(out.getvalue())[b'CFF ']
 
 
-def cid_wrapper(matrix):
+def cid_wrapper(matrix,subr=False):
     from fontTools.cffLib import FDArrayIndex,FDSelect,FontDict
     font=TTFont(io.BytesIO(opentype(raw_cff(),{65:1,66:2,32:3})),recalcTimestamp=False)
     top=font['CFF '].cff.topDictIndex[0]
@@ -75,6 +75,17 @@ def cid_wrapper(matrix):
     top.FDArray=FDArrayIndex()
     fd=FontDict()
     fd.Private=top.Private
+    if subr:
+        from fontTools.cffLib import SubrsIndex
+        from fontTools.misc.psCharStrings import T2CharString
+        glyph=top.CharStrings['cid00002']
+        glyph.decompile()
+        at=glyph.program.index('rmoveto')
+        # The operands of rmoveto are on the caller's stack. Rewriting
+        # subroutines independently can discard a perfectly valid outline.
+        fd.Private.Subrs=SubrsIndex()
+        fd.Private.Subrs.append(T2CharString(program=['rmoveto','return'],private=fd.Private))
+        glyph.program[at:at+1]=[-107,'callsubr']
     fd.FontMatrix=matrix
     top.FDArray.append(fd)
     del top.Private
@@ -150,6 +161,37 @@ def dense_forms():
 
 
 class EditorResources(unittest.TestCase):
+    def test_flattened_tx_with_unterminated_clip_reopens_without_new_clipping(self):
+        from form_compat import reopen
+        with p.Pdf.new() as doc:
+            page=doc.add_blank_page(page_size=(260,120))
+            font=doc.make_indirect(p.Dictionary(Type=p.Name.Font,Subtype=p.Name.Type1,BaseFont=p.Name.Courier))
+            prefix=b'q /Tx BMC q 25 1 56 18 re W '
+            suffix=b'BT /F 12 Tf 0 g 2 5 Td (Hello 26) Tj ET Q EMC Q'
+            form=doc.make_stream(prefix+suffix)
+            form.Type=p.Name.XObject
+            form.Subtype=p.Name.Form
+            form.BBox=p.Array([0,0,125,24])
+            form.Resources=p.Dictionary(Font=p.Dictionary(F=font))
+            page.obj.Resources=p.Dictionary(XObject=p.Dictionary(Sample=form))
+            page.obj.Contents=doc.make_stream(b'q 1 0 0 1 10 60 cm /Sample Do Q')
+            raw=save_bytes(doc)
+            form.write(prefix+b'n '+suffix)
+            clipped=save_bytes(doc)
+        view=reopen(raw,[1],edit_view=True)
+        self.assertEqual(pixels(view),pixels(raw))
+        self.assertNotEqual(pixels(view),pixels(clipped))
+        self.assertEqual(pixels(reopen(clipped,[1],edit_view=True)),pixels(clipped))
+        self.assertEqual([op for _,op in PdfReader(io.BytesIO(view)).pages[0].get_contents().operations].count(b'W'),1)
+        for year in ('27','28'):
+            _,paragraphs=models(raw)
+            self.assertEqual(len(paragraphs),1)
+            edit=paragraphs[0]
+            self.assertTrue(edit['text'].startswith('Hello '))
+            edit['text']='Hello '+year
+            raw=save(raw,edit)
+            self.assertEqual([m['text'] for m in models(raw)[1]],[edit['text']])
+
     def test_editor_layers_survive_open_tail_without_repairing_foreign_content(self):
         from form_compat import balanced, reopen
         for prefix,suffix,can_expand in (
@@ -255,11 +297,19 @@ class EditorResources(unittest.TestCase):
         self.assertTrue(split_suffix(glyphs,[1,2],1,{0xfb01}))
         self.assertFalse(split_suffix(glyphs,[1,2],1,set()))
         self.assertFalse(split_suffix(glyphs,[None,2],1,{0xfb01}))
+        self.assertTrue(split_suffix(glyphs,[0,1,None,2],3,{0xfb01},'fii\x8d'))
+        self.assertFalse(split_suffix(glyphs,[0,1,None,2],3,{0xfb01},'fix\x8d'))
+        self.assertFalse(split_suffix(glyphs,[0,1,None,2],3,{0xfb01},'fii\x8f'))
         self.assertFalse(split_suffix(glyphs,[0,2],1,{0xfb01}))
         glyphs[2]['originX']=32
         self.assertFalse(split_suffix(glyphs,[1,2],1,{0xfb01}))
         glyphs[2].update(originX=25,text='o')
         self.assertFalse(split_suffix(glyphs,[1,2],1,{0xfb01}))
+        space=[dict(text=c,start=i,end=i+1,originX=25,baseline=40,w=2.4,h=.01)
+               for i,c in enumerate('\xa0\x81')]
+        self.assertTrue(split_suffix(space,[0,1],1,{160}))
+        for change in (dict(h=4),dict(w=5),dict(synthetic=True),dict(baseline=42)):
+            self.assertFalse(split_suffix([space[0],{**space[1],**change}],[0,1],1,{160}))
 
     def test_generated_maps_prefer_the_written_math_symbol_for_shared_outlines(self):
         from generated_cmaps import prefer_written_scalars
@@ -286,6 +336,26 @@ class EditorResources(unittest.TestCase):
         self.assertEqual(list(decoded_texts(page,stream).values()),['−'])
         with fitz.open(stream=blob,filetype='pdf') as doc:
             self.assertEqual(doc[0].get_text().strip(),'−')
+
+    def test_story_alias_requires_one_possible_scalar_and_the_same_face(self):
+        from generated_cmaps import repair
+        face=opentype(raw_cff(),{ord('|'):1,ord('♣'):1,ord('∣'):1,66:2,32:3})
+        with fitz.open() as doc:
+            page=doc.new_page(width=120,height=90)
+            ref=page.insert_font(fontname='Test',fontbuffer=face)
+            page.insert_text((20,40),'|B',fontname='Test',fontsize=18)
+            mapping=int(doc.xref_get_key(ref,'ToUnicode')[1].split()[0])
+            from generated_cmaps import prefer_written_scalars
+            doc.update_stream(mapping,prefer_written_scalars(doc.xref_stream(mapping),{1:ord('♣')}))
+            raw=doc.tobytes()
+        fixed=repair(raw,story_text='|B')
+        with fitz.open('pdf',raw) as a, fitz.open('pdf',fixed) as b:
+            self.assertEqual(a[0].get_text().strip(),'♣B')
+            self.assertEqual(b[0].get_text().strip(),'|B')
+            self.assertEqual(a[0].get_pixmap().digest,b[0].get_pixmap().digest)
+        for ambiguous in ('|♣B','∣|B','B',''):
+            self.assertEqual(repair(raw,story_text=ambiguous),raw)
+        self.assertEqual(repair(raw),raw)
 
     def test_cropped_rotated_table_uses_raw_units_for_cell_hits(self):
         from inspection_source import layout_page
@@ -612,6 +682,47 @@ class EditorResources(unittest.TestCase):
         font=TTFont(io.BytesIO(opentype(cid_wrapper(matrix))))
         self.assertEqual(font['CFF '].cff.topDictIndex[0].FDArray[0].rawDict['FontMatrix'],matrix)
 
+    def test_generated_cid_cff_keeps_subroutine_operands_and_mixed_fonts(self):
+        import tempfile
+        from cff_subset import sparse_program
+        from font_metrics import subset_fonts
+        from font_match import populated_coverage
+        from font_sfnt import checksum
+        from glyph_writer import GlyphWriter
+        from fontTools.pens.recordingPen import RecordingPen
+        source=opentype(cid_wrapper([1,0,0,1,0,0],subr=True))
+        def shape(program):
+            face=TTFont(io.BytesIO(program))
+            pen=RecordingPen()
+            face.getGlyphSet()['cid00002'].draw(pen)
+            return pen.value
+        expected=shape(source)
+        self.assertTrue(any(op=='curveTo' for op,_ in expected))
+        self.assertIsNone(sparse_program(opentype(raw_cff(),{65:1}),{1}))
+        with self.assertRaises(ValueError):
+            sparse_program(source,{4})
+        for mix in (False,True):
+            with self.subTest(mixed=mix), tempfile.TemporaryDirectory() as tmp, fitz.open() as doc:
+                path=Path(tmp)/'test.otf'
+                path.write_bytes(source)
+                page=doc.new_page(width=230,height=80)
+                writer=GlyphWriter(page)
+                writer.add('B','B',str(path),10,40,24,[0,0,0])
+                if mix:
+                    writer.add('Right','Right',str(ROOT/'native/fonts/DejaVuSans.ttf'),70,40,18,[0,0,0])
+                writer.finish()
+                before=doc.tobytes()
+                subset_fonts(doc,None if mix else writer.written_gids)
+                after=doc.tobytes()
+                with fitz.open('pdf',before) as a, fitz.open('pdf',after) as b:
+                    self.assertEqual(a[0].get_pixmap(dpi=180).digest,b[0].get_pixmap(dpi=180).digest)
+                    self.assertEqual(b[0].get_text().split(),['B','Right'] if mix else ['B'])
+                    ref,=[f[0] for f in b[0].get_fonts() if f[1]=='otf']
+                    program=b.extract_font(ref)[3]
+                    self.assertEqual(checksum(program),0xb1b0afba)
+                    self.assertEqual(populated_coverage(program,{65,66}),{66})
+                    self.assertEqual(shape(program),expected)
+
     def test_cid_labels_require_every_cubic_and_width_and_the_exact_source_bytes(self):
         from types import SimpleNamespace
         from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -916,6 +1027,17 @@ class EditorResources(unittest.TestCase):
         self.assertFalse(omitted_owned_glyph({**soft,'flowText':'--'},o,'\xad'))
         for c in ('\u200b','\u200d','\u202e','\x00'):
             self.assertFalse(omitted_owned_glyph({**e,'actualText':c,'flowText':c},o,c))
+        hidden={**o,'bounds':[10,10,10,10]}
+        legacy={**e,'actualText':'\x11','flowText':'x\x11'}
+        self.assertTrue(omitted_owned_glyph(legacy,o,'\x11'))
+        self.assertFalse(omitted_owned_glyph(legacy,hidden,'\x11'))
+        self.assertFalse(omitted_owned_glyph(legacy,o,'\x12'))
+        for c in ('\xa0\x81','\x9b'):
+            gap={**e,'actualText':c,'flowText':'x'+c+'y'}
+            self.assertTrue(omitted_owned_glyph(gap,hidden,'\xa0'))
+            self.assertFalse(omitted_owned_glyph(gap,o,' '))
+            self.assertFalse(omitted_owned_glyph(gap,hidden,'x'))
+            self.assertFalse(omitted_owned_glyph({**gap,'flowText':'xy'},hidden,' '))
         self.assertFalse(omitted_owned_glyph(e,o,"+"))
         for override in [dict(flowScope=None),dict(flowGroup=3),dict(flowText="ABC"),
                          dict(semanticScopes=[]),dict(at=35)]:
