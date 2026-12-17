@@ -298,6 +298,13 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                             duplicates={cp:g for cp,g in by_scalar.items() if len(g)>1}
                             if duplicates:
                                 cids,raw=simple_gids,None
+                    if (embedded and f.get('/Subtype')=='/TrueType' and f.get('/ToUnicode')
+                            and f.get('/Encoding') is None and int(descriptor.get('/Flags',0)) & 4):
+                        from symbolic_text import declared_symbolic_map
+                        cmap,_=parse_unicode(f)
+                        mapping=declared_symbolic_map(f,descriptor,embedded,cmap)
+                        if mapping:
+                            coverage=mapping.keys()
                     if not coverage:
                         if embedded and f.get('/Subtype')=='/TrueType':
                             from symbolic_text import recover

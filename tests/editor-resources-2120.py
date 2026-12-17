@@ -161,6 +161,86 @@ def dense_forms():
 
 
 class EditorResources(unittest.TestCase):
+    def test_symbolic_mac_and_windows_byte_maps_with_explicit_unicode(self):
+        from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+        from symbolic_text import declared_symbolic_map
+        from font_match import load_font
+        with TTFont(ROOT/'native/fonts/DejaVuSans.ttf',recalcTimestamp=False) as face:
+            text="document"
+            chars=face.getBestCmap()
+            mac=CmapSubtable.newSubtable(0)
+            mac.language=mac.platEncID=0
+            mac.platformID=1
+            mac.cmap={j:chars[ord(ch)] for j,ch in enumerate(text,1)}
+            cmap={-1:1,**{chr(j):ch for j,ch in enumerate(text,1)}}
+            widths=[0]+[int(face["hmtx"][name][0]*1000/face["head"].unitsPerEm) for name in mac.cmap.values()]
+            f={"/FirstChar":0,"/LastChar":len(text),"/Widths":widths}
+            glyphs={ord(ch):face.getGlyphID(chars[ord(ch)]) for ch in text}
+            def save_font(tables):
+                face["cmap"].tables=tables
+                buf=io.BytesIO()
+                face.save(buf)
+                return buf.getvalue()
+            def lookup(data,font=f,flags=4):
+                return declared_symbolic_map(font,{"/Flags":flags},data,cmap)
+            blob=save_font([mac])
+            self.assertEqual(lookup(blob),glyphs)
+            self.assertIsNone(lookup(blob,flags=32))
+            self.assertIsNone(lookup(blob,{**f,"/Encoding":"/WinAnsiEncoding"}))
+            self.assertIsNone(lookup(blob,{**f,"/Widths":[0,1,*widths[2:]]}))
+            windows=CmapSubtable.newSubtable(4)
+            windows.language=windows.platEncID=0
+            windows.platformID=3
+            for base in (0,0xf000,0xf100,0xf200):
+                windows.cmap={base+code:name for code,name in mac.cmap.items()}
+                self.assertEqual(lookup(save_font([windows,mac])),glyphs)
+            windows.cmap[0xf005]=mac.cmap[5]
+            self.assertIsNone(lookup(save_font([windows,mac])))
+        with p.Pdf.new() as pdf:
+            page=pdf.add_blank_page(page_size=(360,110))
+            name=p.Name("/ABCDEF+DejaVuSans")
+            desc=pdf.make_indirect(p.Dictionary(Type=p.Name.FontDescriptor,FontName=name,Flags=4,
+                Ascent=928,Descent=-236,CapHeight=729,ItalicAngle=0,StemV=80,
+                FontBBox=p.Array([-1021,-462,1793,1232]),FontFile2=pdf.make_stream(blob)))
+            mapping=b"\n".join(b"<%02x> <%04x>"%(j,ord(ch)) for j,ch in enumerate(text,1))
+            to_unicode=pdf.make_stream(b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n"
+                b"/CMapName /Test def /CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+                b"8 beginbfchar\n"+mapping+b"\nendbfchar\nendcmap\nend end")
+            font=pdf.make_indirect(p.Dictionary(Type=p.Name.Font,Subtype=p.Name.TrueType,
+                BaseFont=name,FontDescriptor=desc,FirstChar=0,LastChar=len(text),
+                Widths=p.Array(widths),ToUnicode=to_unicode))
+            page.obj.Resources=p.Dictionary(Font=p.Dictionary(F=font))
+            page.obj.Contents=pdf.make_stream(b"BT /F 16 Tf 28 52 Td <0102030405060708> Tj ET")
+            raw=save_bytes(pdf)
+        result,entries=models(raw)
+        self.assertEqual(entries[0]['text'],text)
+        self.assertEqual(entries[0]['fontResolution'],'embedded')
+        key=entries[0]["fontKey"]
+        restored=fitz.Font(fontfile=str(load_font(key)["path"]))
+        self.assertEqual({cp:restored.has_glyph(cp) for cp in glyphs},glyphs)
+        self.assertFalse(result["objects"][0].get("outlineInferred"))
+
+    def test_malformed_form_keeps_its_bytes_without_blocking_adjacent_edit(self):
+        with p.Pdf.new() as doc:
+            page=doc.add_blank_page(page_size=(360,140))
+            font=doc.make_indirect(p.Dictionary(Type=p.Name.Font,Subtype=p.Name.Type1,BaseFont=p.Name.Courier))
+            bad=b"[\xfc invalid object"
+            form=doc.make_stream(bad)
+            form.Type=p.Name.XObject
+            form.Subtype=p.Name.Form
+            form.BBox=p.Array([0,0,18,18])
+            form.Resources=p.Dictionary()
+            page.obj.Resources=p.Dictionary(XObject=p.Dictionary(Bad=form),Font=p.Dictionary(F=font))
+            page.obj.Contents=doc.make_stream(b"q /Bad Do Q BT /F 14 Tf 25 70 Td (Type 2025) Tj ET")
+            raw=save_bytes(doc)
+        report,candidates=models(raw)
+        original=next(m for m in candidates if m["text"]=="Type 2025")
+        edited=save(raw,dict(original,text="Type 2026"))
+        with p.open(io.BytesIO(edited)) as pdf:
+            self.assertTrue(any(isinstance(s,p.Stream) and s.get('/Subtype')==p.Name.Form
+                                and s.read_bytes()==bad for s in pdf.objects))
+        self.assertTrue(any(m["text"]=="Type 2026" for m in models(edited)[1]))
+
     def test_flattened_tx_with_unterminated_clip_reopens_without_new_clipping(self):
         from form_compat import reopen
         with p.Pdf.new() as doc:

@@ -111,9 +111,22 @@ def restore_owned_origins(r, page, objects, height):
                 keys=(b'ActualText',)
             else:
                 continue
-            if not all(r.FPDFPageObjMark_GetParamStringValue(mark,key,buf,len(expected),C.byref(length))
-                       and length.value == len(expected) and C.string_at(buf,len(expected)) == expected
-                       for key in keys):
+            def exact(key):
+                if (r.FPDFPageObjMark_GetParamStringValue(mark,key,buf,len(expected),C.byref(length))
+                        and length.value == len(expected) and C.string_at(buf,len(expected)) == expected):
+                    return True
+                # The string accessor can widen a literal UTF-16BE byte
+                # sequence after a Form is flattened, exposing NULs between
+                # ASCII letters. Require the entire BOM-prefixed PDF string
+                # before accepting it, never strip NULs from arbitrary text.
+                read=getattr(r,'FPDFPageObjMark_GetParamBlobValue',None)
+                if not read:
+                    return False
+                raw=(C.c_ubyte*len(expected))()
+                return (read(mark,key,raw,len(expected),C.byref(length))
+                        and length.value==len(expected)
+                        and bytes(raw)==b'\xfe\xff'+text.encode('utf-16-be'))
+            if not all(exact(key) for key in keys):
                 continue
             if remove(item,mark,b'ActualText'):
                 retry.append(dict(index=obj['index'],type='text',text=text))

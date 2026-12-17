@@ -254,6 +254,25 @@ def omitted_owned_glyph(entry, description, decoded):
     return ((actual.isprintable() or actual=='\xad')
             and (decoded==actual or (actual=='-' and decoded=='\xad')))
 
+def saved_ligature(page,entry,decoded,codes):
+    # A generated Identity-H subset can already expand the ligature in
+    # ToUnicode. Keep shared origins only for a single nonzero CID, never
+    # for two independently painted letters under one ActualText span.
+    from ligatures import LIGATURES
+    if (not codes or entry.get("flowGroup") is None or decoded not in LIGATURES
+            or decoded!=entry.get("actualText") or not entry.get("semanticScopes")
+            or any(s["count"]!=1 for s in entry["semanticScopes"])):
+        return False
+    font,raw=codes.get(entry.get("at"),(None,b""))
+    if len(raw)!=2 or raw==b"\x00\x00":
+        return False
+    fonts=_page_resources(page).get("/Font",{})
+    if hasattr(fonts,"get_object"):
+        fonts=fonts.get_object()
+    face=fonts[font].get_object()
+    return face.get("/Subtype")=="/Type0" and face.get("/Encoding")=="/Identity-H"
+
+
 def actual_ligature(entry,description,decoded):
     # A PDF producer may explicitly spell a single fi glyph as two letters
     # in ActualText. Retain the shared origin only when the independent
@@ -391,6 +410,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
         if not artwork_only:
             safe=advances(page,stream)
             if page_cache is not None:page_cache['advances']=safe
+        codes = None
         if not artwork_only or not aligned:
             try:
                 missing_tagged = aligned and not artwork_only and any(
@@ -398,7 +418,11 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                     for a,b in zip(mapped,descriptions))
                 replacements = aligned and not artwork_only and any(
                     '\ufffd' in (o.get('text') or '') for o in descriptions)
-                codes = {} if missing_tagged or replacements else None
+                from ligatures import LIGATURES
+                shaped = not artwork_only and any(
+                    a.get('flowGroup') is not None and isinstance(a.get('actualText'),str)
+                    and a['actualText'] in LIGATURES for a in mapped)
+                codes = {} if missing_tagged or replacements or shaped else None
                 decoded=decoded_texts(page,stream,codes=codes)
                 if page_cache is not None:page_cache['decoded']=decoded
             except Exception:decoded={}
@@ -487,7 +511,10 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                     # shared origin for every scalar. These are semantic boxes,
                     # not the original glyph anchors; use normal layout instead.
                     glyphs=b.get('glyphs',[])
-                    if len(actual)>1 and not actual_ligature(a,b,source_text) and any(abs(a['originX']-c['originX'])<.001 and abs(a['baseline']-c['baseline'])<.001 and abs(a['x']-c['x'])>.01 for a,c in zip(glyphs,glyphs[1:])):
+                    if (len(actual)>1 and not actual_ligature(a,b,source_text)
+                            and not saved_ligature(page,a,source_text,codes)
+                            and any(abs(g['originX']-c['originX'])<.001 and abs(g['baseline']-c['baseline'])<.001
+                                    and abs(g['x']-c['x'])>.01 for g,c in zip(glyphs,glyphs[1:]))):
                         b.pop('glyphs',None)
                     # Paragraph extraction omits zero-ink whitespace objects.
                     # Carry their explicit characters on the preceding painted

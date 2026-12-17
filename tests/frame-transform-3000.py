@@ -41,12 +41,12 @@ class FrameTransform(unittest.TestCase):
     def test_generated_word_break_and_double_hyphen_recover_real_positions(self):
         from fast_layout import font_data
         key = font_data("builtin-latin")["key"]
-        for text in ("One item","R --test"):
+        for text in ("One item","R --test"," Note 07","  File"):
             m=model(text,angle=0,sx=.93,sy=1.04,skew=0)
             glyphs=[]
             for i,ch in enumerate(text):
                 wrap = text.startswith("One") and i>=4
-                x = 151+(i-4 if wrap else i)*10
+                x = 151+(i-4 if wrap else i)*10+(40 if text.startswith(" ") and i else 0)
                 y = 238+21.6*wrap
                 glyphs.append(dict(text=ch,start=i,end=i+1,fontKey=key,size=16,
                                    x=x,y=y-12,originX=x,baseline=y,w=9,h=14))
@@ -61,6 +61,32 @@ class FrameTransform(unittest.TestCase):
             for expected,actual in zip(glyphs,original["glyphs"],strict=True):
                 self.assertAlmostEqual(actual["originX"],expected["originX"],delta=.002)
                 self.assertAlmostEqual(actual["baseline"],expected["baseline"],delta=.002)
+
+    def test_single_cid_ligature_keeps_shared_position_after_repeat_edit(self):
+        from fast_layout import font_data
+        from content import saved_ligature
+        from pypdf.generic import DictionaryObject, NameObject as N
+        key=font_data("builtin-latin")["key"]
+        m=model("fit 2026",angle=0,sx=.93,sy=1.04,skew=0)
+        glyphs=[]
+        for i,ch in enumerate(m["text"]):
+            x=152+max(0,i-1)*11
+            glyphs.append(dict(text=ch,start=i,end=i+1,fontKey=key,size=16,
+                               x=x,y=226,originX=x,baseline=240,w=9,h=14))
+        fast=dict(version=1,text=m["text"],glyphs=glyphs)
+        m.update(layoutMode="preserve",fontKey=key,allowOverflow=True,fastLayout=fast)
+        raw=save(base(),m)
+        _,entries=models(raw)
+        item=next(c for c in entries if c["text"]==m["text"])
+        anchors=item["originalLayout"]["glyphs"]
+        self.assertEqual(anchors[0]["originX"],anchors[1]["originX"])
+        self.assertGreater(anchors[2]["originX"],anchors[1]["originX"]+10)
+        page={"/Resources":{"/Font":{"/F":DictionaryObject({N("/Subtype"):N("/Type0"),
+                                                            N("/Encoding"):N("/Identity-H")})}}}
+        entry={"flowGroup":1,"at":4,"actualText":"fi","semanticScopes":[{"count":1}]}
+        self.assertTrue(saved_ligature(page,entry,"fi",{4:("/F",b"\x00\x19")}))
+        self.assertFalse(saved_ligature(page,entry,"fi",{4:("/F",b"\x00\x19\x00\x20")}))
+        self.assertFalse(saved_ligature(page,entry,"ft",{4:("/F",b"\x00\x19")}))
 
     def test_own_subset_reuses_cached_face_with_no_document_reference(self):
         from fast_layout import font_data

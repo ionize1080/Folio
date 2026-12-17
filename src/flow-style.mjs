@@ -208,6 +208,24 @@ export function sourceStyles(model, objects) {
     model.bold = main.bold;
     model.italic = main.italic;
   }
+  // Explicit spaces before the first ink have no preceding text object
+  // to own them. Retain their real text matrices when the saved paragraph
+  // and the sequence of space shows agree, including wide tab-like gaps.
+  if (savedParagraph && glyphs.length && Number.isFinite(model.pageHeight)) {
+    const first=glyphs[0];
+    const count=first.start;
+    if (count>0 && count<src.length && /^ +$/.test(model.text.slice(0,count)) &&
+        src.slice(0,count).every((o,i)=>o.textSpacingExplicit && o.text===" " &&
+          o.index===src[0].index+i && o.flowGroup===src[0].flowGroup &&
+          Number.isFinite(o.matrix?.[4]) && Number.isFinite(o.matrix?.[5]))) {
+      const leading=src.slice(0,count).map((o,i)=>{
+        const x=o.matrix[4],baseline=model.pageHeight-o.matrix[5];
+        return {text:" ",start:i,end:i+1,originX:x,baseline,x,y:baseline,w:0,h:0,
+          style:{...first.style,fontKey:o.fontKey||first.style.fontKey}};
+      });
+      glyphs.unshift(...leading);
+    }
+  }
   const byOffset = new Map(glyphs.map((g) => [g.start, g]));
   let glyphCursor = 0;
   let position = 0,

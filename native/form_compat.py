@@ -6,6 +6,7 @@ ISO 32000-1 8.10: implicit save/restore, Matrix, BBox and local resources.
 """
 import io, math
 from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 from pypdf.generic import NameObject, DictionaryObject, FloatObject
 from clip_contract import source_content
 
@@ -196,7 +197,12 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
             try:
                 skip = identity in oversized or (hasattr(form, 'get_data') and
                         exceeds_form_budget(form.get_data(), MAX_OPERATIONS-budget-7))
-            except NotImplementedError:
+                if not skip:
+                    content = source_content(form, page.pdf)
+                    # ContentStream parses its operands lazily. Complete that
+                    # step before committing any new resources or scope ids.
+                    _ = content.operations
+            except (NotImplementedError, PdfReadError, ValueError, OverflowError, IndexError):
                 # An unrelated Form with a vendor filter can share the page
                 # with an editable paragraph. Preserve this Do and its resource
                 # verbatim instead of discarding every other expansion.
@@ -204,7 +210,6 @@ def expand_page(page, *, foreign=True, edit_view=False, private_page=False):
             if skip:
                 oversized.add(identity)
                 out.append((args, op)); continue
-            content = source_content(form, page.pdf)
             if external and (not wrappers or group is not None or transparency):
                 children=local.get('/XObject',{})
                 children=children.get_object() if hasattr(children,'get_object') else children

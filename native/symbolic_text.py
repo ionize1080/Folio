@@ -1,4 +1,4 @@
-"""Suggest text for two narrowly defined TrueType subset encodings.
+"""Resolve declared symbolic TrueType codes and suggest text for two broken encodings.
 
 Some exporters put proprietary one-byte codes in a Mac format 6 cmap and
 write a ToUnicode *without any mappings*. PDFium then returns those codes
@@ -16,6 +16,69 @@ from typing import NamedTuple
 from fontTools.ttLib import TTFont
 
 REVIEW = '根据本机字体的字形推测了拉丁文字，请在应用前核对字符。'
+
+
+def declared_symbolic_map(font,descriptor,blob,cmap):
+    """Resolve a simple symbolic TrueType font with explicit ToUnicode.
+
+    ISO 32000-2 §9.6.5.4 assigns the source byte to a (3,0) symbol
+    subtable, or to (1,0) when there is no (3,0). The PDF's ToUnicode
+    maps that same original byte to text. Never interpret byte values
+    themselves as Unicode or infer characters from the font name.
+    """
+    from ligatures import mapped_scalar
+    flags=int(descriptor.get('/Flags',0))
+    if (not flags&4 or flags&32 or font.get('/Encoding') is not None
+            or not cmap or cmap.get(-1)!=1 or '/Widths' not in font):
+        return None
+    first=int(font.get('/FirstChar',-1))
+    last=int(font.get('/LastChar',-1))
+    widths=font['/Widths']
+    if not 0<=first<=last<=255 or len(widths)!=last-first+1:
+        return None
+    with TTFont(io.BytesIO(blob),lazy=True,recalcBBoxes=False,recalcTimestamp=False) as face:
+        if not all(k in face for k in ('cmap','glyf','hmtx','head')):
+            return None
+        windows=face['cmap'].getcmap(3,0)
+        mac=face['cmap'].getcmap(1,0)
+        if windows is not None:
+            bases={code&~255 for code in windows.cmap}
+            if len(bases)!=1 or not bases.issubset({0,0xf000,0xf100,0xf200}):
+                return None
+            base=bases.pop()
+            lookup=windows.cmap
+        elif mac is not None:
+            base=0
+            lookup=mac.cmap
+        else:
+            return None
+        result={}
+        units=face['head'].unitsPerEm
+        for code,text in cmap.items():
+            if code==-1:
+                continue
+            if not isinstance(code,str) or len(code)!=1 or not isinstance(text,str):
+                return None
+            ch=mapped_scalar(text)
+            if len(ch)!=1 or not ch.isprintable() or ch=="�":
+                continue
+            raw=ord(code)
+            if raw>255:
+                return None
+            if not first<=raw<=last:
+                continue
+            name=lookup.get(base+raw)
+            if not name:
+                continue
+            gid=face.getGlyphID(name)
+            width=face['hmtx'][name][0]*1000/units
+            # A PDF width may be truncated to an integer. A larger
+            # discrepancy is not evidence of the same positioned glyph.
+            if not gid or abs(float(widths[raw-first])-width)>1.001:
+                return None
+            if result.setdefault(ord(ch),gid)!=gid:
+                return None
+        return result or None
 
 
 def _fingerprint(face, name):
