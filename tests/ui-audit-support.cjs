@@ -4,14 +4,19 @@ const fs = require('node:fs'), path = require('node:path');
 module.exports = async function auditHarness(name, {scale} = {}) {
   const out = path.resolve(process.env.FOLIO_AUDIT_OUT || 'tests/output/ui-audit-283', name);
   fs.mkdirSync(out, { recursive: true });
+  // Keep large, disposable Chromium profiles off the evidence volume when
+  // the operator provides a scratch directory. Screenshots and PDFs stay in out.
+  const profiles = process.env.FOLIO_AUDIT_PROFILE_DIR
+    ? path.resolve(process.env.FOLIO_AUDIT_PROFILE_DIR, name) : out;
+  fs.mkdirSync(profiles, { recursive: true });
   const started = performance.now();
   const app = await _electron.launch({
     executablePath: process.env.FOLIO_EXE,
     args: [...(scale ? ['--force-device-scale-factor='+scale] : []),
       ...(process.env.FOLIO_EXE ? [] : [path.resolve('.')])], timeout: 60000,
     env: { ...process.env, FOLIO_TEST_BACKGROUND: '1',
-      FOLIO_TEST_PROFILE: path.join(out, 'profile-' + Date.now()),
-      FOLIO_CHATBOX_PROFILE: path.join(out, 'chat-' + Date.now()) },
+      FOLIO_TEST_PROFILE: path.join(profiles, 'profile-' + Date.now()),
+      FOLIO_CHATBOX_PROFILE: path.join(profiles, 'chat-' + Date.now()) },
   });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
