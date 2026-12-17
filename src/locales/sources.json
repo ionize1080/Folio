@@ -8592,5 +8592,71 @@
   ],
   "字体数量无效": [
     "src/paragraph-ocr.mjs"
+  ],
+  "请检查标题位置范围，最小值不能超过最大值": [
+    "src/heading-controls.mjs"
+  ],
+  "无法测量选区的页边距": [
+    "src/heading-controls.mjs"
+  ],
+  "标题位置超出范围": [
+    "src/heading-controls.mjs"
+  ],
+  "与上一条规则同级": [
+    "src/heading-controls.mjs"
+  ],
+  "选区样例": [
+    "src/heading-controls.mjs"
+  ],
+  "应用样例样式": [
+    "src/heading-controls.mjs"
+  ],
+  "按样例位置筛选": [
+    "src/heading-controls.mjs"
+  ],
+  "缩进与页边距": [
+    "src/heading-controls.mjs"
+  ],
+  "从哪一边量起": [
+    "src/heading-controls.mjs"
+  ],
+  "页面左边": [
+    "src/heading-controls.mjs"
+  ],
+  "页面右边": [
+    "src/heading-controls.mjs"
+  ],
+  "页面上边": [
+    "src/heading-controls.mjs"
+  ],
+  "页面下边": [
+    "src/heading-controls.mjs"
+  ],
+  "距离单位": [
+    "src/heading-controls.mjs"
+  ],
+  "最小距离": [
+    "src/heading-controls.mjs"
+  ],
+  "最大距离": [
+    "src/heading-controls.mjs"
+  ],
+  "按显示方向测量标题首行。百分比按页宽或页高计算，留空表示不限。": [
+    "src/heading-controls.mjs"
+  ],
+  "样例位置 ±2 pt": [
+    "src/heading-controls.mjs"
+  ],
+  "清除位置条件": [
+    "src/heading-controls.mjs"
+  ],
+  "用选中文字的样式生成书签": [
+    "src/heading-controls.mjs"
+  ],
+  "未能定位文字样式，请选择同一行内的标题文字": [
+    "src/heading-controls.mjs"
+  ],
+  "标题取样": [
+    "src/heading-controls.mjs"
   ]
 }

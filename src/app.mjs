@@ -53,7 +53,8 @@ import { copyRegionDialog } from "./copy-region-ui.mjs";
 import { installPagePicker, compactPages } from "./page-picker.mjs";
 import { extractLines } from "./text-lines.mjs";
 import { usesHeadingStyle } from "./heading-rules.mjs";
-import { sourceFields, formatFields, viewFields, syncStyleFields, pickHeadingStyle, stylePatch } from "./heading-controls.mjs";
+import { sourceFields, formatFields, viewFields, syncStyleFields, pickHeadingStyle, stylePatch, sampledStyle, positionFields } from "./heading-controls.mjs";
+import { ruleLevels, enabledHeadingRules, headingFromSelection, sampleInset } from "./heading-position.mjs";
 import { patchStyles, duplicatePlan } from "./bookmark-tools.mjs";
 import {installBookmarkQC} from "./bookmark-qc-ui.mjs";
 import { installBookmarkUI } from "./bookmark-ui.mjs";
@@ -3382,7 +3383,30 @@ const EN_HEADING_PATTERNS = [
   ["1.1", "^\\d+(?:\\.\\d+)+\\s+.+"], ["1.", "^\\d+[.)]\\s*.+"], ["(a)", "^\\([A-Za-z]\\)\\s*.+"],
   ["Appendix", "^(?:Appendix|APPENDIX)\\b.*"],
 ];
-function multiGenerateDialog() {
+let pickedHeadingRevision=0;
+async function generateFromSelection(selection) {
+  if(!selection?.text?.trim()||!S.pdf)throw Error("请先选中页面文字");
+  const id=++pickedHeadingRevision,{page,point,text}=selection;
+  const bytes=S.bytes,pdf=S.pdf,rotation=surface.rotation(page);
+  const current=()=>id===pickedHeadingRevision && S.bytes===bytes && pdf===S.pdf &&
+    !$("#modal").open && rotation===surface.rotation(page);
+  const [result,p]=await Promise.all([
+    nativeRequest({command:"heading-styles",bytes,pages:[page]}),
+    pdf.getPage(page),
+  ]);
+  if(!current())return;
+  const runs=result.pages?.[page];
+  if(!Array.isArray(runs))throw Error("无法读取标题样式");
+  const lines=await extractLines(pdf,page,rotation,{styledRuns:runs,source:"pdf"});
+  if(!current())return;
+  const view=p.getViewport({scale:1,rotation});
+  const seed=headingFromSelection(lines,text,view.convertToViewportPoint(...point));
+  if(!seed)throw Error("未能定位文字样式，请选择同一行内的标题文字");
+  multiGenerateDialog({headingSample:seed,styledPage:result});
+}
+
+function multiGenerateDialog(options) {
+  const seed=options?.headingSample;
   const english = getLanguage() === "en";
   const chips = english ? EN_HEADING_PATTERNS : PATTERN_CHIPS;
   const draftKey = "folio-rule-draft-" + (S.fingerprint || S.name);
@@ -3558,7 +3582,7 @@ function multiGenerateDialog() {
       b.type = "button";
       b.className = "rule-nav-item";
       b.dataset.ruleIndex = i;
-      b.dataset.level = Math.min(i + 1, 6);
+      b.dataset.level = Math.min(r.level, 6);
       b.dataset.enabled = String(!!r.enabled);
       b.setAttribute("aria-current", String(i === activeRule));
       const count = generated ? hits.get(i) || 0 : null;
@@ -3566,7 +3590,7 @@ function multiGenerateDialog() {
       b.querySelector(".rg-name").textContent = r.name || t("未命名规则");
       b.querySelector(".rg-count").textContent = !r.enabled ? "已停用" : count == null ? "" : String(count);
       b.querySelector(".rg-pattern").textContent = r.pattern || "（未设置匹配）";
-      b.title = `第 ${i + 1} 层`;
+      b.title = t("第 {0} 层",[r.level]);
       nav.append(b);
     });
     $("#rule-list")
@@ -3614,14 +3638,25 @@ function multiGenerateDialog() {
     if (!$("#multi-target-wrap").hidden) $("#multi-target-close").click();
     $("#multi-preview").classList.add("stale-preview");
   };
+  const assignLevels=()=>{
+    if(rules[0]?.sameLevel)rules[0].sameLevel=false;
+    const levels=ruleLevels(rules);
+    let alternative=0;
+    rules.forEach((r,i)=>{
+      r.level=levels[i];
+      if(!r.sameLevel)alternative=0;
+      else alternative++;
+      if(r.autoName)r.name=t("第 {0} 层",[r.level])+(alternative?" · "+(alternative+1):"");
+    });
+  };
   const render = () => {
-    rules.forEach((r, i) => (r.level = i + 1));
+    assignLevels();
     invalidate();
     $("#rule-list").innerHTML = rules
       .map(
         (r, i) =>
-          `<div class="rule-card" data-rule="${i}" data-level="${Math.min(i + 1, 6)}"><div class="rule-toolbar"><input class="rg-level" data-field="level" type="number" min="1" value="${r.level}" readonly aria-label="层级" tabindex="-1"><input data-field="name" value="${esc(r.name)}" aria-label="层级名称"><label class="check rg-switch"><input data-field="enabled" type="checkbox" ${r.enabled ? "checked" : ""}>启用</label><span class="rule-actions"><button type="button" data-duplicate title="复制此层级" aria-label="复制此层级">${icon("copy")}</button><button type="button" data-move="-1" title="上移一级" aria-label="上移">${icon("up")}</button><button type="button" data-move="1" title="下移一级" aria-label="下移">${icon("down")}</button><button type="button" data-delete class="danger" title="删除此层级" aria-label="删除此层级">${icon("trash")}</button></span></div>
-<section class="rg-section"><h4>匹配哪些行</h4><input data-field="pattern" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off" aria-label="正则表达式" placeholder="正则表达式，例如 ^第.+章"><small class="rule-pattern-error" role="status"></small><div class="pattern-chips" role="group" aria-label="常用模式">${chips.map(([label, pattern]) => `<button type="button" translate="no" data-pattern="${esc(pattern)}" title="${esc(pattern)}">${label}</button>`).join("")}</div>${sourceFields(r, esc)}<div class="rg-live-sample" hidden></div></section>
+          `<div class="rule-card" data-rule="${i}" data-level="${Math.min(r.level, 6)}"><div class="rule-toolbar"><input class="rg-level" data-field="level" type="number" min="1" value="${r.level}" readonly aria-label="层级" tabindex="-1"><input data-field="name" value="${esc(r.name)}" aria-label="层级名称"><label class="check rg-switch"><input data-field="enabled" type="checkbox" ${r.enabled ? "checked" : ""}>启用</label><span class="rule-actions"><button type="button" data-duplicate title="复制此层级" aria-label="复制此层级">${icon("copy")}</button><button type="button" data-move="-1" title="上移一级" aria-label="上移">${icon("up")}</button><button type="button" data-move="1" title="下移一级" aria-label="下移">${icon("down")}</button><button type="button" data-delete class="danger" title="删除此层级" aria-label="删除此层级">${icon("trash")}</button></span></div>
+<section class="rg-section"><h4>匹配哪些行</h4><input data-field="pattern" value="${esc(r.pattern)}" spellcheck="false" autocomplete="off" aria-label="正则表达式" placeholder="正则表达式，例如 ^第.+章"><small class="rule-pattern-error" role="status"></small><div class="pattern-chips" role="group" aria-label="常用模式">${chips.map(([label, pattern]) => `<button type="button" translate="no" data-pattern="${esc(pattern)}" title="${esc(pattern)}">${label}</button>`).join("")}</div>${sourceFields(r, esc)}${positionFields(r,esc,seed,i)}<div class="rg-live-sample" hidden></div></section>
 <section class="rg-section"><h4>书签标题</h4><div class="form-grid"><label>标题取自<select data-field="titleMode"><option value="template" ${!r.titleMode || r.titleMode === "template" ? "selected" : ""}>模板</option><option value="line" ${r.titleMode === "line" ? "selected" : ""}>整行文字</option><option value="match" ${r.titleMode === "match" ? "selected" : ""}>匹配部分</option></select></label><label>模板<input data-field="template" value="${esc(r.template)}" spellcheck="false" title="$0 整个匹配，$1 / $2 捕获组，{page} 页码"></label></div><div class="rg-token-chips" role="group" aria-label="插入模板变量">${[["$0", "完整匹配"], ["$1", "第 1 组"], ["$2", "第 2 组"], ["{page}", "页码"]].map(([tok, tip]) => `<button type="button" data-token="${tok}" title="插入 ${tip}">${tok}</button>`).join("")}</div><label class="check"><input data-field="requireGroups" type="checkbox" ${r.requireGroups !== false ? "checked" : ""}>模板用到的捕获组为空时跳过</label>${formatFields(r, esc)}</section>
 <section class="rg-section"><h4>跳转位置</h4><div class="form-grid"><label>标题上方留白<span class="rg-input-unit"><input data-field="offset" type="number" step="any" value="${Number((Number.isFinite(Number(r.offset)) ? Number(r.offset) : 16).toFixed(unitLabel() === "mm" ? 2 : 3))}"><span class="rg-unit">${unitLabel()}</span></span></label><label>定位到捕获组<input data-field="targetGroup" type="number" min="0" value="${Math.max(0, Math.floor(Number(r.targetGroup) || 0))}" title="0 表示匹配开头"></label></div>${viewFields(r)}</section>
 <section class="rg-section"><h4>书签样式</h4><div class="property-row rg-style"><label class="rg-toggle" title="粗体"><input data-field="bold" type="checkbox" ${r.bold ? "checked" : ""}><b>B</b></label><label class="rg-toggle" title="斜体"><input data-field="italic" type="checkbox" ${r.italic ? "checked" : ""}><i>I</i></label><label class="rg-color" title="颜色"><input data-field="color" type="color" value="${/^#[0-9a-f]{6}$/i.test(r.color || "") ? r.color : "#263449"}"></label></div></section></div>`,
@@ -3636,13 +3671,24 @@ function multiGenerateDialog() {
     const card = e.target.closest("[data-rule]"),
       f = e.target.dataset.field;
     if (!card || !f) return;
+    if(f==="sameLevel")rememberRules();
     rules[+card.dataset.rule][f] =
       e.target.type === "checkbox"
         ? e.target.checked
         : e.target.type === "number"
-          ? Number(e.target.value)
+          ? ((f==="insetMin"||f==="insetMax")&&e.target.value==="" ? "" : Number(e.target.value))
           : e.target.value;
     const current = rules[+card.dataset.rule];
+    if(f==="name")delete current.autoName;
+    if(f==="sameLevel"){
+      assignLevels();
+      $("#rule-list").querySelectorAll("[data-rule]").forEach((c,i)=>{
+        c.dataset.level=Math.min(rules[i].level,6);
+        c.querySelector('[data-field="level"]').value=rules[i].level;
+        c.querySelector('[data-field="name"]').value=rules[i].name;
+      });
+      drawNav();
+    }
     if (f === "matchColor") {
       current.matchInk = true;
       card.querySelector('[data-field="matchInk"]').checked = true;
@@ -3680,6 +3726,20 @@ function multiGenerateDialog() {
     const card = e.target.closest("[data-rule]");
     if (!card) return;
     const i = +card.dataset.rule;
+    const picked=e.target.closest("[data-picked-style]");
+    const locate=e.target.closest("[data-picked-inset]");
+    if (picked || locate || e.target.closest("[data-clear-inset]")){
+      const patch=picked?sampledStyle(seed):locate?sampleInset(seed,rules[i]):{insetMin:"",insetMax:""};
+      rememberRules();
+      Object.assign(rules[i],patch);
+      render();
+      const current=$("#rule-list").querySelector(`[data-rule="${i}"]`);
+      const detail=current.querySelector(picked?".rg-match-style":".rg-match-position");
+      detail.open=true;
+      detail.querySelector("summary").focus({preventScroll:true});
+      detail.scrollIntoView({block:"nearest"});
+      return;
+    }
     if (e.target.closest("[data-get-styles]")) {
       void pickHeadingStyle(card, async () => {
         const [runs, page] = await Promise.all([stylePages([S.page]), S.pdf.getPage(S.page)]);
@@ -3722,6 +3782,7 @@ function multiGenerateDialog() {
     } else if (e.target.closest("[data-duplicate]")) {
       rememberRules();
       const copy = clone(rules[i]);
+      delete copy.autoName;
       copy.name = (copy.name || t("第 {0} 层", [i + 1])) + " " + t("副本");
       rules.splice(i + 1, 0, copy);
       activeRule = i + 1;
@@ -3746,6 +3807,7 @@ function multiGenerateDialog() {
       ...clone(defaultRules[0]),
       offset: fromPoints(defaultRules[0].offset, $("#multi-unit").value),
       name: t("第 {0} 层", [rules.length + 1]),
+      autoName:true,
       level: rules.length + 1,
       pattern: english ? "^Heading" : "^标题",
       template: "$0",
@@ -3804,7 +3866,8 @@ function multiGenerateDialog() {
     )
       throw Error("预设格式无效");
     rememberRules();
-    rules = v.rules;
+    rules = v.rules.map((r,i)=>({...r,sameLevel:i>0&&
+      (r.sameLevel===true||(r.sameLevel==null&&r.level!=null&&r.level===v.rules[i-1].level))}));
     $("#multi-conflict").value = v.conflict || "first";
     $("#multi-orphan").value = v.orphan || "skip";
     $("#multi-source").value = v.source || "auto";
@@ -3859,6 +3922,7 @@ function multiGenerateDialog() {
   // editing a pattern re-runs matching without re-reading page text.
   const lineCache = new Map();
   const runCache = new Map();
+  if(seed&&options.styledPage)runCache.set(seed.page,Promise.resolve(options.styledPage));
   async function stylePages(pages) {
     const first = pages[0];
     if (!runCache.has(first)) {
@@ -4067,10 +4131,7 @@ function multiGenerateDialog() {
         );
     const c = config(),
       dedupe = $("#multi-dedupe").checked;
-    c.rules = c.rules
-      .map((r, ruleIndex) => ({ ...r, ruleIndex }))
-      .filter((r) => r.enabled)
-      .map((r, i) => ({ ...r, level: i + 1 }));
+    c.rules = enabledHeadingRules(c.rules);
     if (
       !Number.isFinite(c.header) ||
       !Number.isFinite(c.footer) ||
@@ -4220,6 +4281,11 @@ function multiGenerateDialog() {
       drawNav();
       $("#multi-summary").textContent = "已恢复规则草稿，请重新测试预览";
     } catch {}
+  }
+  if(seed&&!storedDraft?.config){
+    rememberRules();
+    Object.assign(rules[0],sampledStyle(seed));
+    render();
   }
   restoringDraft = false;
   unitControl = bindUnit(
@@ -5124,6 +5190,7 @@ $("#canvas-host").addEventListener("contextmenu", (e) => {
             () => copyPageText(selection.text.replace(/\s+/gu, " ").trim()),
           ],
           null,
+          ["用选中文字的样式生成书签", () => generateFromSelection(selection)],
           ["高亮选中文字", () => annotateSelection("highlight")],
           ["下划线", () => annotateSelection("underline")],
           ["删除线", () => annotateSelection("strikeout")],
@@ -5573,6 +5640,10 @@ $("#find-results").addEventListener("contextmenu", (e) => {
       const sel = surface.selection();
       hideQuickbar();
       if (sel) createBookmark("after", sel);
+    } else if (act === "heading") {
+      const sel=surface.selection();
+      hideQuickbar();
+      if(sel)guarded(()=>generateFromSelection(sel));
     } else if (act === "copy") {
       const sel = surface.selection();
       hideQuickbar();

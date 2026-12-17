@@ -106,7 +106,7 @@ export function generateRules({
         });
       continue;
     }
-    let wrongStyle = false;
+    let wrongStyle = false, wrongPosition = false;
     const matches = [];
     for (const r of active) {
       const m = r.re.exec(l.text);
@@ -115,12 +115,17 @@ export function generateRules({
         wrongStyle = true;
         continue;
       }
+      if (r.position && !r.position(l)) {
+        wrongPosition = true;
+        continue;
+      }
       matches.push({ r, m });
     }
     if (!matches.length) {
       ignored++;
       if (diagnostics.length < 1000)
-        diagnostics.push({ page: l.page, text: l.text, reason: wrongStyle ? "标题样式不匹配" : "未命中规则" });
+        diagnostics.push({ page: l.page, text: l.text, reason: wrongPosition ? "标题位置超出范围" :
+          wrongStyle ? "标题样式不匹配" : "未命中规则" });
       continue;
     }
     if (matches.length > 1) {

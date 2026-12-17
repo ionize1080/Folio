@@ -692,6 +692,25 @@ body.dark .rules-v2 #multi-summary .rg-issues { color: #f5c66c; }
   font-size: 11.5px;
 }
 .rules-v2 .rg-extra-fields { display: grid; grid-template-columns: minmax(0,1fr); gap: 11px; padding: 12px; }
+.rules-v2 .rg-same-level { margin-block: 8px 0; }
+.rules-v2 .rg-picked {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  margin-top: 8px;
+  border-radius: 8px;
+  border: 1px solid var(--selected-line);
+  background: var(--hover);
+  font-size: 12px;
+}
+.rules-v2 .rg-picked :is(span,.rg-picked-text) {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.rules-v2 .rg-picked span { color: var(--muted); }
+.rules-v2 .rg-picked-text { font-size: 14px; line-height: 1.5; }
 .rules-v2 .rg-inline, .rules-v2 .rg-match-ink { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
 .rules-v2 .rg-match-ink { align-self: end; min-height: 33px; }
 .rules-v2 .rg-inline { justify-content: space-between; }

@@ -66,6 +66,7 @@ jobs:
       - run: native/runtime/python.exe tests/xref-recovery-2120.py
       - run: native/runtime/python.exe tests/font-cache-atomic-v191.py
       - run: node tests/batch-rules-2120.cjs
+      - run: node tests/heading-styles-2120.cjs && node tests/heading-position-3000.cjs
       - run: node tests/mcp-stdio-2120.cjs
       - run: python scripts/archive-release.py deliverables
       - id: hash

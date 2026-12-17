@@ -782,6 +782,7 @@ body.studio-active .titlebar-quick,
 /* Floating Text-Selection Quick Annotation Bar */
 .selection-quickbar {
   position: fixed; z-index: 80; display: inline-flex; align-items: center; gap: 4px;
+  max-width: calc(100vw - 20px); flex-wrap: wrap;
   padding: 4px 6px; border-radius: 10px;
   background: var(--panel); border: 1px solid var(--line-strong); box-shadow: var(--shadow-3);
 }

@@ -37,6 +37,33 @@ export function sourceFields(r, esc) {
   </details>`;
 }
 
+export function positionFields(r,esc,seed,index) {
+  const input=(key,label)=>`<label>${label}<input type="number" step="any" data-field="${key}"
+    value="${r[key]!=null&&r[key]!==""&&Number.isFinite(+r[key])?+r[key]:""}" placeholder="不限"></label>`;
+  return `${index>0?`<label class="check rg-same-level"><input type="checkbox" data-field="sameLevel"${checked(r.sameLevel)}>与上一条规则同级</label>`:""}
+    ${seed?`<div class="rg-picked">
+      <div class="rg-inline"><strong>选区样例</strong><span translate="no">${esc(seed.font)} · ${seed.size} pt</span></div>
+      <div class="rg-picked-text" translate="no" title="${esc(seed.text)}">${esc(seed.text)}</div>
+      <div class="rg-inline"><button type="button" data-picked-style>应用样例样式</button>
+        <button type="button" data-picked-inset>按样例位置筛选</button></div>
+    </div>`:""}
+    <details class="rg-extra rg-match-position">
+      <summary>缩进与页边距<span class="rg-style-summary" translate="no"></span></summary>
+      <div class="rg-extra-fields">
+        <div class="form-grid">
+          <label>从哪一边量起<select data-field="insetEdge">${options(r.insetEdge,{left:"页面左边",right:"页面右边",top:"页面上边",bottom:"页面下边"})}</select></label>
+          <label>距离单位<select data-field="insetUnit">${options(r.insetUnit,{pt:"pt",mm:"mm","%":"%"})}</select></label>
+        </div>
+        <div class="form-grid">${input("insetMin","最小距离")}${input("insetMax","最大距离")}</div>
+        <p class="hint">按显示方向测量标题首行。百分比按页宽或页高计算，留空表示不限。</p>
+        <div class="rg-inline">
+          ${seed?'<button type="button" data-picked-inset>样例位置 ±2 pt</button>':""}
+          <button type="button" data-clear-inset>清除位置条件</button>
+        </div>
+      </div>
+    </details>`;
+}
+
 export function formatFields(r, esc) {
   return `<details class="rg-extra rg-title-options">
     <summary>整理标题与替换文字</summary>
@@ -76,6 +103,15 @@ export function syncStyleFields(card, rule) {
   detail.dataset.filtered = String(usesHeadingStyle(rule));
   chosen(card).textContent = [rule.matchFont, Number(rule.matchSize) ? Number(rule.matchSize) + " pt" : "",
     rule.matchInk ? color(rule.matchColor).toUpperCase() : ""].filter(Boolean).join(" · ");
+  const position=card.querySelector(".rg-match-position");
+  if(position){
+    const {insetMin:a,insetMax:b,insetUnit:unit="pt"}=rule;
+    const active=[a,b].some(v=>v!=null&&v!=="");
+    position.dataset.filtered=String(active);
+    const edge=position.querySelector('[data-field="insetEdge"]');
+    chosen(position).textContent=active?[edge.selectedOptions[0].textContent,
+      [a,b].map(v=>v==null||v===""?"…":v).join(" – ")+" "+unit].join(" · "):"";
+  }
   card.querySelector(".rg-zoom").hidden = rule.zoomMode !== "fixed";
   const freeTitle = rule.titleMode === "line" || rule.titleMode === "match";
   card.querySelector('[data-field="template"]').disabled = freeTitle;
@@ -127,10 +163,12 @@ export async function pickHeadingStyle(card, getSample, esc) {
 export function stylePatch(card, sampleButton) {
   const s = sampleButton && samplePool.get(card)?.[Number(sampleButton.dataset.sample)];
   if (!s) return { matchFont:"", matchSize:0, matchInk:false, matchBold:"any", matchItalic:"any", styleScope:"first" };
-  const retain = card.querySelector("[data-retain]").checked;
+  return sampledStyle(s, card.querySelector("[data-retain]").checked);
+}
+export function sampledStyle(s, retain=false) {
   return {
     ...(retain ? {} : { pattern:"^.+$", titleMode:"line", targetGroup:0 }),
-    matchFont:s.font, matchSize:s.size, matchColor:s.color, matchInk:true,
+    matchFont:s.font, matchSize:s.size, matchColor:s.color, matchInk:!!s.color,
     matchBold:s.bold ? "yes" : "no", matchItalic:s.italic ? "yes" : "no",
     styleScope:"any",
   };

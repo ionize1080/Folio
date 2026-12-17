@@ -1,4 +1,5 @@
 import { caseFormatter } from "./title-case.mjs";
+import { insetFilter } from "./heading-position.mjs";
 
 const cleanFont = s => String(s ?? "").trim().replace(/^[A-Z]{6}\+/, "").normalize("NFKC").toLowerCase();
 const splitFonts = s => String(s ?? "").split(/[;\n；]+/u).map(cleanFont).filter(Boolean);
@@ -90,7 +91,7 @@ export function prepareHeadingRule(r) {
     }
     return title;
   };
-  return { ...r, re, style, needed, format };
+  return { ...r, re, style, needed, format, position: insetFilter(r) };
 }
 
 export function headingTarget(rule, line, point) {
