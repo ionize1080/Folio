@@ -30,6 +30,14 @@ test('a short free line has correction room, without reaching a neighbour or cro
   };
   assert.equal(edge(line), 164 + 132 * 0.12);
   assert.equal(edge({...line,clipBounds:[[0,0,164,640]]}),164);
+  const clipped={...line,clipBounds:[[0,0,250,640],[29,540,173,570]]};
+  assert.equal(edge(clipped),173);
+  // The logical line box extends beyond this clip, down to the next row.
+  assert.equal(edge(clipped,{index:1,type:'path',bounds:[161,532,187,537]}),173);
+  assert.equal(edge(clipped,{index:1,type:'path',bounds:[171,530,172,565]}),169);
+  assert.equal(edge({...line,clipBounds:[null]}),164);
+  assert.equal(edge({...line,clipBounds:[[0,0,NaN,640]]}),164);
+  assert.equal(edge({...line,clipBounds:[[42,0,195,640]]}),164);
   assert.equal(edge(line,{index:1,type:'path',bounds:[171,530,172,565]}),169);
   assert.equal(edge(line,{index:1,type:'image',bounds:[158,530,220,565]}),164);
 });

@@ -66,6 +66,28 @@ test("fit transforms PDF space, frames, styles and ink exactly once without muta
   assert(!result.model.fastLayout);
 });
 
+test("fitted frames carry the adjusted glyphs, wrap and spacing metrics into a later edit", () => {
+  const g={text:"b",start:1,end:2,x:34,y:32,w:7,h:12,baseline:42,originX:34,size:12};
+  const a={x:34,y:32,h:12};
+  const layout={version:1,text:"Ab",mappingComplete:true,glyphs:[g],anchors:[null,a,a],
+    spacing:[1,2,0,7,12,115,1,1,5,-12],wrap:[1,7]};
+  const entry={sources,fragment:"AA==",ink:[g],model:{...model,editedFrame:true,
+    fastLayout:layout,originalLayout:{frame:model.frame,glyphs:[g],text:"Ab",wrap:[1,7]}}};
+  const before=structuredClone(entry);
+  const {model:fitted}=fitEntry(entry,{scale:.5,dx:-3,dy:8,fragment:"AQ=="});
+  assert.deepEqual(entry,before);
+  const fast=fitted.fastLayout;
+  assert.deepEqual(fast.spacing,[1,2,0,3.5,6,115,1,1,2.5,-6]);
+  assert.deepEqual(fast.wrap,[1,3.5]);
+  assert.deepEqual(fitted.originalLayout.wrap,[1,3.5]);
+  assert.deepEqual(fast.anchors[2],{x:14,y:308,h:6});
+  assert.equal(fast.glyphs[0].originX,14);
+  assert.equal(fast.glyphs[0].baseline,313);
+  assert.equal(fast.glyphs[0].size,6);
+  layout.text="Ax";
+  assert.equal(fitEntry(entry,{scale:1,dx:2,dy:1}).model.fastLayout,undefined);
+});
+
 test("a changed page or declined resize keeps the original pending edit", async () => {
   const entry={sources,fragment:"AA==",model};
   let current=true, confirmations=0;

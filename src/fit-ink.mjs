@@ -1,5 +1,6 @@
 import { fromBase64 } from "./portable-state.mjs";
 import { t } from "./i18n.mjs";
+import { validSpacing } from "./frame-spacing.mjs";
 
 // PDFium exposes clip paths in PDF user space. Paragraph fragments have a
 // zero-origin MediaBox; the editor uses the top left corner of the CropBox.
@@ -29,7 +30,10 @@ export function fitEntry(entry,fit) {
     if(!s || scaled.has(s))return;
     scaled.add(s);adjust(s,["size","charSpacing","wordSpacing","strokeWidth","baselineShift"]);
   };
+  const positioned=new WeakSet();
   function glyph(g) {
+    if (!g || positioned.has(g)) return g;
+    positioned.add(g);
     for(const k of ["x","originX"])if(Number.isFinite(g[k]))g[k]=x(g[k]);
     for(const k of ["y","baseline"])if(Number.isFinite(g[k]))g[k]=y(g[k]);
     adjust(g,["w","h","advance"]);style(g);style(g.style);
@@ -46,14 +50,33 @@ export function fitEntry(entry,fit) {
   for(const r of model.runs||[])style(r);
   adjust(model,["baselineOffset","firstIndent","paragraphGap","gap"]);
   if(Number.isFinite(model.originalBaseline))model.originalBaseline=y(model.originalBaseline);
+  // Offsets into text, the reference glyph and horizontal scale are
+  // dimensionless. Only widths, font size and positional deltas scale.
+  function metrics(layout) {
+    if (Array.isArray(layout.wrap) && layout.wrap.length===2)
+      layout.wrap=[layout.wrap[0],layout.wrap[1]*scale];
+    const h=layout.spacing;
+    if (h && validSpacing(h,layout.text?.length))
+      layout.spacing=h.map((v,i)=>i===3 || i===4 || (i>=7 && (i-7)%3!==0) ? v*scale : v);
+    else delete layout.spacing;
+  }
   if(model.originalLayout){
+    metrics(model.originalLayout);
     frame(model.originalLayout.frame);
     style(model.originalLayout.settings);
     adjust(model.originalLayout.settings,["baselineOffset","firstIndent","paragraphGap","gap"]);
     for(const g of model.originalLayout.glyphs||[])glyph(g);
   }
   model.fittedInk=true;
-  delete model.fastLayout;
+  // Keep a complete, current glyph map in the fitted coordinate system.
+  // This also lets the PDF writer record line breaks after a clip adjustment.
+  const fast=model.fastLayout;
+  if(fast?.version===1 && fast.mappingComplete && fast.text===model.text &&
+      Array.isArray(fast.glyphs) && Array.isArray(fast.anchors)){
+    metrics(fast);
+    fast.glyphs.forEach(glyph);
+    fast.anchors.forEach(glyph);
+  } else delete model.fastLayout;
   return {...entry,model,fragment:fit.fragment,ink:structuredClone(entry.ink||[]).map(glyph)};
 }
 

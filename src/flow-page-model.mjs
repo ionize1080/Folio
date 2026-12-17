@@ -793,24 +793,28 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       bases.length === 1 && !m.rotation && !m.writingMode?.startsWith("vertical") &&
       m.align === "left" && !m.text.includes("\n") && (numeric || /\p{L}/u.test(m.text)) &&
       right <= Math.max(...src.map(o => o.bounds[2])) + 0.1 &&
-      !src.some(o => (!numeric && o.clipBounds?.length) || o.cell || o.flowGroup != null ||
+      !src.some(o => o.cell || o.flowGroup != null ||
         o.structureOwner != null || o.structureParagraph != null)
     ) {
       const edge = m.frame.x + m.frame.width;
-      // Tabular digits can share an advance but have different right bearings.
-      // A final 1 changed to 0 should fit the same slot, even in a clipped
-      // table. Keep the inferred margin inside every known source clip.
-      const room = Math.min(m.size * (numeric ? 0.3 : 1), m.frame.width * 0.12);
+      // A clipped label may still have room for a wider glyph. Intersect
+      // every run's clip before testing the empty strip for neighbours.
+      // Tabular digits need only a small allowance for side bearings.
+      const clipped = !numeric && src.some(o => o.clipBounds?.length);
+      const room = Math.min(m.size * (numeric ? 0.3 : 1),
+        Math.max(clipped ? m.size * 0.65 : 0, m.frame.width * 0.12));
       let limit = Math.min(w - 2, edge + room);
-      if (numeric) {
-        for (const clip of src[0].clipBounds || []) {
-          if (!clip || clip[0] > m.frame.x || !Number.isFinite(clip[2])) { limit = edge; break; }
-          limit = Math.min(limit, clip[2]);
-        }
+      let top=m.frame.y, bottom=top+m.frame.height;
+      for (const o of src) for (const clip of o.clipBounds || []) {
+        if (!Array.isArray(clip) || clip.length !== 4 || !clip.every(Number.isFinite) ||
+            clip[0] > m.frame.x || clip[1] >= clip[3]) { limit = edge; break; }
+        limit = Math.min(limit, clip[2]);
+        top=Math.max(top,h-clip[3]);
+        bottom=Math.min(bottom,h-clip[1]);
       }
-      if (limit > edge) {
+      if (limit > edge && bottom > top) {
         lineObstacles ||= new PageSpatialIndex(objects, o => topBounds(o, h));
-        const strip = [edge - 0.1, m.frame.y, limit + 2, m.frame.y + m.frame.height];
+        const strip = [edge - 0.1, top, limit + 2, bottom];
         for (const o of lineObstacles.search(strip)) {
           if (!selected.has(o.index) && !emptyTextInk(o)) limit = Math.min(limit, o.bounds[0] - 2);
         }
