@@ -7976,5 +7976,56 @@
   ],
   "将替换全部现有书签，可撤销": [
     "src/bookmark-exchange-ui.mjs"
+  ],
+  "匹配页码标签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "指定偏移": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "未匹配页码标签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "来源 PDF 没有书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "来源页码标签无效，可按页码偏移导入": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "直接复制另一份 PDF 的书签，可选择分支并匹配页码标签。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "选择全部书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "选择此分支，共 {0} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "页码标签重复": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "首个目标对齐当前页": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "页码匹配": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "勾选父书签会同时选择其子项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已选 {0} / {1} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "无法读取来源 PDF 的书签，请检查文件或打开修复副本": [
+    "src/bookmark-pdf.mjs"
+  ],
+  "请先解锁来源 PDF，再复制书签": [
+    "src/bookmark-pdf.mjs"
+  ],
+  "仅支持 PDF 文件": [
+    "main.cjs"
+  ],
+  "来源层级 {0}": [
+    "src/bookmark-exchange-ui.mjs"
   ]
 }

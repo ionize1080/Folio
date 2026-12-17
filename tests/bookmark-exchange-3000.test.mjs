@@ -3,12 +3,100 @@ import test from "node:test";
 import { PDFDocument, PDFHexString, PDFName, PDFRef } from "../src/vendor/pdf-lib.js";
 import { PdfEngine } from "../src/pdf-core.mjs";
 import { depths, importJSON, makeNode, MODES, portableBookmarks, parseTOC } from "../src/model.mjs";
-import { transferPlan } from "../src/bookmark-transfer.mjs";
+import { transferPlan, bookmarkPageMap, importSelection, selectedBranches } from "../src/bookmark-transfer.mjs";
+import { readPDFBookmarks, sourcePageLabels } from "../src/bookmark-pdf.mjs";
 import { readBookmarkCSV, writeBookmarkCSV } from "../src/bookmark-csv.mjs";
 import { readXChange, writeXChange } from "../src/bookmark-xchange.mjs";
 import { insertGenerated } from "../src/generation.mjs";
 
 const N = key=>PDFName.of(key);
+
+test("copy from a PDF number tree preserves named views and remaps a chapter across editions",async()=>{
+  const pdf=await PDFDocument.create(), c=pdf.context;
+  for(let i=0;i<7;i++) pdf.addPage([480,640]);
+  const prefix=text=>PDFHexString.fromText(text);
+  const section=(start,style,extra={})=>c.register(c.obj({Nums:[start,{...(style?{S:style}:{}),...extra}]}));
+  pdf.catalog.set(N("PageLabels"),c.obj({Kids:[section(0,"r"),section(2,"D",{P:prefix("第三部-"),St:9}),
+    section(4,"A",{St:27}),section(6,null,{P:prefix("Appendix")})]}));
+  const reader=new PdfEngine();
+  await reader.open(await pdf.save());
+  const top=makeNode("Overview",1), item=makeNode("Materials",3,top.id),tail=makeNode("Index",7);
+  item.target.named="materials-9";
+  item.target.args=[71.75,301,2];
+  const bytes=await reader.save({nodes:[top,item,tail]});
+  const source=await readPDFBookmarks(bytes);
+  assert.equal(source.pageCount,7);
+  assert.deepEqual(source.labels,["i","ii","第三部-9","第三部-10","AA","BB","Appendix"]);
+  const map=bookmarkPageMap(source.labels,7,["i","I","ii","第三部-9","AA","AA","BB"],7);
+  assert.deepEqual([...map],[1,3,4,0,-1,7,0]);
+  const plan=transferPlan(source.nodes,7,0,[],{mapping:map});
+  assert.equal(plan.outside,1);
+  assert.deepEqual(plan.nodes.map(n=>n.target.page),[1,4,undefined]);
+  assert.equal(plan.nodes[1].target.named,"materials-9");
+  assert.deepEqual(plan.nodes[1].target.args,item.target.args);
+  assert.equal(plan.nodes[2].target.kind,"none");
+  assert.equal(plan.nodes[1].parent,plan.nodes[0].id);
+  assert.equal(plan.nodes[0].sourceRef,null);
+  assert(!JSON.stringify(plan.nodes).includes("PageLabels"));
+});
+
+test("repeated, missing, malformed and oversized page labels never silently choose a different page",async()=>{
+  assert.deepEqual([...bookmarkPageMap(["A","A","B","a", "", "e\u0301"],6,["A","b","a","é"],4)],[-1,-1,0,3,0,4]);
+  assert.deepEqual([...bookmarkPageMap(null,3,["i","1","2","3"],4)],[2,3,4]);
+  assert.deepEqual([...bookmarkPageMap(["i","1","2"],3,null,2)],[0,1,2]);
+  assert.equal(bookmarkPageMap(false,3,null,2),null);
+  assert.equal(bookmarkPageMap(null,3,["1"],2),null);
+  const pdf=await PDFDocument.create(), c=pdf.context;
+  assert.equal(sourcePageLabels(pdf,3),null);
+  const root=c.obj({}),ref=c.register(root);
+  root.set(N("Kids"),c.obj([ref]));
+  pdf.catalog.set(N("PageLabels"),ref);
+  assert.equal(sourcePageLabels(pdf,3),false);
+  const valid={S:"D"};
+  for(const nums of [[1,valid],[0,valid,0,valid],[0],[0,{St:0}],[0,{S:"B"}],
+    [0,{S:"a",St:10000000}],[0,{S:"R",St:9000000}],[0,valid,4,valid],[0,valid,1.5,valid]]) {
+    pdf.catalog.set(N("PageLabels"),c.obj({Nums:nums}));
+    assert.equal(sourcePageLabels(pdf,3),false);
+  }
+  pdf.catalog.set(N("PageLabels"),c.obj({Nums:[0,{},1,{P:PDFHexString.fromText("Plate")}]}));
+  assert.deepEqual(sourcePageLabels(pdf,3),["","Plate","Plate"]);
+  assert.deepEqual([...bookmarkPageMap(["","Plate","Plate"],3,["Plate","B"],2)],[0,-1,-1]);
+});
+
+test("a selected branch can cross preview pages and reattach its children at the nearest retained parent",()=>{
+  const root=makeNode("Volume",1),part=makeNode("Section",2,root.id);
+  const nodes=[root,part,...Array.from({length:160},(_,i)=>makeNode("Entry "+i,3,part.id)),makeNode("Appendix",4)];
+  const pick=importSelection(nodes);
+  assert.equal(pick.branch(0),162);
+  assert.equal(pick.branch(1),161);
+  assert.equal(pick.state(1),"all");
+  pick.set(1,false);
+  assert.equal(pick.count,2);
+  assert.equal(pick.state(1),"none");
+  assert.equal(pick.state(0),"some");
+  pick.set(81,true);
+  const result=selectedBranches(nodes,pick.enabled);
+  assert.deepEqual(result.map(n=>n.title),["Volume","Entry 79","Appendix"]);
+  assert.equal(result[1].parent,root.id);
+  assert.equal(nodes[81].parent,part.id);
+  pick.setAll(false);pick.set(1,true);
+  assert.equal(pick.count,161);
+  const subtree=selectedBranches(nodes,pick.enabled);
+  assert.equal(subtree[0].parent,null);
+  assert.equal(subtree[1].parent,part.id);
+  pick.setAll(true);
+  assert.equal(pick.count,nodes.length);
+});
+
+test("excluded bookmarks reserve no names and do not inflate the warning count",()=>{
+  const items=[makeNode("Omit",8),makeNode("Also omit",1),makeNode("Keep",2)];
+  for (const node of items) node.target.named="Heading";
+  const plan=transferPlan(items,2,0,[],{enabled:[0,0,1]});
+  assert.equal(plan.outside,0);
+  assert.equal(plan.direct,0);
+  assert.equal(plan.nodes[2].target.named,"Heading");
+});
+
 const save = d=>d.save({addDefaultPage:false,useObjectStreams:false});
 const views = {
   XYZ:[null,302.125,1.5], Fit:[], FitH:[null], FitV:[-32.5],

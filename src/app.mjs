@@ -563,7 +563,7 @@ async function choose(kind) {
     const input = document.createElement("input");
     input.type = "file";
     input.accept =
-      kind === "pdf" ? ".pdf" : kind === "json" ? ".json" :
+      kind === "pdf" || kind === "outline-pdf" ? ".pdf" : kind === "json" ? ".json" :
       kind === "csv" ? ".csv,.tsv" : kind === "xcbkm" ? ".xcbkm" : ".txt,.tsv";
     input.onchange = async () =>
       resolve(

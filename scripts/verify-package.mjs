@@ -77,6 +77,7 @@ for (const f of [
   "src/bookmark-panel.mjs",
   "src/bookmark-transfer.mjs",
   "src/bookmark-xchange.mjs",
+  "src/bookmark-pdf.mjs",
   "src/bookmark-csv.mjs",
   "src/bookmark-exchange-ui.mjs",
   "src/bookmark-exchange-worker.mjs",

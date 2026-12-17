@@ -6,7 +6,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 
 (async()=>{
   const {app,page,close,out,frames,errors,openPDF}=await require("./ui-audit-support.cjs")("bookmark-exchange-3000");
-  const {PDFDocument}=await import("../src/vendor/pdf-lib.js");
+  const {PDFDocument,PDFName,PDFHexString}=await import("../src/vendor/pdf-lib.js");
   const {PdfEngine}=await import("../src/pdf-core.mjs");
   const {readXChange}=await import("../src/bookmark-xchange.mjs");
   const {readBookmarkCSV}=await import("../src/bookmark-csv.mjs");
@@ -53,6 +53,9 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   try{
     const doc=await PDFDocument.create();
     for(let i=0;i<6;i++)doc.addPage([400,580]).drawText("Section "+(i+1),{x:30,y:500});
+    doc.catalog.set(PDFName.of("PageLabels"),doc.context.obj({Nums:[
+      0,{S:"r"},2,{S:"D",P:PDFHexString.fromText("A-")},
+    ]}));
     const engine=new PdfEngine();
     await engine.open(await doc.save());
     const a=makeNode("卷首 Book I",1);
@@ -87,6 +90,80 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     assert.equal(importJSON(fs.readFileSync(file("json"),"utf8"),6).nodes.length,4);
     assert.equal((fs.readFileSync(file("html"),"utf8").match(/#page=/g)||[]).length,4);
     await page.keyboard.press("Escape");
+    const old=await PDFDocument.create();
+    for(let i=0;i<5;i++)old.addPage([400,580]);
+    old.catalog.set(PDFName.of("PageLabels"),old.context.obj({Nums:[
+      0,{S:"r"},1,{S:"D",P:PDFHexString.fromText("A-")},
+      4,{P:PDFHexString.fromText("Appendix")},
+    ]}));
+    const first=makeNode("Older edition",1);
+    const middle=makeNode("Start of Part A",2,first.id);
+    middle.target.args=[20,380,1.75];
+    const end=makeNode("Part A.3",4,middle.id);
+    const appendix=makeNode("Obsolete",5);
+    const writer=new PdfEngine();
+    await writer.open(await old.save());
+    const source=await writer.save({nodes:[first,middle,end,appendix]});
+    fs.writeFileSync(file("older.pdf"),source);
+    await open();await setOpen(file("older.pdf"));
+    await q("#import-outline-pdf").click();
+    await after("PDF import",()=>q("#xchg-apply").isVisible());
+    await q("#xchg-method").selectOption("labels");
+    assert.equal(await q("#xchg-shift").isDisabled(),true);
+    assert.match(await q("#xchg-list").innerText(),/未匹配页码标签/);
+    await q("#xchg-all").click();
+    assert.equal(await q("#xchg-apply").isDisabled(),true);
+    await q("#xchg-pick-1").click();
+    assert.equal(await q("#xchg-pick-2").isChecked(),true);
+    assert.equal(await q("#xchg-pick-0").evaluate(el=>el.indeterminate),true);
+    await q("#xchg-method").selectOption("current");
+    assert.equal(+await q("#xchg-shift").inputValue(),await page.evaluate(async()=>(await import("./app.mjs")).S.page-2));
+    await q("#xchg-method").selectOption("labels");
+    assert.deepEqual(await q("#xchg-list td:nth-child(2)").allTextContents(),["—","1","2","—"]);
+    await check("match-editions");
+    await q("#xchg-apply").click();
+    await waitForCount(6);
+    const copied=(await current()).slice(-2);
+    assert.deepEqual(copied.map(n=>n.target.page),[3,5]);
+    assert.deepEqual(copied[0].target.args,middle.target.args);
+    assert.equal(copied[0].parent,null);
+    assert.equal(copied[1].parent,copied[0].id);
+    assert.deepEqual(fs.readFileSync(file("older.pdf")),Buffer.from(source));
+    await page.keyboard.press("Control+z");await waitForCount(4);
+    // Keep selection when a branch spans multiple windows of the preview.
+    const large=await PDFDocument.create();
+    for(let i=0;i<4;i++)large.addPage([400,580]);
+    large.catalog.set(PDFName.of("PageLabels"),large.context.obj({Nums:[
+      0,{S:"r"},1,{S:"D",P:PDFHexString.fromText("A-")},
+      3,{S:"D",P:PDFHexString.fromText("A-")},
+    ]}));
+    const more=new PdfEngine();
+    await more.open(await large.save());
+    const group=makeNode("Full branch",1);
+    const complete=[group,...Array.from({length:161},(_,i)=>makeNode("Place "+i,3,group.id)),
+      makeNode("Conflict",4),makeNode("Tail",1)];
+    fs.writeFileSync(file("many.pdf"),await more.save({nodes:complete}));
+    await open();await setOpen(file("many.pdf"));await q("#import-outline-pdf").click();
+    await after("long PDF import",()=>q("#xchg-apply").isVisible());
+    await q("#xchg-method").selectOption("labels");
+    await q("#xchg-only").check();
+    assert.equal(await q("#xchg-list tr").count(),1);
+    assert.match(await q("#xchg-list").innerText(),/页码标签重复/);
+    await q("#xchg-only").uncheck();
+    await q("#xchg-pick-0").click();
+    await q("#xchg-next").click();await q("#xchg-next").click();
+    assert.equal(await q("#xchg-pick-161").isChecked(),false);
+    await q("#xchg-pick-162").click();
+    assert.equal(await q("#xchg-pick-163").isChecked(),true);
+    await q("#xchg-pick-161").click();
+    await q("#xchg-prev").click();
+    await q("#xchg-pick-80").click();
+    await q("#xchg-apply").click();await waitForCount(7);
+    const partial=(await current()).slice(-3);
+    assert.deepEqual(partial.map(n=>n.title),["Place 79","Place 160","Tail"]);
+    assert.ok(partial.every(n=>n.parent===null));
+    assert.deepEqual(partial.map(n=>n.target.page),[4,4,1]);
+    await page.keyboard.press("Control+z");await waitForCount(4);
     const id=(await current())[1].id;
     await q('.tree-row[data-id="'+id+'"]').click();
     await open();
@@ -109,6 +186,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await q("#xchg-shift").fill("-1");
     assert.equal(await q("#xchg-only").isChecked(),false);
     await q("#xchg-position").selectOption("child");
+    assert.deepEqual(await q("#xchg-list td:nth-child(2)").allTextContents(),["3","4"]);
     await check("insert-branch");
     await q("#xchg-apply").click();
     await waitForCount(6);

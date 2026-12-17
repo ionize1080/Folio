@@ -425,6 +425,7 @@ else app.whenReady().then(async () => {
       kind === "pdf"
         ? ["pdf", "folio"]
         : kind === "office" ? ["doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","txt","csv","md","html"]
+        : kind === "outline-pdf" ? ["pdf"]
         : kind === "xcbkm" ? ["xcbkm"]
         : kind === "csv" ? ["csv","tsv"]
         : kind === "json"
@@ -432,11 +433,16 @@ else app.whenReady().then(async () => {
           : ["txt", "tsv"];
     const r = await dialog.showOpenDialog(win, {
       properties: ["openFile"],
-      filters: [{ name: kind.toUpperCase(), extensions: exts }],
+      filters: [{ name: kind === "outline-pdf" ? "PDF" : kind.toUpperCase(), extensions: exts }],
     });
     if (r.canceled) return null;
     const file = r.filePaths[0],
       s = await fs.stat(file);
+    if (kind === "outline-pdf") {
+      if (!s.isFile() || !/\.pdf$/i.test(file)) throw Error("仅支持 PDF 文件");
+      if (s.size > 768 * 1024 ** 2) throw Error("当前版本单文件上限为 768 MB");
+      return {name:path.basename(file), bytes:await fs.readFile(file)};
+    }
     if (["xcbkm","csv"].includes(kind) && s.size > 64 * 1024 ** 2)
       throw Error("书签文件过大，请分支导出");
     if (kind === "pdf") void recordRecentFile(file, s.size);

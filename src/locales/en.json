@@ -4068,5 +4068,21 @@
   "无法识别的行数为 {0}": "Unrecognized rows ({0})",
   "仅保留标题 {0} 项": "Titles only ({0})",
   "重名目标转为直接跳转 {0} 项": "Duplicate names linked directly ({0})",
-  "将替换全部现有书签，可撤销": "Replaces all existing bookmarks. You can undo this."
+  "将替换全部现有书签，可撤销": "Replaces all existing bookmarks. You can undo this.",
+  "匹配页码标签": "Match page labels",
+  "指定偏移": "Page offset",
+  "未匹配页码标签": "Label not found",
+  "来源 PDF 没有书签": "The source PDF has no bookmarks",
+  "来源页码标签无效，可按页码偏移导入": "Source page labels are invalid. Use a page offset to import.",
+  "直接复制另一份 PDF 的书签，可选择分支并匹配页码标签。": "Copy bookmarks from another PDF by branch or page label.",
+  "选择全部书签": "Select all bookmarks",
+  "选择此分支，共 {0} 项": "Select branch of {0} bookmarks",
+  "页码标签重复": "Duplicate label",
+  "首个目标对齐当前页": "Align first target to current page",
+  "页码匹配": "Match pages",
+  "勾选父书签会同时选择其子项": "Selecting a parent includes all its children",
+  "无法读取来源 PDF 的书签，请检查文件或打开修复副本": "Cannot read the source PDF bookmarks. Check the file or open a repaired copy.",
+  "请先解锁来源 PDF，再复制书签": "Unlock the source PDF before copying its bookmarks",
+  "仅支持 PDF 文件": "Only PDF files are supported",
+  "来源层级 {0}": "Original level {0}"
 }

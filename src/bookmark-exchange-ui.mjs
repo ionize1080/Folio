@@ -1,9 +1,10 @@
 import { depths, portableBookmarks } from "./model.mjs";
 import { insertGenerated } from "./generation.mjs";
-import { transferPlan, exchangeBudget } from "./bookmark-transfer.mjs";
+import { transferPlan, exchangeBudget, bookmarkPageMap, importSelection, selectedBranches } from "./bookmark-transfer.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 
 const formats = [
+  ["outline-pdf", "PDF", "直接复制另一份 PDF 的书签，可选择分支并匹配页码标签。", "file"],
   ["xcbkm", "PDF-XChange", "交换层级、样式和落点。命名目标导出为直接跳转。", "exchange"],
   ["csv", "CSV", "在电子表格中批量编辑层级、标题、页码、颜色和坐标。", "table"],
   ["json", "Folio JSON", "保留层级、样式、命名目标和视图参数。", "export"],
@@ -30,7 +31,14 @@ function exchangeTask(input, signal) {
     worker.onmessage = e => done(e.data,e.data.error);
     worker.onerror = e => done(null,e.message || "无法读取书签文件");
     worker.onmessageerror = () => done(null,"无法读取书签文件");
-    try { worker.postMessage(input); }
+    try {
+      // The picker returned a dedicated copy. Transfer large PDFs without
+      // cloning another full file into the isolated reader.
+      const bytes=input.bytes;
+      const transfer=bytes?.buffer instanceof ArrayBuffer &&
+        bytes.byteLength===bytes.buffer.byteLength ? [bytes.buffer] : [];
+      worker.postMessage(input,transfer);
+    }
     catch(e) { done(null,e.message); }
   });
 }
@@ -45,7 +53,7 @@ export function exchangeDialog(ctx) {
     '<div class="bx-format"><i data-icon="'+icon+'"></i><div><b>'+title+'</b>'+
     (kind==="xcbkm"?'<code>.xcbkm</code>':'')+'<small>'+help+'</small></div>'+
     (kind==="html"?'':'<button id="import-'+kind+'" aria-label="'+t("导入 {0}",[title])+'">导入…</button>')+
-    '<button id="export-'+kind+'" aria-label="'+t("导出 {0}",[title])+'">导出…</button></div>').join("");
+    (kind==="outline-pdf"?'':'<button id="export-'+kind+'" aria-label="'+t("导出 {0}",[title])+'">导出…</button>')+'</div>').join("");
   modal("导入 / 导出与工作工程",
     '<div class="bx-panel"><div class="bx-head"><label>导出范围<select id="xchg-range">'+range+
     '</select></label><span id="xchg-count"></span></div><div class="bx-formats">'+rows+'</div>'+
@@ -62,7 +70,8 @@ export function exchangeDialog(ctx) {
     note.textContent = bundle.skipped ?
       t("仅保留标题的书签有 {0} 项，包含外部、连续或无法解析的动作。",[bundle.skipped]) :
       t("导入前可以核对层级、调整页码和选择插入位置。");
-    for (const [kind] of formats) $("#export-"+kind).disabled = !bundle.nodes.length;
+    for (const button of box.querySelectorAll(".bx-format [id^=export-]"))
+      button.disabled = !bundle.nodes.length;
   }
   scope.onchange = summary;
   summary();
@@ -85,7 +94,7 @@ export function exchangeDialog(ctx) {
     });
   }
   for (const [kind] of formats) {
-    $("#export-"+kind).onclick = handle(async()=>{
+    if (kind!=="outline-pdf") $("#export-"+kind).onclick = handle(async()=>{
       const source = String(S.name||"document.pdf").split(/[\\/]/).pop();
       const result = await exchangeTask({kind,nodes:bundle.nodes,source,labels:{
         lang:getLanguage(), page:t("页码"),
@@ -100,10 +109,12 @@ export function exchangeDialog(ctx) {
     $("#import-"+kind).onclick = handle(async()=>{
       const file = await choose(kind);
       if (!file || cancel.signal.aborted) return;
-      if (file.bytes.byteLength > exchangeBudget) throw Error("书签文件过大，请分支导出");
+      if (kind!=="outline-pdf" && file.bytes.byteLength > exchangeBudget)
+        throw Error("书签文件过大，请分支导出");
       const result = await exchangeTask({kind,bytes:file.bytes},cancel.signal);
       if (!result || cancel.signal.aborted) return;
-      if (!result.nodes?.length) throw Error("文件中没有可导入的书签");
+      if (!result.nodes?.length) throw Error(kind==="outline-pdf"
+        ? "来源 PDF 没有书签" : "文件中没有可导入的书签");
       const named = result.nodes.filter(n=>n.target.named);
       let reserved = [];
       if (named.length) {
@@ -128,38 +139,76 @@ function preview(ctx,token,name,input,reserved) {
   const where = label("append","追加到末尾")+label("prepend","插入到开头")+
     (picked ? label("before","所选书签之前")+label("after","所选书签之后")+label("child","所选书签之下"):"")+
     (S.nodes.length ? label("replace","替换全部书签") : "");
+  const mapping = (input.labels || S.labels) && input.pageCount ?
+    bookmarkPageMap(input.labels,input.pageCount,S.labels,S.info.pageCount) : null;
+  const method = label("shift","指定偏移")+
+    (input.nodes.some(n=>n.target.page) ? label("current","首个目标对齐当前页") : "")+
+    (mapping ? label("labels","匹配页码标签") : "");
   modal("书签导入预览",
     '<div class="bx-panel"><div class="bx-file" translate="no"></div>'+
     '<div class="bx-controls"><label>插入位置<select id="xchg-position">'+where+'</select></label>'+
+    '<label>页码匹配<select id="xchg-method">'+method+'</select></label>'+
     '<label>页码偏移<input type="number" id="xchg-shift" value="0" step="1"></label></div>'+
-    '<div id="xchg-report" role="status"></div><label class="bx-filter"><input type="checkbox" id="xchg-only">只看需要核对的书签</label>'+
-    '<div class="bx-preview" tabindex="0"><table><thead><tr><th>层级</th><th>标题</th><th>页码</th><th>跳转模式</th></tr></thead>'+
+    '<div id="xchg-report" role="status"></div>'+
+    '<div class="bx-options"><label class="bx-filter"><input type="checkbox" id="xchg-only">只看需要核对的书签</label>'+
+    '<small>勾选父书签会同时选择其子项</small></div>'+
+    '<div class="bx-preview" tabindex="0"><table><thead><tr>'+
+    '<th class="bx-check"><input type="checkbox" id="xchg-all" aria-label="'+t("选择全部书签")+'"></th>'+
+    '<th>层级</th><th>标题</th><th>页码</th><th>跳转模式</th></tr></thead>'+
     '<tbody id="xchg-list" translate="no"></tbody></table></div>'+
     '<div class="bx-pages"><span></span><button id="xchg-prev">上一组</button><button id="xchg-next">下一组</button></div></div>',
     [{text:"返回",run:()=>exchangeDialog(ctx)},{text:"取消",run:closeModal},
       {text:"导入",primary:true,id:"xchg-apply",run:apply}]);
-  $(".bx-file").textContent = name;
+  $(".bx-file").textContent = name+(input.pageCount ? "  ·  "+t("{0} 页",[input.pageCount]) : "");
   const shift = $("#xchg-shift"), position = $("#xchg-position"), only = $("#xchg-only");
+  const mode = $("#xchg-method"), all = $("#xchg-all");
   const list = $("#xchg-list"), submit = $("#xchg-apply"), report = $("#xchg-report");
   $(".bx-preview").style.setProperty("--bx-height",(34 + Math.min(input.nodes.length,11)*32)+"px");
   const levels = depths(input.nodes), skipped = new Set(input.skippedAt || []), size = 80;
-  let plan, start = 0, issues = [];
+  const pickedLevel=picked ? depths(S.nodes).get(picked) ?? 0 : 0;
+  const selection=importSelection(input.nodes);
+  let plan, chosen, previewLevels, indent, start = 0, issues = [], manual="0";
   function reason(i) {
     const t1 = input.nodes[i].target, t2 = plan.nodes[i].target;
     if (skipped.has(i)) return "未复制动作";
-    if (t1.page && !t2.page) return "页码超出范围";
+    if (t1.page && !t2.page) {
+      if (mode.value==="labels")
+        return mapping[t1.page-1]===-1 ? "页码标签重复" : "未匹配页码标签";
+      return "页码超出范围";
+    }
     if (t1.named && !t2.named) return "已改为直接跳转";
     return "";
   }
-  function draw() {
+  function draw(keep=false) {
+    const box=list.parentElement.parentElement, scroll=box.scrollTop;
+    const focus=list.contains(document.activeElement) ? document.activeElement.id : "";
     list.replaceChildren();
     const n = only.checked ? issues.length : plan.nodes.length;
+    start = Math.min(start,Math.max(0, Math.floor((n-1)/size)*size));
     const end = Math.min(start+size,n);
+    all.checked=selection.count===input.nodes.length;
+    all.indeterminate=selection.count>0 && !all.checked;
     for (let j=start;j<end;j++) {
       const i = only.checked ? issues[j] : j;
-      const node = plan.nodes[i], level = levels.get(node.id), problem = reason(i);
+      const node = plan.nodes[i], problem = reason(i);
+      const level=selection.enabled[i] ? previewLevels.get(node.id)+indent : levels.get(node.id);
       const tr = list.insertRow();
-      tr.insertCell().textContent = level+1;
+      const check = document.createElement("input");
+      check.type="checkbox";
+      check.id="xchg-pick-"+i;
+      check.checked=!!selection.enabled[i];
+      check.indeterminate=selection.state(i)==="some";
+      check.ariaLabel=node.title || t("无标题");
+      if(selection.branch(i)>1) check.title=t("选择此分支，共 {0} 项",[selection.branch(i)]);
+      const cell=tr.insertCell();
+      cell.className="bx-check";
+      cell.append(check);
+      tr.classList.toggle("bx-unselected",!check.checked);
+      check.onchange=()=>{selection.set(i,check.checked);update(true);};
+      tr.onclick=e=>{if(e.target!==check && !window.getSelection()?.toString())check.click();};
+      const rank=tr.insertCell();
+      rank.textContent = check.checked ? level+1 : "—";
+      rank.title=t("来源层级 {0}",[levels.get(node.id)+1]);
       const title = tr.insertCell();
       title.textContent = node.title || t("无标题");
       title.title = node.title;
@@ -167,55 +216,87 @@ function preview(ctx,token,name,input,reserved) {
       title.style.fontWeight = node.bold ? "700":"400";
       title.style.fontStyle = node.italic ? "italic":"normal";
       title.style.setProperty("--bx-color",node.color);
-      const target = node.target;
-      tr.insertCell().textContent = target.page ?? "—";
+      const target = node.target, original=input.nodes[i].target.page;
+      const page=tr.insertCell();
+      page.textContent = target.page ?? "—";
+      if (original) {
+        const sourceLabel=input.labels?.[original-1];
+        const destLabel=S.labels?.[target.page-1];
+        const asLabel=(v,l)=>l && l!==String(v) ? v+" ("+l+")" : String(v);
+        page.title=asLabel(original,sourceLabel)+" → "+asLabel(target.page??"—",destLabel);
+        if(mode.value==="labels")page.textContent=asLabel(target.page??"—",destLabel||sourceLabel);
+      }
       const view = tr.insertCell();
       view.textContent = problem ? t(problem) : target.named || target.mode || t("无动作");
       view.title = target.page ? [target.named,target.mode,...target.args.map(a=>a??"–")].filter(v=>v!==undefined).join("  ") : view.textContent;
       if (problem) view.className = target.page ? "bx-direct" : "bx-issue";
     }
-    list.parentElement.parentElement.scrollTop = 0;
+    box.scrollTop = keep ? scroll : 0;
+    if(focus)document.getElementById(focus)?.focus({preventScroll:true});
     $(".bx-pages").hidden = n<=size;
     $(".bx-pages span").textContent = (n ? start+1 : 0)+"–"+end+" / "+n;
     $("#xchg-prev").disabled = start===0;
     $("#xchg-next").disabled = end===n;
   }
-  function update() {
-    const offset = shift.valueAsNumber;
+  function update(keep=false) {
     const replace = position.value==="replace";
+    const byLabel = mode.value==="labels";
     submit.textContent = t(replace ? "替换全部书签" : "导入");
+    shift.disabled=mode.value!=="shift";
+    if (mode.value==="current") {
+      const first=input.nodes.find((n,i)=>selection.enabled[i] && n.target.page);
+      shift.value=first ? S.page-first.target.page : 0;
+    } else if (byLabel) shift.value=0;
+    const offset = shift.valueAsNumber;
     if (!Number.isSafeInteger(offset)) {
       submit.disabled = true;
       report.textContent = t("页码偏移必须为整数");
       return;
     }
-    plan = transferPlan(input.nodes,S.info.pageCount,offset,reserved);
+    plan = transferPlan(input.nodes,S.info.pageCount,offset,reserved,{
+      mapping:byLabel ? mapping : null, enabled:selection.enabled
+    });
+    $(".bx-preview").classList.toggle("bx-labels",byLabel);
+    chosen=selection.count===input.nodes.length ? plan.nodes :
+      selectedBranches(plan.nodes,selection.enabled);
+    previewLevels=chosen===plan.nodes ? levels : depths(chosen);
+    indent=position.value==="child" ? pickedLevel+1 :
+      ["before","after"].includes(position.value) ? pickedLevel : 0;
     issues = [];
-    for (let i=0;i<plan.nodes.length;i++) if (reason(i)) issues.push(i);
+    let omitted=0;
+    for (let i=0;i<plan.nodes.length;i++) {
+      if (reason(i)) issues.push(i);
+      if (selection.enabled[i] && skipped.has(i)) omitted++;
+    }
     only.disabled = !issues.length;
     if (!issues.length) only.checked = false;
-    const tooMany = plan.nodes.length + (replace ? 0 : S.nodes.length) > 200000;
-    submit.disabled = tooMany;
-    report.textContent = [total(plan.nodes.length),
+    const tooMany = selection.count + (replace ? 0 : S.nodes.length) > 200000;
+    submit.disabled = !selection.count || tooMany;
+    report.textContent = [selection.count===plan.nodes.length ? total(plan.nodes.length) :
+      t("已选 {0} / {1} 项",[selection.count,plan.nodes.length]),
       input.bad && t("无法识别的行数为 {0}",[input.bad]),
-      (plan.outside || input.skipped) && t("仅保留标题 {0} 项",[(input.skipped||0)+plan.outside]),
+      input.labels===false && t("来源页码标签无效，可按页码偏移导入"),
+      (plan.outside || omitted) && t("仅保留标题 {0} 项",[omitted+plan.outside]),
       plan.direct && t("重名目标转为直接跳转 {0} 项",[plan.direct]),
       replace && t("将替换全部现有书签，可撤销"),
       tooMany && t("书签数量无效（最多 200,000 条）")].filter(Boolean).join(" · ");
-    start = 0;
-    draw();
+    if(!keep)start=0;
+    draw(keep);
   }
   function apply() {
     session.assert(token);
     update();
     if (submit.disabled) return;
-    commit(insertGenerated(S.nodes,plan.nodes,position.value,picked));
+    commit(insertGenerated(S.nodes,chosen,position.value,picked));
     closeModal();
-    toast(plan.nodes.length===1 ? t("已导入 1 个书签") : t("已导入 {0} 个书签",[plan.nodes.length]));
+    toast(chosen.length===1 ? t("已导入 1 个书签") : t("已导入 {0} 个书签",[chosen.length]));
   }
   $("#xchg-prev").onclick = ()=>{ start -= size; draw(); };
   $("#xchg-next").onclick = ()=>{ start += size; draw(); };
   only.onchange = ()=>{ start = 0; draw(); };
-  shift.oninput = position.onchange = update;
+  all.onchange = ()=>{selection.setAll(all.checked);update(true);};
+  mode.onchange = ()=>{shift.value=manual;update();};
+  shift.oninput = ()=>{manual=shift.value;update();};
+  position.onchange = ()=>update();
   update();
 }
