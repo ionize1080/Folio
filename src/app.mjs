@@ -4896,6 +4896,7 @@ Object.assign(actions, {
   "bookmark-master":()=>openBookmarkTools("master"),
   "bookmark-targets":()=>openBookmarkTools("targets"),
   "bookmark-number":()=>openBookmarkTools("number"),
+  "bookmark-organize":()=>openBookmarkTools("organize"),
   "bookmark-links":()=>openBookmarkTools("links"),
   "bookmark-order-pages":()=>openBookmarkTools("sort"),
   "bookmark-print":()=>openBookmarkTools("print"),

@@ -8058,5 +8058,110 @@
   ],
   "勾选仅影响筛选结果": [
     "src/bookmark-exchange-ui.mjs"
+  ],
+  "整理层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将末级标题提到索引首层，原章节名指向对应小节。原书签保留在前。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "整理方式": [
+    "src/bookmark-panel.mjs"
+  ],
+  "创建反向索引": [
+    "src/bookmark-panel.mjs"
+  ],
+  "同级书签排序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "合并相邻同名项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "索引标题（可留空）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "索引层级（0 为末级）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "索引下显示": [
+    "src/bookmark-panel.mjs"
+  ],
+  "全部上级标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅直接上级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "主题顺序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "标题自然排序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按首次出现顺序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "合并同名主题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "排序依据": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目标页码": [
+    "src/bookmark-panel.mjs"
+  ],
+  "升序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "降序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "包含更深层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目标不同时沿用第一项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签连同子项一起移动，未选中的同级项保持原位。文档页序不变。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "合并连续的同名书签，保留第一项的外观和全部子项。外部链接和动作链会保留为单独的书签。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "添加索引": [
+    "src/bookmark-panel.mjs"
+  ],
+  "应用排序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "合并书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "请选择有上级标题和页内目标的书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已添加 {0} 个索引链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 个主题 · {1} 个链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有需要移动的书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有可合并的相邻同名项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "同级位置 {0} → {1}": [
+    "src/bookmark-panel.mjs"
+  ],
+  "合并到「{0}」": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 项将沿用前一书签的目标，原跳转会移除。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "主题索引": [
+    "src/bookmark-panel.mjs"
   ]
 }

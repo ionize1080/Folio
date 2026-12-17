@@ -1,8 +1,9 @@
 import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
 import { fileSelection } from "./contents-bundle.mjs";
 import { icon } from "./icons.mjs";
-import { t } from "./i18n.mjs";
+import { t, getLanguage } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
+import { topicIndex, joinAdjacent, sortOutline } from "./bookmark-organize.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
 import { nativeRequest, releaseSource } from "./native-source.mjs";
@@ -15,6 +16,7 @@ const tools = [
   ["collect","从标记生成","bookmark-plus","根据高亮、评语、链接或结构标题生成书签。"],
   ["targets","转换跳转目标","target","保留原页面、坐标和缩放。转换时跳过外部链接和后续动作。"],
   ["number","分级编号","rules","按大纲层级重新编号，或清除标题中的原有编号。"],
+  ["organize","整理层级","branch","将末级标题提到索引首层，原章节名指向对应小节。原书签保留在前。"],
   ["toc","创建目录页","contents","生成带跳转链接的目录页，原书签和批注随正文移动。"],
   ["links","标题转链接","link","将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。"],
   ["sort","按书签排页","pages","每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。"],
@@ -49,6 +51,18 @@ function fields(tool,total,hasSelection) {
     ["name","转为命名目标"],["direct","转为直接跳转"],["clear","移除跳转动作"]])+input("prefix","名称前缀（可选）","text",'maxlength="80"');
   if(tool==="number")return scope+level+select("numbering","编号方式",[["number","分级编号"],["strip","清除开头编号"]])+
     select("separator","编号后缀",[["space","空格"],["dot","句点和空格"],["wide","顿号"],["dash","短横线"]])+check("strip","先移除已有编号");
+  if(tool==="organize")return select("arrange","整理方式",[
+    ["index","创建反向索引"],["order","同级书签排序"],["join","合并相邻同名项"]])+scope+
+    input("indexTitle","索引标题（可留空）","text",'maxlength="256"')+
+    input("indexLevel","索引层级（0 为末级）","number",'min="0" step="1" value="0"')+
+    select("ancestors","索引下显示",[["all","全部上级标题"],["parent","仅直接上级"]])+
+    select("indexOrder","主题顺序",[["title","标题自然排序"],["source","按首次出现顺序"]])+
+    check("combine","合并同名主题")+level+
+    select("sortKey","排序依据",[["title","书签标题"],["page","目标页码"]])+
+    select("sortDirection","排列顺序",[["asc","升序"],["desc","降序"]])+
+    check("deeper","包含更深层级")+check("ignoreCase","忽略大小写")+
+    check("loose","忽略空白和全半角差异")+
+    check("keepFirst","目标不同时沿用第一项");
   if(tool==="toc")return contentsFields(scope,total,{input,check,select});
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
@@ -132,6 +146,20 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("keepColor",marks);
     show("prefix",value("operation")==="name");
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
+    if (tool==="organize") {
+      const index=value("arrange")==="index", order=value("arrange")==="order";
+      for (const key of ["indexTitle","indexLevel","ancestors","indexOrder","combine"])show(key,index);
+      show("level",!index);show("deeper",!index);
+      field("deeper").disabled=!Number(value("level"));
+      show("sortKey",order);show("sortDirection",order);show("ignoreCase",order);
+      field("ignoreCase").disabled=value("sortKey")!=="title";
+      show("loose",!order);field("loose").disabled=index&&!yes("combine");
+      show("keepFirst",!index&&!order);
+      q(".hint").textContent=t(index?tools.find(row=>row[0]==="organize")[3]:order?
+        "书签连同子项一起移动，未选中的同级项保持原位。文档页序不变。":
+        "合并连续的同名书签，保留第一项的外观和全部子项。外部链接和动作链会保留为单独的书签。");
+      apply.textContent=t(index?"添加索引":order?"应用排序":"合并书签");
+    }
     for(const k of ["bookmarkColor","bookmarkBold","bookmarkItalic"])if(field(k))field(k).disabled=!yes("bookmarkStyle");
   }
   function rows(items,render) {
@@ -139,14 +167,12 @@ export function bookmarkPanel(ctx,initial="collect") {
     list.className="bp-rows";list.translate=false;
     for (let i=0;i<Math.min(items.length,120);i++) {
       const item=items[i], line=document.createElement("li");
-      const [title,info,page,depth,color]=render(item,i);
+      const [title,info,page,depth,color,heading]=render(item,i);
       const left=document.createElement("div"),b=document.createElement("bdi"),right=document.createElement("span");
       b.textContent=title;b.title=title;left.append(b);
       if(depth)left.style.marginInlineStart=Math.min(6,depth)*16+"px";
-      if(color && color!=="#263449"){
-        left.style.borderInlineStart="3px solid "+color;
-        left.style.paddingInlineStart="8px";
-      }
+      if(color && color!=="#263449")left.style.setProperty("--bp-color",color);
+      if(heading)line.classList.add("bp-heading");
       if(info){const sub=document.createElement("small");sub.textContent=info;sub.title=info;left.append(sub);}
       if(page!=null)right.textContent=page;
       line.append(left,right);list.append(line);
@@ -231,6 +257,63 @@ export function bookmarkPanel(ctx,initial="collect") {
   }
 
 
+  function organize() {
+    const operation=value("arrange");
+    const chosenNodes=scopedBookmarks(startNodes,value("scope"),chosen);
+    const options={level:Number(value("level")),deeper:yes("deeper"),loose:yes("loose"),locale:getLanguage()};
+    if(operation==="index"){
+      const plan=topicIndex(startNodes,chosenNodes,{...options,level:Number(value("indexLevel")),
+        title:value("indexTitle"),combine:yes("combine"),alphabetical:value("indexOrder")==="title",
+        parentOnly:value("ancestors")==="parent"});
+      if(!plan.links){status("请选择有上级标题和页内目标的书签");return;}
+      const d=depths(plan.added);
+      rows(plan.added,n=>[n.title,"",n.target.page,d.get(n.id),n.color,n.target.kind==="none"]);
+      if(plan.skipped)note(t("已跳过 {0} 项",[plan.skipped]));
+      ready(plan.links,()=>{
+        const next=plan.apply(), first=plan.added[0].id;
+        S.selected=new Set([first]);commit(next);reveal(first);
+        toast(t("已添加 {0} 个索引链接",[plan.links]));
+      });
+      status(t("{0} 个主题 · {1} 个链接",[plan.groups,plan.links]));
+      return;
+    }
+    const order=operation==="order";
+    const plan=order?sortOutline(startNodes,chosenNodes,{...options,by:value("sortKey"),
+      descending:value("sortDirection")==="desc",ignoreCase:yes("ignoreCase")}):
+      joinAdjacent(startNodes,chosenNodes,{...options,keepFirst:yes("keepFirst")});
+    if(!plan.rows.length){
+      status(order?"没有需要移动的书签":"没有可合并的相邻同名项");
+      if(plan.skipped)note(t("已跳过 {0} 项",[plan.skipped]));
+      return;
+    }
+    const d=depths(startNodes);
+    const location=target=>{
+      if(!target.page)return "—";
+      const view=target.args.map(x=>x??"–").join(", ");
+      return [target.page,target.named,target.mode,view].filter(Boolean).join(" · ");
+    };
+    rows(plan.rows,row=>{
+      let info=order?t("同级位置 {0} → {1}",[row.from,row.to]):t("合并到「{0}」",[row.kept.title]);
+      let page=row.node.target.page;
+      if(row.changedTarget){
+        if(page===row.kept.target.page)
+          info=location(row.node.target)+" → "+location(row.kept.target);
+        else page=(page??"—")+" → "+(row.kept.target.page??"—");
+      }
+      return [row.node.title,info,page,d.get(row.node.id),row.node.color];
+    });
+    if(plan.conflicts)note(t("{0} 项将沿用前一书签的目标，原跳转会移除。",[plan.conflicts]));
+    ready(plan.rows.length,()=>{
+      const next=plan.apply();
+      if(!order){
+        const kept=new Map(plan.rows.map(row=>[row.node.id,row.kept.id]));
+        S.selected=new Set([...S.selected].map(id=>kept.get(id)??id));
+      }
+      commit(next);
+      toast(t("已更新 {0} 条书签",[plan.rows.length]));
+    },plan.skipped);
+  }
+
   function previewSheet(result) {
     const box=document.createElement("div");
     box.className="bp-sheet";
@@ -309,6 +392,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       preview.disabled=true;
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
+      if(tool==="organize")return organize();
       if(tool==="number" || tool==="targets"){
         const inv=tool==="targets" && value("operation")==="name"?await inventory():[];
         if(!current(id))return;
@@ -423,6 +507,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     const defaults=history.get(tool)||(tool==="reading"?settings:{
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
+      indexTitle:t("主题索引"),combine:true,
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
@@ -460,7 +545,9 @@ export function bookmarkPanel(ctx,initial="collect") {
     if(contents&&event.target.dataset.field==="position")livePreview=false;
     contents?.change(event.target.dataset.field);
     if (contents && ["stylePart","units"].includes(event.target.dataset.field)) return;
-    if(needsPreview()) {
+    if(tool==="organize" && (startNodes.length>8000 || event.target===field("indexTitle"))) {
+      invalidate();debounce=setTimeout(()=>refresh(),160);
+    } else if(needsPreview()) {
       invalidate();
       if (contents && livePreview) debounce=setTimeout(()=>refresh(),420);
     }

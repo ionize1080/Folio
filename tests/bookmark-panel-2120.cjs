@@ -134,7 +134,7 @@ const path = require("node:path");
     assert.equal(await page.locator("#tree .tree-row .title").first().evaluate(e=>getComputedStyle(e).fontSize),"16px");
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(800,520));
     await open();
-    for(const key of ["collect","targets","number","toc","links","sort","print","reading"]){
+    for(const key of ["collect","targets","number","organize","toc","links","sort","print","reading"]){
       await tool(key);await check("compact-"+key);
     }
     await d.locator('[data-field="bookmarkColor"]').scrollIntoViewIfNeeded();
