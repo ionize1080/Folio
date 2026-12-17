@@ -2,11 +2,11 @@
 
 [English](README.md) · [简体中文](README.zh-Hans.md) · **繁體中文**
 
-Folio PDF Studio 2.12.0 是 Windows x64 上的本機 PDF 工作台。可以同時開啟多份文件，整理長文件的書籤、編輯頁面文字與圖片，或把掃描文件處理成可檢索 PDF。需要模型協助時，從工具列開啟 Chatbox。
+Folio PDF Studio 3.0.0 是 Windows x64 上的本機 PDF 工作台。可以同時開啟多份文件，整理長文件的書籤、編輯頁面文字與圖片，或把掃描文件處理成可檢索 PDF。需要模型協助時，從工具列開啟 Chatbox。
 
-**Folio 2.12.0** 可從七種來源建立書籤，產生可點選的目錄頁，依章節列印，或比較文字轉外框前後的效果。在 OCR 預覽中按住 Ctrl 轉動滾輪，即可以游標為中心縮放。檔案經其他程式修改後，可以保留草稿繼續編輯或另存新檔。[歷史版本](docs/HISTORY.md)
+**Folio 3.0.0** 可從七種來源建立書籤，產生可點選的目錄頁，依章節列印，或比較文字轉外框前後的效果。在 OCR 預覽中按住 Ctrl 轉動滾輪，即可以游標為中心縮放。檔案經其他程式修改後，可以保留草稿繼續編輯或另存新檔。[歷史版本](docs/HISTORY.md)
 
-[下載 Windows x64 穩定版可攜檔（2.11.0）](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-portable-win-x64.zip) · [本版說明](docs/RELEASE-2.12.0.zh-Hant.md) · [AI 使用指南](docs/AI.zh-Hant.md) · [文件索引](docs/README.md)
+[下載 Windows x64 穩定版可攜檔（2.11.0）](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-portable-win-x64.zip) · [本版說明](docs/RELEASE-3.0.0.zh-Hant.md) · [AI 使用指南](docs/AI.zh-Hant.md) · [文件索引](docs/README.md)
 
 ![Folio 2.9.0 閱讀介面，左側是書籤，底部可切換頁面](docs/images/2.9.0/read.png)
 

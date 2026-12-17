@@ -1,6 +1,6 @@
-# Folio PDF Studio 2.12.0
+# Folio PDF Studio 3.0.0
 
-[English](RELEASE-2.12.0.md) · [简体中文](RELEASE-2.12.0.zh-Hans.md) · [繁體中文](RELEASE-2.12.0.zh-Hant.md)
+[English](RELEASE-3.0.0.md) · [简体中文](RELEASE-3.0.0.zh-Hans.md) · [繁體中文](RELEASE-3.0.0.zh-Hant.md)
 
 ## 书签和审阅
 

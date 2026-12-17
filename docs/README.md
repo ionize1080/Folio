@@ -1,4 +1,4 @@
-# Folio PDF Studio 2.12.0 documentation
+# Folio PDF Studio 3.0.0 documentation
 
 Download the complete Windows x64 portable ZIP, or use **Check for updates** in Folio. The release also includes the source ZIP, checksums and the build’s validation report. [Folio 2.11.0 downloads](https://github.com/ionize1080/Folio/releases/tag/v2.11.0).
 
@@ -9,7 +9,7 @@ Download the complete Windows x64 portable ZIP, or use **Check for updates** in 
 | Screenshot gallery and sample files | [Gallery](SCREENSHOTS.md) | [界面图库](SCREENSHOTS.zh-Hans.md) | [介面圖庫](SCREENSHOTS.zh-Hant.md) |
 | 2.8.4 paragraph timings and Reader XI validation | [Results](VALIDATION-2.8.4.md) | [测试结果](VALIDATION-2.8.4.zh-Hans.md) | [測試結果](VALIDATION-2.8.4.zh-Hant.md) |
 | AI reading, artwork and document tools | [Chatbox and MCP](AI.en.md) | [Chatbox 与 MCP](AI.md) | [Chatbox 與 MCP](AI.zh-Hant.md) |
-| Changes in the current release | [Release notes](RELEASE-2.12.0.md) | [发布说明](RELEASE-2.12.0.zh-Hans.md) | [發行說明](RELEASE-2.12.0.zh-Hant.md) |
+| Changes in the current release | [Release notes](RELEASE-3.0.0.md) | [发布说明](RELEASE-3.0.0.zh-Hans.md) | [發行說明](RELEASE-3.0.0.zh-Hant.md) |
 
 [2.9.0 performance measurements and test conditions](PERFORMANCE-2.9.0.md)
 

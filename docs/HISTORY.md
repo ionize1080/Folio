@@ -1,6 +1,6 @@
 # Documentation archive
 
-[Current documentation](README.md) · [2.12.0 release notes](RELEASE-2.12.0.md). Versioned records preserve their original evidence and scope. Older setup commands and downloads are historical.
+[Current documentation](README.md) · [3.0.0 release notes](RELEASE-3.0.0.md). Versioned records preserve their original evidence and scope. Older setup commands and downloads are historical.
 
 | Record | Original topic |
 | --- | --- |

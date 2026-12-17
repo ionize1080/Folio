@@ -1,14 +1,14 @@
-name: Folio 2.12.0 parallel Windows release
+name: Folio 3.0.0 parallel Windows release
 on:
   workflow_dispatch:
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: folio-release-2120
+  group: folio-release-3000
   cancel-in-progress: false
 env:
-  ZIP: Folio-PDF-Studio-2.12.0-portable-win-x64.zip
+  ZIP: Folio-PDF-Studio-3.0.0-portable-win-x64.zip
   PYTHONUTF8: '1'
 jobs:
   build:
@@ -68,14 +68,14 @@ jobs:
           Copy-Item tests/output/package-report.json deliverables
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-2120
+          name: windows-3000
           path: deliverables/${{ env.ZIP }}
           compression-level: 0
           retention-days: 2
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: source-2120
+          name: source-3000
           path: |
             deliverables/*-source.zip
             deliverables/*.json
@@ -132,7 +132,7 @@ jobs:
           submodules: recursive
       - uses: actions/download-artifact@v4
         with:
-          name: windows-2120
+          name: windows-3000
           path: deliverables
       - name: Verify the exact archive produced by this run
         shell: pwsh
@@ -198,7 +198,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: receipts-2120-${{ matrix.suite }}
+          name: receipts-3000-${{ matrix.suite }}
           path: |
             tests/output/packaged-*-283.json
             tests/output/*-290.json
@@ -229,13 +229,13 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v4
         with:
-          name: windows-2120
+          name: windows-3000
           path: deliverables
       - uses: actions/download-artifact@v4
         with:
-          name: source-2120
+          name: source-3000
           path: deliverables
       - name: Verify main CI, record evidence and publish the tested archives
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python scripts/evidence-2120.py && python scripts/publish-verified.py 2.12.0
+        run: python scripts/evidence-3000.py && python scripts/publish-verified.py 3.0.0

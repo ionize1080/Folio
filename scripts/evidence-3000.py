@@ -10,7 +10,7 @@ repo = os.environ['GITHUB_REPOSITORY']
 sha = os.environ['GITHUB_SHA']
 run = os.environ['GITHUB_RUN_ID']
 out = Path('deliverables')
-prefix = 'Folio-PDF-Studio-2.12.0'
+prefix = 'Folio-PDF-Studio-3.0.0'
 
 
 def api(endpoint):
@@ -29,10 +29,10 @@ passed = {j['name']: j['html_url'] for j in jobs if j['conclusion'] == 'success'
 if expected - passed.keys():
     raise RuntimeError(f'Missing successful jobs: {expected - passed.keys()}')
 report = json.loads((out / 'package-report.json').read_text())
-if report['version'] != '2.12.0.0':
+if report['version'] != '3.0.0.0':
     raise ValueError('Incorrect package version')
 evidence = {
-    'version': '2.12.0',
+    'version': '3.0.0',
     'sourceCommit': sha,
     'windowsActionsRun': f'https://github.com/{repo}/actions/runs/{run}',
     'coreAcceptance': accepted[0]['html_url'],
@@ -46,9 +46,9 @@ with (out / f'{prefix}-SHA256.txt').open('a', encoding='utf8') as checksums:
     checksums.write(f'{hashlib.sha256(validation.read_bytes()).hexdigest()}  {validation.name}\n')
 notes = []
 for suffix in ('', '.zh-Hans'):
-    lines = Path(f'docs/RELEASE-2.12.0{suffix}.md').read_text(encoding='utf8').splitlines()
+    lines = Path(f'docs/RELEASE-3.0.0{suffix}.md').read_text(encoding='utf8').splitlines()
     notes.append('\n'.join(lines[4:]))
-base = f'https://github.com/{repo}/blob/v2.12.0/docs/RELEASE-2.12.0'
+base = f'https://github.com/{repo}/blob/v3.0.0/docs/RELEASE-3.0.0'
 notes.append(f'[English]({base}.md) · [简体中文]({base}.zh-Hans.md) · [繁體中文]({base}.zh-Hant.md)')
 notes.append(f'Download **{prefix}-portable-win-x64.zip**, extract the full folder and run **Folio.exe**. Windows x64, unsigned.')
 (out / 'release-notes.md').write_text('\n\n'.join(notes) + '\n', encoding='utf8')

@@ -4,9 +4,9 @@
 
 A local-first PDF workspace for Windows x64, built for **long-document bookmarks, in-page text and image editing, OCR review, and optional Chatbox AI assistance**. The portable package includes its runtime, fonts and models. No separate Python or Node.js installation is needed.
 
-**Folio 2.12.0** Build bookmarks from seven sources, create a linked table of contents, print sections and compare text with its vector outlines. Zoom at the pointer during OCR with Ctrl and the mouse wheel. If another app has changed the file, keep editing or save a separate copy. [Release history](docs/HISTORY.md)
+**Folio 3.0.0** Build bookmarks from seven sources, create a linked table of contents, print sections and compare text with its vector outlines. Zoom at the pointer during OCR with Ctrl and the mouse wheel. If another app has changed the file, keep editing or save a separate copy. [Release history](docs/HISTORY.md)
 
-[Download the stable Windows x64 ZIP (2.11.0)](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-portable-win-x64.zip) · [2.12.0 release notes](docs/RELEASE-2.12.0.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
+[Download the stable Windows x64 ZIP (2.11.0)](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-portable-win-x64.zip) · [3.0.0 release notes](docs/RELEASE-3.0.0.md) · [AI user guide](docs/AI.en.md) · [Documentation](docs/README.md)
 
 ![Reading a PDF with the bookmark sidebar and page controls in Folio 2.9.0](docs/images/2.9.0/read.png)
 
