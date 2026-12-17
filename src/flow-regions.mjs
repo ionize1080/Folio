@@ -101,6 +101,38 @@ function project(o, h, d) {
         : o.matrix[4] * vx + (h - o.matrix[5]) * vy,
   };
 }
+// Some print generators draw a page number backwards, including the two
+// matching dashes around it. A short rule with an unlabelled code is not
+// the first character of the final body line. Keep all three independently
+// selectable so correcting the number leaves the surrounding rules intact.
+export function markMarginalOutlines(objects,height) {
+  const rule=o=>o?.type==="text" && o.flowEditable && o.glyphs?.length===1 &&
+    o.glyphs[0].reviewKey && o.glyphs[0].w>=.55*o.size && o.glyphs[0].h<=.12*o.size;
+  for(let i=1;i+1<objects.length;i++) {
+    const a=objects[i-1],o=objects[i],b=objects[i+1];
+    if(!rule(a)||!rule(b)||o.type!=="text"||!o.flowEditable||!o.glyphs?.length||
+       o.glyphs.length>8||!o.glyphs.every(g=>g.reviewKey))continue;
+    const l=a.glyphs[0],r=b.glyphs[0],em=o.size;
+    if(!(em>0)||l.reviewKey!==r.reviewKey||l.reviewCode!==r.reviewCode||
+       Math.abs(l.baseline-r.baseline)>.12*em||Math.abs(l.originX-r.originX)>10*em||
+       Math.min(l.baseline,height-l.baseline)>height*.18||
+       !o.glyphs.every(g=>Math.abs(g.baseline-l.baseline)<=.3*em))continue;
+    const x=a.bounds[0]<b.bounds[0]?a:b, y=x===a?b:a;
+    if(o.bounds[0]<x.bounds[2]||o.bounds[2]>y.bounds[0]||
+       o.bounds[0]-x.bounds[2]>1.7*em || y.bounds[0]-o.bounds[2]>1.7*em)continue;
+    for(const obj of [a,o,b])obj.isolatedMargin=true;
+    // Restore visual order only for strictly descending slots of this
+    // verified number. Never reorder a general RTL or tagged text run.
+    if(!o.verticalMetrics && o.matrix[0]>0 && o.matrix[3]>0 && !o.matrix[1] && !o.matrix[2] &&
+       o.glyphs.length>1 && o.glyphs.every((g,j,v)=>!j||v[j-1].originX>g.originX) &&
+       o.text.trimEnd()===o.glyphs.map(g=>g.text).join("") && !isRtl(o)){
+      o.glyphs=o.glyphs.slice().reverse();
+      o.text=o.glyphs.map(g=>g.text).join("");
+      o.matrix[4]=o.glyphs[0].originX;
+    }
+  }
+}
+
 // A single unlabelled line can alternate between several embedded faces.
 // Group only consecutive, similarly sized slots in source order. The
 // representative baseline is used for row grouping, never to place ink.
@@ -156,6 +188,7 @@ export function visualRows(items, d, gapEm = 2.1) {
       .slice(-32)
       .find(
         (r) =>
+          !p.o.isolatedMargin && !r.parts[0].o.isolatedMargin &&
           Math.abs(r.base - p.base) <= Math.max(1, size * 0.22) &&
           p.u >= r.end - size * 0.3 &&
           (p.u - r.end <= Math.max(3, size * gapEm) ||
@@ -383,6 +416,7 @@ export function connectedParagraphs(objects, h, barriers = objects) {
       );
       let parent = null;
       if (
+        !row.parts[0].o.isolatedMargin &&
         !item.test(row.text) &&
         !diamondItem.test(row.text) &&
         (!row.heading || row.smallCaps) &&
@@ -399,6 +433,7 @@ export function connectedParagraphs(objects, h, barriers = objects) {
               Math.abs(r.gap - gap) < Math.max(0.5, s * 0.15),
           );
           if (
+            last.parts[0].o.isolatedMargin ||
             gap <= s * 0.65 ||
             (gap > s * 2.3 && !wideLeading) ||
             Math.abs(row.size - last.size) > s * 0.25

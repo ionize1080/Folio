@@ -4,7 +4,39 @@ import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft} f
 
 import {paragraphSelection,paragraphRegion,reviewRange} from "../src/paragraph-ocr.mjs";
 
-import {visualRows} from "../src/flow-regions.mjs";
+import {visualRows,markMarginalOutlines} from "../src/flow-regions.mjs";
+
+test("a reverse-painted footer number stays independent of the body and the two marks",()=>{
+  const at=(index,text,codes,xs,baseline,rule=false)=>({
+    type:"text",flowEditable:true,index,text,size:12,matrix:[12,0,0,12,xs[0],800-baseline],
+    bounds:[Math.min(...xs),800-baseline,Math.max(...xs)+(rule?11:5),810-baseline],
+    glyphs:codes.map((code,j)=>slot(code,j,{text:text[j],x:xs[j],originX:xs[j],baseline,
+      w:rule?11:5,h:rule ? .3 : 10})),
+  });
+  const items=y=>[
+    at(0,"+",[43],[136],y,true),at(1,"123 ",[49,50,51],[120,113,106],y+2),
+    at(2,"+",[43],[84],y,true),
+  ];
+  const footer=items(710);
+  markMarginalOutlines(footer,800);
+  assert.ok(footer.every(o=>o.isolatedMargin));
+  assert.equal(footer[1].text,"321");
+  assert.deepEqual(footer[1].glyphs.map(g=>g.reviewCode),[51,50,49]);
+  const body=items(450);
+  markMarginalOutlines(body,800);
+  assert.ok(body.every(o=>!o.isolatedMargin));
+  assert.equal(body[1].text,"123 ");
+  for(const flags of [{flowDirection:"rtl"},{verticalMetrics:true},{matrix:[0,12,-12,0,120,90]}]){
+    const special=items(710);
+    Object.assign(special[1],flags);
+    markMarginalOutlines(special,800);
+    assert.equal(special[1].text,"123 ");
+  }
+  const different=items(710);
+  different[2].glyphs[0].reviewCode=44;
+  markMarginalOutlines(different,800);
+  assert.ok(different.every(o=>!o.isolatedMargin));
+});
 
 test("same-size outline digits stay between their source words despite a small baseline shift",()=>{
   const part=(index,base,u,size=10,review=true)=>({

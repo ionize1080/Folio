@@ -1,7 +1,7 @@
 import { sourceStyles, textHeightScale } from "./flow-style.mjs";
 import {applyMatrix,displayGlyphs,frameBoundsOnPage,frameMatrix,inverseMatrix,mapRect,turnDegrees} from "./frame-transform.mjs";
 import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./flow-model.mjs";
-import { horizontalRows, textDirection, markVerticalColumns, isRtl } from "./flow-regions.mjs";
+import { horizontalRows, textDirection, markVerticalColumns, markMarginalOutlines, isRtl } from "./flow-regions.mjs";
 import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
 import { bitmapTextRows } from "./bitmap-text.mjs";
@@ -388,6 +388,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       accents.set(o.index, base);
     }
   }
+  markMarginalOutlines(objects,h);
   markVerticalColumns(objects);
   const sortedObstacles = objects
     .map((o) => ({ o, b: topBounds(o, h) }))

@@ -235,6 +235,74 @@ def rejoin(parts):
                 obj.update(flowGroup=items[0][2]['at'], flowText=text, flowSoftBreaks=breaks)
 
 
+def _number_in_reading_order(operation, font, obj, text):
+    """Reverse a backwards-painted page number without changing its advance.
+
+    A TJ array can move *left* after each glyph. Preserve every source byte
+    and its precise position, including the displacement after the final
+    digit. Require integral font widths to avoid reader-specific rounding.
+    Fractional TJ adjustments remain exact decimal values.
+    """
+    from decimal import Decimal
+    from pypdf.generic import ArrayObject, ByteStringObject, FloatObject, NumberObject
+    from text_advance import font_metrics
+    args, op = operation
+    glyphs = obj['glyphs']
+    matrix = obj.get('matrix', ())
+    if (op != b'TJ' or len(args) != 1 or not isinstance(args[0], ArrayObject)
+            or len(args[0]) > 32 or len(matrix) != 6 or matrix[0] <= 0 or matrix[3] <= 0
+            or matrix[1] or matrix[2] or obj.get('verticalMetrics')
+            or not text.isascii() or not text.isdecimal()
+            or not 2 <= len(text) == len(glyphs) <= 8
+            or obj.get('charSpacing') or obj.get('wordSpacing')
+            or font.get('/Subtype') != '/Type1' or '/Widths' not in font
+            or obj.get('renderMode') != 0):
+        return None
+    if any(a['originX'] <= b['originX'] or b['x'] + b['w'] > a['x'] + .005
+           or abs(a['baseline'] - b['baseline']) > .005
+           for a, b in zip(glyphs, glyphs[1:])):
+        return None
+    try:
+        _, widths, _ = font_metrics(font)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+    def delta(value):
+        return NumberObject(int(value)) if value == int(value) else FloatObject(str(value))
+
+    slots = []
+    pen = 0
+    for value in args[0]:
+        if isinstance(value, (str, bytes)):
+            data = value.original_bytes if isinstance(value, str) else bytes(value)
+            if (len(data) != 1 or len(slots) >= len(glyphs)
+                    or glyphs[len(slots)].get('reviewCode') != data[0]):
+                return None
+            width = widths.get(data[0])
+            if not width or not width.is_integer() or not 0 < width < 10000:
+                return None
+            if slots and pen >= slots[-1][0]:
+                return None
+            slots.append((pen, ByteStringObject(data), int(width)))
+            pen += int(width)
+        elif isinstance(value, (int, FloatObject)) and abs(value) < 10000:
+            pen -= Decimal(str(value))
+        else:
+            return None
+    if len(slots) != len(glyphs):
+        return None
+    end, pen = pen, 0
+    result = ArrayObject()
+    for x, data, width in reversed(slots):
+        if pen != x:
+            result.append(delta(pen - x))
+        result.append(data)
+        pen = x + width
+    if pen != end:
+        result.append(delta(pen - end))
+    return [result], op
+
+
 def patch(writer, page, stream, mapped, desc, flow, cache):
     """Return replacements only for an unchanged one-to-one transcription."""
     from content import raw_strings, _page_resources
@@ -256,7 +324,7 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
     if ''.join(g['text'] for g in old['glyphs']) != model['text']:
         return None
     at, names, codes, seen = 0, {}, {}, {}
-    parts = []
+    parts, reordered = [], {}
     previous = None
     for idx in indices:
         entry, obj = mapped[idx], desc[idx]
@@ -283,7 +351,14 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
             return None
         names[position] = name
         slots = codes.setdefault(name, {})
-        for g in obj['glyphs']:
+        source_glyphs = obj['glyphs']
+        if len(indices) == 1 and abs(source_glyphs[0]['originX'] - glyphs[0]['originX']) > .005:
+            order = _number_in_reading_order(stream.operations[position], fonts[name], obj, model['text'])
+            if not order:
+                return None
+            reordered[position] = order
+            source_glyphs = reversed(source_glyphs)
+        for g in source_glyphs:
             key, code = g.get('reviewKey'), g.get('reviewCode')
             if not key or code is None or at >= len(glyphs):
                 return None
@@ -343,7 +418,7 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
         aliases[name] = alias
     result = {}
     for position, name in names.items():
-        args, op = stream.operations[position]
+        args, op = reordered.get(position, stream.operations[position])
         result[position] = [
             ([aliases[name], current[position][1]], b'Tf'),
             ([raw_strings(v) for v in args], op), (current[position], b'Tf'),

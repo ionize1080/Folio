@@ -17,17 +17,17 @@ TEXT = '文字识别测试'
 BASE = 0x82
 
 
-def create(path):
+def create(path, content=TEXT):
     source = TTFont(ROOT / 'native/fonts/NotoSansSC.ttf')
     scale = 1000/source['head'].unitsPerEm
     chars = source.getBestCmap()
     glyphs = source.getGlyphSet()
-    names = ['.notdef'] + [f'G{BASE+i:02X}' for i in range(len(TEXT))]
+    names = ['.notdef'] + [f'G{BASE+i:02X}' for i in range(len(content))]
     programs = {}
     for i, name in enumerate(names):
         pen = T2CharStringPen(1000, glyphs)
         if i:
-            glyphs[chars[ord(TEXT[i-1])]].draw(TransformPen(pen, (scale,0,0,scale,0,0)))
+            glyphs[chars[ord(content[i-1])]].draw(TransformPen(pen, (scale,0,0,scale,0,0)))
         programs[name] = pen.getCharString()
     builder = FontBuilder(1000, isTTF=False)
     builder.setupGlyphOrder(names)
@@ -44,16 +44,91 @@ def create(path):
             ItalicAngle=0, FontBBox=[-10,-200,1010,940], FontFile3=data))
         font = doc.make_indirect(p.Dictionary(
             Type=p.Name.Font, Subtype=p.Name.Type1, BaseFont=p.Name('/FolioIndexed'),
-            FirstChar=BASE, LastChar=BASE+len(TEXT)-1, Widths=[1000]*len(TEXT),
+            FirstChar=BASE, LastChar=BASE+len(content)-1, Widths=[1000]*len(content),
             FontDescriptor=descriptor, Encoding=p.Dictionary(
                 Type=p.Name.Encoding, Differences=[BASE]+[p.Name('/'+n) for n in names[1:]])))
         page.Resources = p.Dictionary(Font=p.Dictionary(F1=font))
-        text = bytes(range(BASE,BASE+len(TEXT))).hex()
+        text = bytes(range(BASE,BASE+len(content))).hex()
         page.Contents = doc.make_stream((
             f'BT /F1 36 Tf 64 365 Td <{text}> Tj ET\n'
             f'BT /F1 24 Tf 64 222 Td <{text}> Tj ET\n').encode('ascii'))
         doc.save(path)
     source.close()
+
+
+def verify_page_number(path):
+    """A backwards TJ for 104 must stay 104 and retain the following origin."""
+    import base64
+    import worker
+    import pypdfium2 as pdf
+    import outline_transcription as ot
+    from content import map_objects
+    from pypdf import PdfReader
+    create(path, '012345')
+    with p.open(path) as doc:
+        doc.pages[0].Contents = doc.make_stream(
+            b'BT /F1 24 Tf 1 0 0 1 210 365 Tm '
+            b'[<86> 1999.7 <82> 1999.8 <83>] TJ [-4000 <84>] TJ ET')
+        file = io.BytesIO()
+        doc.save(file)
+    raw = file.getvalue()
+    encoded = base64.b64encode(raw).decode()
+    objects = worker.run({'command':'inspect','bytes':encoded,'page':1})['objects']
+    obj = objects[0]
+    slots = obj['glyphs'][::-1]
+    codes = [g['reviewCode'] for g in slots]
+    assert codes == [0x83, 0x82, 0x86]
+    key = slots[0]['reviewKey']
+    text = '104'
+    pg = PdfReader(io.BytesIO(raw)).pages[0]
+    stream, mapped = map_objects(pg)
+    operation = stream.operations[mapped[0]['at']]
+    face = pg['/Resources']['/Font']['/F1']
+    assert ot._number_in_reading_order(operation,face,obj,'IX') is None
+    assert ot._number_in_reading_order(operation,face,dict(obj,charSpacing=2),text) is None
+    assert ot._number_in_reading_order(operation,face,dict(obj,glyphs=slots),text) is None
+    assert ot._number_in_reading_order(operation,face,dict(obj,verticalMetrics=True),text) is None
+    assert ot._number_in_reading_order(([],b'TJ'),face,obj,text) is None
+    assert ot._number_in_reading_order(operation,dict(face,**{'/Widths':[999.5]*6}),obj,text) is None
+    label = worker.run({'command':'font-label-outlines','faces':[
+        {'key':key,'pairs':[[code,ch] for code,ch in zip(codes,text)]}]})['keys'][0]
+    style = {'fontKey':label}
+    glyphs = [dict(g,style=style,start=i,end=i+1,text=text[i]) for i,g in enumerate(slots)]
+    layout = dict(text=text,glyphs=glyphs,softBreaks=[])
+    model = dict(text=text,softBreaks=[],reviewedShapes=True,originalLayout=layout,
+                 runs=[dict(start=0,end=3,**style)])
+    edit = dict(type='flow',page=1,sources=[dict(index=0,signature=obj['signature'])],model=model)
+    saved = worker.run({'command':'apply','edits':[edit],'bytes':encoded})['bytes']
+    after = base64.b64decode(saved)
+    assert b'/FolioRead' in after and b'/FolioEdit' not in after
+    again = worker.run({'command':'inspect','bytes':saved,'page':1})['objects']
+    assert again[0]['flowText']==text
+    # The sum of displacements in the output file must be exact. PDFium
+    # accumulates individual steps as floats, up to one ULP here at x=283.
+    from decimal import Decimal
+    from text_advance import advances
+    def advance(data):
+        page=PdfReader(io.BytesIO(data)).pages[0]
+        stream, entries = map_objects(page)
+        numbers=advances(page,stream)[entries[0]['at']][-1][0][0]
+        return sum(Decimal(str(n)) for n in numbers)
+    assert advance(raw)==advance(after)
+    assert max(abs(a-b) for a,b in zip(again[1]['bounds'],objects[1]['bounds']))<.00004
+    def read(blob):
+        with pdf.PdfDocument(blob) as doc:
+            page=doc[0]
+            image=page.render(scale=3)
+            tp=page.get_textpage()
+            data, extracted=bytes(image.buffer),tp.get_text_bounded()
+            tp.close()
+            image.close()
+            page.close()
+        with fitz.open(stream=blob,filetype='pdf') as doc:
+            return data,doc[0].get_pixmap(matrix=fitz.Matrix(2,2)).samples,extracted,doc[0].get_text()
+    before, result = read(raw),read(after)
+    assert result[:2]==before[:2]
+    assert all('104' in s and '401' not in s for s in result[2:])
+    print('PASS reversed decimal TJ, dual-engine order and exact net advance')
 
 
 def verify_selection(raw):
@@ -252,3 +327,4 @@ if __name__=='__main__':
             verify_selection(output.read_bytes())
             verify_interleaved(output)
             verify_series()
+            verify_page_number(Path(folder)/'number.pdf')
