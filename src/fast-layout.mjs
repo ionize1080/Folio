@@ -394,8 +394,18 @@ export function fastLayout(m, measure) {
         : (vertical ? size : width) +
           (style.charSpacing || 0) +
           (ch === " " ? style.wordSpacing || 0 : 0);
+    const old = geometrySame ? byOffset.get(offset) : null;
+    const preserve = old && (size === old.style?.size || (old.synthetic && ch === " "));
+    // A tight source frame may end at the last ink pixel, before the
+    // advance of the final glyph. A measured wrap would put its caret on
+    // another row even though we paint it at its original PDF position.
+    const anchored = preserve && !vertical;
+    const prev = gs.at(-1);
+    if (anchored && prev && ch !== "\n" && prev.text !== "\n" &&
+        Math.abs(old.baseline - prev.baseline) > Math.max(size,prev.size) * .5)
+      nextLine();
     if (
-      !column && ch !== "\n" && !measured.continuation &&
+      !anchored && !column && ch !== "\n" && !measured.continuation &&
       pen + (vertical ? size : width) >
         (vertical ? f.y + f.height : f.x + f.width) + 0.25 &&
       pen > (vertical ? f.y : f.x) + 0.25 &&
@@ -403,7 +413,7 @@ export function fastLayout(m, measure) {
     )
       nextLine();
     // Don't strand an opening bracket, or split an ASCII word when it fits a line.
-    if (!vertical && ch !== "\n" && !measured.continuation && pen > f.x + 0.25) {
+    if (!anchored && !vertical && ch !== "\n" && !measured.continuation && pen > f.x + 0.25) {
       const bracket = open.test(ch);
       if (bracket || (/[A-Za-z0-9]/.test(ch) && !/[A-Za-z0-9]/.test(previous))) {
         // Look ahead with each token's own font, scale and tracking. PDF
@@ -429,7 +439,6 @@ export function fastLayout(m, measure) {
         if (needed <= f.width && pen + needed > f.x + f.width + 0.25) nextLine();
       }
     }
-    const old = geometrySame ? byOffset.get(offset) : null;
     let ox = vertical ? col + (size - width) / 2 : pen,
       by = vertical ? pen + size * 0.85 : base;
     if (sideways) {
@@ -437,7 +446,6 @@ export function fastLayout(m, measure) {
       by = pen + (size + width) / 2;
     }
     // Reuse each original anchor only when all character/paragraph geometry is unchanged.
-    const preserve = old && (size === old.style?.size || (old.synthetic && ch === " "));
     if (preserve) {
       ox = old.originX;
       by = old.baseline;

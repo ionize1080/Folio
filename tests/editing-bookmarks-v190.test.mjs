@@ -90,6 +90,24 @@ const model = (text) => ({
 });
 const layout = (m) =>
   fastLayout(m, () => ({ width: 10, fontKey: "a".repeat(32) }));
+test("Home and End use the source ink line even if its advance runs past the frame",()=>{
+  for(const [width,secondRow] of [[59,false],[100,true]]){
+    const m=model("文字识别测试");
+    m.frame.width=width;
+    const row=i=>secondRow&&i>=4?1:0;
+    const glyphs=Array.from(m.text,(text,i)=>{
+      const x=10+(i-4*row(i))*10,y=10+15*row(i);
+      return {text,x,y,w:9,h:10,start:i,end:i+1,originX:x,baseline:y+8.5,style:{size:10}};
+    });
+    m.originalLayout={glyphs,text:m.text,frame:{...m.frame},settings:{...m}};
+    const result=layout(m);
+    assert.deepEqual(result.glyphs.map(g=>g.line),glyphs.map((_,i)=>row(i)));
+    const move=(key,at)=>visualCaretMove({...result,model:m,start:at,end:at,key}).end;
+    assert.equal(move("End",2),secondRow?4:6);
+    assert.equal(move("Home",5),secondRow?4:0);
+    assert.equal(move("End",5),6);
+  }
+});
 test("visual navigation traverses blank lines and preserves X through a short line", () => {
   const m = model("abcdefghij\nx\nabcdefghij\n\nend");
   const p = layout(m);
