@@ -231,8 +231,22 @@ def restore_run(entry, obj, decoded):
     text = obj.get('text') or ''
     glyphs = obj.get('glyphs')
     m = obj.get('matrix')
-    if (not glyphs or not m or m[0] <= 0 or abs(m[1]) > .001 or abs(m[2]) > .001
-            or any(abs(g['baseline']-glyphs[0]['baseline']) > .1 for g in glyphs)):
+    if not glyphs or not m:
+        return
+    if entry.get('flowGroup') is not None and (entry.get('flowFrame') or {}).get('transform'):
+        # A placed paragraph still runs along the actual text matrix. Use
+        # that measured axis for both order and the single-baseline check.
+        from math import hypot
+        norm = hypot(m[0], m[1])
+        if norm < .0001:
+            return
+        dx, dy = m[0]/norm, -m[1]/norm
+    else:
+        if m[0] <= 0 or abs(m[1]) > .001 or abs(m[2]) > .001:
+            return
+        dx, dy = 1, 0
+    x, y = glyphs[0]['originX'], glyphs[0]['baseline']
+    if any(abs(dx*(g['baseline']-y)-dy*(g['originX']-x))>.1 for g in glyphs):
         return
     # Story separates opposite-direction runs into independent text shows.
     # Do not reorder numbers or a mixed imported string as a single run.
@@ -247,7 +261,7 @@ def restore_run(entry, obj, decoded):
     def equivalent(g, c):
         return (g['text'] == c or g['text'] == c.translate(_MIRRORED_PUNCTUATION)
                 or len(g['text']) == 1 and MIRRORED.get(ord(c)) == ord(g['text']))
-    ordered = sorted(reversed(glyphs), key=lambda g: -g['originX'])
+    ordered = sorted(reversed(glyphs), key=lambda g: -(dx*g['originX']+dy*g['baseline']))
     if entry.get('flowDirection') == 'rtl' and entry.get('flowScope'):
         # Consecutive PDF spaces can share an origin or collapse during
         # extraction. The enclosing paragraph keeps the exact whitespace.
@@ -336,7 +350,22 @@ def read_hint(properties):
                        and -28800 <= v <= 28800 for v in values)
             or align not in ('/left', '/right', '/center', '/justify')):
         return None
-    return {'values': list(map(float, values)), 'align': str(align)[1:]}
+    hint = {'values': list(map(float, values)), 'align': str(align)[1:]}
+    if '/FolioTransform' in properties:
+        from frame_transform import read_parameters
+        transform = read_parameters(properties['/FolioTransform'])
+        if not transform:
+            return None
+        hint['transform'] = transform
+        wrap = properties.get('/FolioWrap')
+        if (isinstance(wrap, ArrayObject) and len(wrap)==2 and
+                isinstance(wrap[0],NumberObject) and isinstance(wrap[1],(FloatObject,NumberObject))):
+            from frame_transform import valid_wrap
+            if 1 <= wrap[0] <= 200000 and 0 < wrap[1] <= 14400:
+                values = [int(wrap[0]),float(wrap[1])]
+                if valid_wrap(values):
+                    hint['wrap'] = values
+    return hint
 
 
 def verified_mark(obj, actual, decoded):

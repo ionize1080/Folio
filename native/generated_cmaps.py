@@ -109,7 +109,7 @@ def expand_ligatures(data):
     data=re.sub(rb'(?m)^\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{1,4})>\s*<([0-9a-fA-F]{4})>\s*$',interval,data)
     return re.sub(rb'(?m)^(\s*<[0-9a-fA-F]{1,4}>\s*)<([fF][bB]0[0-6])>\s*$',lambda m:m[1]+destination(int(m[2],16)),data)
 
-def repair(blob, generated=False, logical_text='', *, story_text=''):
+def repair(blob, generated=False, logical_text='', *, story_text='', font_sources=None):
     import fitz
     with fitz.open(stream=blob,filetype='pdf') as doc:
         changed=False;seen=set()
@@ -141,4 +141,7 @@ def repair(blob, generated=False, logical_text='', *, story_text=''):
                                       rb'\g<1><002d>\2', block[0])
                     fixed=re.sub(rb'(?s)\bbeginbfchar\b.*?\bendbfchar\b',visible_hyphens,fixed)
                 if fixed!=data:doc.update_stream(ref,fixed);changed=True
+                if generated and font_sources:
+                    from subset_source import remember
+                    remember(doc,font,fixed,font_sources)
         return doc.tobytes(garbage=3,deflate=True) if changed else blob

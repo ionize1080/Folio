@@ -372,6 +372,9 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                 info={'name':name,'coverage':sorted(coverage),'coverageVersion':3,'browserReadyVersion':BROWSER_READY_VERSION}
                 from font_cache import publish_font
                 publish_font(CACHE,key,blob,info)
+                if not duplicates and f.get('/FolioGIDEncoding')=='/Identity':
+                    from subset_source import recover
+                    key=recover(f,embedded,face,coverage,key)
                 if duplicates:
                     from cid_variants import CIDVariants
                     if simple_gids:

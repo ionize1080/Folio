@@ -7326,5 +7326,125 @@
   ],
   "原文有无法识别的字形，请先校对并替换 �": [
     "src/flow-style.mjs"
+  ],
+  "左上": [
+    "src/frame-panel.mjs"
+  ],
+  "上中": [
+    "src/frame-panel.mjs"
+  ],
+  "右上": [
+    "src/frame-panel.mjs"
+  ],
+  "左中": [
+    "src/frame-panel.mjs"
+  ],
+  "中心": [
+    "src/frame-panel.mjs"
+  ],
+  "右中": [
+    "src/frame-panel.mjs"
+  ],
+  "左下": [
+    "src/frame-panel.mjs"
+  ],
+  "下中": [
+    "src/frame-panel.mjs"
+  ],
+  "右下": [
+    "src/frame-panel.mjs"
+  ],
+  "变换": [
+    "src/frame-panel.mjs"
+  ],
+  "位置、尺寸和旋转": [
+    "src/frame-panel.mjs"
+  ],
+  "文本框变换": [
+    "src/frame-panel.mjs"
+  ],
+  "关闭变换面板": [
+    "src/frame-panel.mjs"
+  ],
+  "参考点": [
+    "src/frame-panel.mjs"
+  ],
+  "变换参考点": [
+    "src/frame-panel.mjs"
+  ],
+  "在页面水平居中": [
+    "src/frame-panel.mjs"
+  ],
+  "在页面垂直居中": [
+    "src/frame-panel.mjs"
+  ],
+  "宽度": [
+    "src/frame-panel.mjs"
+  ],
+  "锁定宽高比，拖动时也可按住 Ctrl": [
+    "src/frame-panel.mjs"
+  ],
+  "锁定宽高比": [
+    "src/frame-panel.mjs"
+  ],
+  "高度": [
+    "src/frame-panel.mjs"
+  ],
+  "缩放时同步文字": [
+    "src/frame-panel.mjs"
+  ],
+  "水平缩放": [
+    "src/frame-panel.mjs"
+  ],
+  "垂直缩放": [
+    "src/frame-panel.mjs"
+  ],
+  "横纵缩放比例不同，字形会拉伸。": [
+    "src/frame-panel.mjs"
+  ],
+  "旋转": [
+    "src/frame-panel.mjs"
+  ],
+  "倾斜": [
+    "src/frame-panel.mjs"
+  ],
+  "逆时针旋转 90°": [
+    "src/frame-panel.mjs"
+  ],
+  "顺时针旋转 90°": [
+    "src/frame-panel.mjs"
+  ],
+  "旋转 180°": [
+    "src/frame-panel.mjs"
+  ],
+  "恢复到此段开始编辑时的位置和尺寸": [
+    "src/frame-panel.mjs"
+  ],
+  "还原变换": [
+    "src/frame-panel.mjs"
+  ],
+  "Ctrl 拖动锁定比例，Shift 旋转每次 15°。": [
+    "src/frame-panel.mjs"
+  ],
+  "拖动旋转，按住 Shift 每次旋转 15°": [
+    "src/frame-panel.mjs"
+  ],
+  "旋转文本框": [
+    "src/frame-panel.mjs"
+  ],
+  "拖动调整文本框，按住 Ctrl 保持宽高比": [
+    "src/flow-ui.mjs"
+  ],
+  "拖动移动面板，双击复位": [
+    "src/frame-panel.mjs"
+  ],
+  "位置与尺寸单位": [
+    "src/frame-panel.mjs"
+  ],
+  "移动时吸附页面及相邻文本框，按住 Alt 临时关闭": [
+    "src/frame-panel.mjs"
+  ],
+  "智能对齐": [
+    "src/frame-panel.mjs"
   ]
 }

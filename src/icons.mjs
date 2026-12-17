@@ -118,6 +118,12 @@ const paths = {
   shield: "m12 2 9 4v6c0 6-9 10-9 10S3 18 3 12V6z m-5 10 3 3 6-6",
   cursor: "m4 3 6 18 3-7 7-3z",
   move: "M12 2v20M2 12h20 M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4",
+  transform: "M3 3h5v5H3zM16 3h5v5h-5zM16 16h5v5h-5zM3 16h5v5H3zM8 5.5h8M8 18.5h8M5.5 8v8M18.5 8v8",
+  "align-page-x": "M12 2v4m0 4v4m0 4v4M4 6h16v4H4zM7 14h10v4H7z",
+  "align-page-y": "M2 12h4m4 0h4m4 0h4M6 4h4v16H6zM14 7h4v10h-4z",
+  "ratio-free": "M4 10V4h6m4 16h6v-6M4 16v4h4M16 4h4v4",
+  "ratio-locked": "M4 10V4h6m4 16h6v-6M8 16l8-8M11 8h5v5M8 11v5h5",
+  unlink: "M9 15l-2 2a3.5 3.5 0 0 1-5-5l5-5a3.5 3.5 0 0 1 5 0M15 9l2-2a3.5 3.5 0 0 1 5 5l-5 5a3.5 3.5 0 0 1-5 0M4 3l17 18",
   crosshair:
     "M12 2v4 M12 18v4 M2 12h4 M18 12h4 M19 12a7 7 0 1 0-14 0 7 7 0 0 0 14 0",
   sun: "M12 2v2 M12 20v2 M2 12h2 M20 12h2 M5 5l1 1 M18 18l1 1 M5 19l1-1 M18 6l1-1 M17 12a5 5 0 1 0-10 0 5 5 0 0 0 10 0",

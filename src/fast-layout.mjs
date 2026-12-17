@@ -1,6 +1,6 @@
 import { hardGapStarts } from "./hard-gaps.mjs";
 import { sourceLigature, ligatureCoverage, reflowLigatures } from "./ligatures.mjs";
-import { preserveLine } from "./preserve-lines.mjs";
+import { adjustSpacing, preserveLine } from "./preserve-lines.mjs";
 import { angledLayout } from "./angled-text.mjs";
 // Deterministic browser layout. O(characters + runs); measuring is cached by face,
 // size and character. Hard source line breaks are retained in the text model.
@@ -150,6 +150,8 @@ export function fastLayout(m, measure) {
     original = m.originalLayout?.glyphs || [],
     oldText = m.originalLayout?.text;
   const byOffset = new Map(original.map((g) => [g.start, g]));
+  let adjusted = false, changedSlots = 0;
+  const spacing = {};
   let slotCompatible =
     m.layoutMode !== "reflow" &&
     typeof oldText === "string" && oldText.length === m.text.length;
@@ -168,6 +170,11 @@ export function fastLayout(m, measure) {
       if (ch !== old.text) {
         const next = byOffset.get(at + ch.length);
         const st = { ...m, ...old.style };
+        const scale = (st.horizontalScale || 100) / 100;
+        const oldWidth = measure(old.text, st).width * scale;
+        const newWidth = measure(ch, st).width * scale;
+        if (++changedSlots === 1 && !vertical)
+          adjusted = adjustSpacing(m, byOffset, old, ch, oldWidth, newWidth, spacing);
         // A tight source ink box excludes the terminal glyph's side bearing.
         // Its original advance still belongs to this slot, just as in native
         // anchored layout; equal-width digit edits must not wrap the word.
@@ -175,11 +182,10 @@ export function fastLayout(m, measure) {
           next && Math.abs(next.baseline - old.baseline) < 0.5
             ? next.originX - old.originX
             : f.x + f.width - old.originX,
-          (measure(old.text, st).width * (st.horizontalScale || 100)) / 100,
+          oldWidth,
         );
         if (
-          (measure(ch, st).width * (st.horizontalScale || 100)) / 100 >
-          available + 0.25
+          !adjusted && newWidth > available + 0.25
         ) {
           slotCompatible = false;
           break;
@@ -574,7 +580,11 @@ export function fastLayout(m, measure) {
     mappingComplete: true,
     fallbackCount: details.length,
     fallbackDetails: details,
-    layoutMode: geometrySame || column
+    ...(geometrySame && (adjusted ? spacing.wrap : m.originalLayout?.wrap) ?
+      {wrap:adjusted ? spacing.wrap : m.originalLayout.wrap} : {}),
+    layoutMode: adjusted && geometrySame
+      ? "局部行重排"
+      : geometrySame || column
       ? "原始字位"
       : localLine
         ? "局部行重排"

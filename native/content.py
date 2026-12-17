@@ -798,7 +798,8 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 # This trusted flag is never read from the public edit payload.
                 if not (preview and (flow.get('model') or {}).get('text')==''):
                     replace.extend(validate_ruby(page,desc,indices,flow,page_cache=page_cache,edits=es))
-                if sources and (flow.get('model') or {}).get('verticalSource'):
+                if (sources and (flow.get('model') or {}).get('verticalSource')
+                        and not flow['model'].get('frameTransform')):
                     from vertical_text import patch_column
                     order=sorted(indices)
                     changes=patch_column(page,source_stream()[0],[mapped[i] for i in order],
@@ -878,9 +879,17 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 logical=model.get('text','')
                 direction=model.get('direction')
                 bidi=direction=='rtl' or SCRIPT.search(logical)
-                hint=(frame_hint(blob,model),model.get('align')) if bidi else None
+                placed=bool(model.get('frameTransform') or model.get('editedFrame'))
+                hint=None
+                if bidi or placed:
+                    hint=(frame_hint(blob,model),model.get('align'))
+                    if placed:
+                        from frame_transform import parameters, valid_wrap
+                        fast=model.get('fastLayout') or {}
+                        wrap=fast.get('wrap') if isinstance(fast,dict) and fast.get('text')==logical else None
+                        hint+= (parameters(model),wrap if valid_wrap(wrap) else None)
                 blob=mark_paragraph(blob,logical,model.get('softBreaks',[]),
-                                    direction if bidi else None,hint)
+                                    (direction or 'ltr') if bidi or placed else None,hint)
                 structured=[scope for source in sources for scope in mapped[source['index']].get('structureScopes',[])]
                 in_container=bool(sources) and 'formScope' in desc[sources[0]['index']]
                 preserve_site=in_container or (bool(sources) and not (flow.get('model') or {}).get('behindPage') and (flow.get('model') or {}).get('layerOrder') is None)

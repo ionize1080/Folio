@@ -105,7 +105,8 @@ def render(m):
         from font_metrics import subset_fonts
         subset_fonts(doc,writer.written_gids);blob=doc.tobytes(garbage=3,deflate=True)
     from generated_cmaps import repair
-    blob=repair(blob,generated=True)
+    sources={name:Path(path).stem for path,(name,_,_) in writer.fonts.items()}
+    blob=repair(blob,generated=True,font_sources=sources)
     f=m['frame'];overflow=any(g['x']<f['x']-.5 or g['y']<f['y']-.5 or g['x']+g['w']>f['x']+f['width']+.5 or g['y']+g['h']>f['y']+f['height']+.5 for g in gs if g['text'].strip())
     return {'engine':'Folio fast anchored layout','layoutMode':'快速排版','fragment':base64.b64encode(blob).decode(),'svg':svg,'glyphs':gs,
             'anchors':layout.get('anchors',[]),'frames':[[f['x'],f['y'],f['x']+f['width'],f['y']+f['height']]],'previewBounds':preview_bounds,'frameOverset':overflow,'overflow':overflow and not m.get('allowOverflow'),

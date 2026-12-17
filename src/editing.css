@@ -1,3 +1,288 @@
+/* The dashed page targets remain in page space. This overlay carries the
+   text, composition window, selection and caret as a single transform. */
+.page-edit-content {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  transform-origin: 0 0;
+}
+.page-edit-frame .page-edit-rotate,
+.page-edit-frame .page-edit-bind {
+  position: absolute;
+  pointer-events: auto;
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  touch-action: none;
+  transition: none;
+  box-shadow: none;
+}
+.page-edit-frame .page-edit-rotate {
+  top: -34px;
+  left: 50%;
+  margin-left: -10px;
+  width: 20px;
+  height: 20px;
+  background: transparent;
+  border-radius: 50%;
+  cursor: grab;
+}
+.page-edit-frame .page-edit-rotate::before {
+  content: "";
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 10px;
+  height: 10px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid #086643;
+  background: #25bc86;
+}
+.page-edit-frame .page-edit-rotate::after {
+  content: "";
+  position: absolute;
+  top: 15px;
+  left: 50%;
+  height: 12px;
+  border-left: var(--edit-rule) solid #09805c;
+}
+.page-edit-frame .page-edit-rotate:hover::before { background: #36e6a2; }
+.page-edit-frame .page-edit-rotate:active { cursor: grabbing; }
+.page-edit-frame .page-edit-bind {
+  top: -2px;
+  right: -29px;
+  width: 21px;
+  height: 21px;
+  border: var(--edit-rule) solid #527baf;
+  border-radius: 3px;
+  color: #235188;
+  background: white;
+}
+.page-edit-bind i, .page-edit-bind svg { display: block; width: 14px; height: 14px; }
+.page-edit-frame .page-edit-bind:hover,
+.page-edit-frame .page-edit-bind[aria-pressed=true] {
+  background: var(--edit-blue);
+  color: white;
+  border-color: var(--edit-blue);
+}
+:is(.page-edit-bind, #pe-t-bind, #pe-t-ratio)[aria-pressed=true] i:first-child,
+:is(.page-edit-bind, #pe-t-bind, #pe-t-ratio)[aria-pressed=false] i:nth-child(2) { display: none; }
+.page-edit-frame :is(.page-edit-grip,.page-edit-bind,.page-edit-rotate):focus-visible {
+  outline: 2px solid var(--edit-blue);
+  outline-offset: 1px;
+}
+.page-edit-readout {
+  position: absolute;
+  pointer-events: none;
+  z-index: 8;
+  padding: 5px 8px;
+  color: #fff;
+  background: #14243a;
+  border-radius: 4px;
+  font: 500 12px/1.4 "Segoe UI",sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.page-edit-bar #pe-transform {
+  flex: none;
+  padding-inline: 8px;
+}
+.page-edit-bar #pe-transform[aria-expanded=true] {
+  color: var(--accent-strong);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--selected-line);
+}
+.page-edit-bar .pe-transform-panel {
+  position: absolute;
+  z-index: 71;
+  right: 10px;
+  top: calc(100% + 6px);
+  max-height: min(580px, calc(var(--pe-panel-height, 65vh) - 26px));
+  width: min(332px, calc(100% - 20px));
+  overflow: auto;
+  padding: 0 15px 13px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: var(--shadow-3);
+  overscroll-behavior: contain;
+  scroll-padding-top: 54px;
+  white-space: normal;
+  font-size: 12px;
+}
+.pe-transform-panel .pe-panel-heading {
+  position: sticky;
+  z-index: 2;
+  margin: 0;
+  cursor: move;
+  user-select: none;
+  touch-action: none;
+}
+.page-edit-bar .pe-transform-panel #pe-t-unit {
+  margin-inline-start: auto;
+  width: 62px;
+  height: 27px;
+  color: var(--text);
+  background-color: var(--panel2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-xs);
+  font-size: 12px;
+  padding-block: 0;
+}
+.page-edit-guide {
+  position: absolute;
+  z-index: 5;
+  pointer-events: none;
+  background: #e52391;
+}
+.page-edit-guide[hidden] { display: none; }
+.page-edit-guide.vertical { width: var(--edit-rule, 1px); }
+.page-edit-guide.horizontal { height: var(--edit-rule, 1px); }
+.pt-options {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.page-edit-bar .pe-transform-panel #pe-t-guides {
+  font-size: 12px;
+  margin-inline-start: auto;
+  border: 1px solid var(--line);
+}
+.pe-transform-panel section {
+  display: grid;
+  gap: 11px;
+  padding-block: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.pe-transform-panel .pt-position {
+  grid-template-columns: 78px minmax(0,1fr) 30px;
+  align-items: center;
+}
+.page-edit-bar .pt-anchor {
+  color: var(--muted);
+  text-align: center;
+  display: grid;
+  justify-items: center;
+  gap: 3px;
+}
+.pt-pins {
+  display: grid;
+  grid-template-columns: repeat(3,18px);
+  position: relative;
+}
+.pt-pins::before {
+  content: "";
+  position: absolute;
+  inset: 9px;
+  border: 1px solid var(--line-strong);
+  pointer-events: none;
+}
+.page-edit-bar .pt-pins button {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 3px;
+}
+.page-edit-bar .pt-pins button::before {
+  content: "";
+  position: absolute;
+  inset: 5px;
+  border: 1px solid var(--muted);
+  border-radius: 1px;
+  background: var(--panel);
+}
+.page-edit-bar .pt-pins button[aria-pressed=true]::before {
+  inset: 4px; background: var(--accent); border-color: var(--accent);
+}
+.pt-pair, .pt-center { display: grid; gap: 6px; }
+.pt-grid, .pt-twin {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(2, minmax(0,1fr));
+}
+.pt-twin {
+  gap: 5px;
+  grid-template-columns: minmax(0,1fr) 30px minmax(0,1fr);
+  align-items: end;
+}
+.page-edit-bar .pe-transform-panel label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.page-edit-bar .pt-pair label {
+  grid-template-columns: 16px minmax(0,1fr);
+  align-items: center;
+}
+.pt-measure { display: block; position: relative; min-width: 0; }
+.page-edit-bar .pt-measure input[type=number] {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+  height: 31px;
+  padding: 4px 27px 4px 9px;
+  color: var(--text);
+  text-align: right;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  background-color: var(--panel2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-xs);
+}
+.pt-measure > span {
+  position: absolute;
+  pointer-events: none;
+  right: 9px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 11px;
+}
+.page-edit-bar .pe-transform-panel button:not(.pt-pins button) {
+  height: 31px;
+  padding: 4px 7px;
+  min-width: 29px;
+  border-radius: var(--r-xs);
+  color: var(--text);
+}
+.page-edit-bar .pe-transform-panel :is(.pt-center button,.pt-actions button,#pe-t-ratio) {
+  background-color: var(--panel2);
+  border: 1px solid var(--line);
+}
+.page-edit-bar .pe-transform-panel button:enabled:hover { color: var(--accent-strong); background: var(--hover); }
+.page-edit-bar .pe-transform-panel :is(#pe-t-bind,#pe-t-ratio,#pe-t-guides)[aria-pressed=true] {
+  color: var(--accent-strong);
+  background: var(--selected);
+  box-shadow: inset 0 0 0 1px var(--selected-line);
+}
+.page-edit-bar .pe-transform-panel #pe-t-bind {
+  justify-self: start;
+  font-size: 12px;
+  border: 1px solid var(--line);
+}
+.pt-actions { display: flex; align-items: center; gap: 6px; }
+#pe-t-reset { margin-inline-start: auto; }
+.pe-transform-panel p { font-size: 12px; line-height: 1.55; margin: 0; }
+.pe-transform-panel .pt-distortion { color: var(--warning-fg); }
+.pe-transform-panel .pt-keys { color: var(--muted); margin-top: 11px; }
+@media (max-width: 1199px) {
+  .page-edit-bar #pe-transform span { display: none; }
+}
+@media (forced-colors: active) {
+  .page-edit-frame::before,.page-edit-frame .page-edit-grip::before { border-color: Highlight; }
+  .pt-pins button[aria-pressed=true]::before, .page-edit-rotate::before { forced-color-adjust: none; background: Highlight; }
+}
+
 /* Paragraph tools belong to the viewer column, whose width can change
    without the window resizing (sidebar, inspector, or AI dock). */
 .page-edit-bar {

@@ -1,4 +1,5 @@
 import { pageCandidates, flowConflicts } from "./flow-page-model.mjs";
+import { displayGlyphs, frameBoundsOnPage } from "./frame-transform.mjs";
 import { editStyles, editSoftBreaks } from "./flow-style.mjs";
 import { editWarnings } from "./edit-warnings.mjs";
 import { canFast, FastFonts, fastLayout } from "./fast-layout.mjs";
@@ -144,7 +145,7 @@ export function paragraphTools({
         const excerpt=Array.from(model.text.slice(start,start+max+2)).slice(0,max).join("");
         if (remaining<excerpt.length && items.length) break;
         remaining-=excerpt.length;
-        const {x,y,width,height}=model.frame;
+        const {x,y,width,height}=frameBoundsOnPage(model);
         items.push({id,text:excerpt,edited:!!existing,truncated:excerpt.length!==model.text.length,
           ...(model.characterWarning ? {inferredText:true,warning:model.characterWarning} : {}),
           bounds:[x,y,width,height].map(v=>Math.round(v*100)/100)});
@@ -169,13 +170,13 @@ export function paragraphTools({
         throw Error("排版未能覆盖完整文字，请检查字体和输入内容");
       const id=row.existing?.id || crypto.randomUUID();
       const entry={...row.existing,id,type:"flow",page,index:null,sources:model.sources,model,
-        fragment:result.fragment,ink:result.glyphs};
+        fragment:result.fragment,ink:displayGlyphs(model,result.glyphs)};
       if (row.existing) next[next.indexOf(row.existing)]=entry;
       else next.push(entry);
       prepared.push({row,result,entry});
     }
     for (const {row,result,entry} of prepared) {
-      const conflicts=flowConflicts(entry.model,info.objects,next,page,entry.id,result.glyphs);
+      const conflicts=flowConflicts(entry.model,info.objects,next,page,entry.id,entry.ink);
       const flags=editWarnings(entry.model,result,conflicts);
       if (flags.integrity) throw Error("段落与其他内容修改重叠，请重新读取段落");
       if (flags.pageClipped || flags.frameOverset)

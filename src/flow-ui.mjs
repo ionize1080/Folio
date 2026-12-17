@@ -1,7 +1,10 @@
 import { boundedCanvasScale } from "./canvas-budget.mjs";
 import { pdfLoadingOptions } from './pdf-loading.mjs';
 import { constrainedDelta, nudgeDelta } from "./object-movement.mjs";
-import {frameHandles, handleCursor, resizeFrame} from "./frame-controls.mjs";
+import {frameHandles, handleCursor} from "./frame-controls.mjs";
+import {frameBox, frameBoundsOnPage, frameMatrix, framePose, setFramePose, localPoint,
+  displayGlyphs, resizePose, unitTransform} from "./frame-transform.mjs";
+import {installFrameTools} from "./frame-panel.mjs";
 import { editWarnings } from "./edit-warnings.mjs";
 import { fitClippedEdit } from "./fit-ink.mjs";
 import { rubyResolution, movedRubyCandidate, rubyBackdrop } from "./ruby-anchors.mjs";
@@ -203,7 +206,7 @@ export function installFlowUI(ctx) {
     function updateWarnings(res, conflicts = []) {
       if (!model) return;
       const warning = editWarnings(model, res, conflicts);
-      const gs = res?.glyphs || [],
+      const gs = displayGlyphs(model,res?.glyphs) || [],
         z = scale();
       let left = 0,
         top = 0,
@@ -321,7 +324,7 @@ export function installFlowUI(ctx) {
       handle.className="page-edit-grip"+(edge==="se" ? " page-edit-resize" : "");
       handle.dataset.edge=edge;
       handle.tabIndex=-1;
-      handle.title="拖动调整段落宽度与高度";
+      handle.title="拖动调整文本框，按住 Ctrl 保持宽高比";
       handle.style.left=edge.includes("w") ? "0%" : edge.includes("e") ? "100%" : "50%";
       handle.style.top=edge.includes("n") ? "0%" : edge.includes("s") ? "100%" : "50%";
       frame.append(handle);
@@ -348,17 +351,12 @@ export function installFlowUI(ctx) {
     const composition = document.createElement("span");
     composition.className = "page-edit-composition";
     composition.hidden = true;
-    layer.append(
-      base,
-      ink,
-      fastInk,
-      hits,
-      marks,
-      frame,
-      input,
-      composition,
-      caret,
-    );
+    // Only the paragraph is transformed. Keep its neighbours, hover
+    // targets, the collision overlay and the page itself in page space.
+    const content=document.createElement("div");
+    content.className="page-edit-content";
+    content.append(ink,fastInk,marks,input,composition,caret);
+    layer.append(base,content,hits,frame);
     const collisionMarks = document.createElementNS(marks.namespaceURI, "svg");
     collisionMarks.classList.add("page-edit-collisions");
     collisionMarks.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -367,6 +365,26 @@ export function installFlowUI(ctx) {
       listen = (el, type, fn, opts = {}) =>
         el.addEventListener(type, fn, { ...opts, signal: signal.signal });
     const zoomPicker = document.querySelector("#zoom");
+    const frameTools=installFrameTools({
+      bar,frame,layer,listen,current:()=>model,point,scale,userUnit:S.info.pages[page-1].userUnit,
+      enabled:()=>!closed && !busy && !composing && !!model,
+      toggle:togglePanel,close:closePanel,undo:restoreDraftHistory,
+      commit(pose,record,fields,original) {
+        if (record) remember();
+        setFramePose(model,pose);
+        model.growth="fixed";
+        model.editedFrame=true;
+        if (original) {
+          for (const key of ["growth","editedFrame"]) {
+            if (original[key]===undefined) delete model[key];
+            else model[key]=original[key];
+          }
+        }
+        if (fields) showFields();
+        else positionFrame();
+        queue();
+      },
+    });
     let resumeAfterZoom = false;
     listen(document, "mousedown", (event) => {
       if (event.button !== 0) return;
@@ -695,7 +713,7 @@ export function installFlowUI(ctx) {
           preview,
           w,
           h,
-          scale(),
+          paintScale(),
           model.allowOverflow ? null : model.frame,
         );
       // Zoom keeps the pointer's PDF position anchored. Updating the caret
@@ -718,17 +736,34 @@ export function installFlowUI(ctx) {
         ) + "px",
       );
     }
+    function paintScale() {
+      const {scaleX,scaleY}=model?.frameTransform||unitTransform;
+      return scale()*Math.max(1,scaleX,scaleY);
+    }
+    function frameStyle(el,m) {
+      const t=m.frameTransform;
+      el.style.transform=t?"rotate("+t.angle+"deg) skewX("+t.skew+"deg)":"";
+    }
     function positionFrame() {
       if (!model) return;
-      const f = model.frame;
+      const f=frameBox(model);
+      const t=model.frameTransform||unitTransform;
+      if (model.frameTransform) {
+        const matrix=frameMatrix(model),z=scale();
+        matrix[4]*=z;
+        matrix[5]*=z;
+        content.style.transform="matrix("+matrix.join(",")+")";
+      } else content.style.transform="";
+      frameTools.refresh(model);
       frame.classList.toggle("in-cell", !!model.cell);
       for (const handle of handles) {
         const edge=handle.dataset.edge;
         handle.hidden=!!model.frames || (!!model.cell && (edge!=="se" || !!model.cell.inferred));
-        handle.style.cursor=handleCursor(edge,turn(surface.rotation(page)));
+        handle.style.cursor=handleCursor(edge,turn(surface.rotation(page))+t.angle);
       }
       for (const edge of edges) edge.hidden=!!model.cell || !!model.frames;
       frame.style.cssText = `left:${(100 * f.x) / w}%;top:${(100 * f.y) / h}%;width:${(100 * f.width) / w}%;height:${(100 * f.height) / h}%`;
+      frameStyle(frame,model);
     }
     function tableRows(extra = model) {
       const rows = new Map();
@@ -831,6 +866,7 @@ export function installFlowUI(ctx) {
     }
     function candidateButtons() {
       const buttons = document.createDocumentFragment();
+      const guideTargets=[];
       const rows = tableRows();
       const edits = (S.nativeEdits || []).filter((e) => e.page === page);
       // An empty cell has no source text index. While it is active or has
@@ -846,16 +882,19 @@ export function installFlowUI(ctx) {
           .filter((e) => e.type === "flow")
           .flatMap((e) => e.sources.map((s) => s.index)),
       );
-      const add = (f, text, fn, disabled = false, cell = null) => {
+      const add = (f, text, fn, disabled = false, cell = null, placed=null) => {
+        if (placed?.frameTransform) f=frameBox(placed);
         if (cell) {
           const [x,y,right,bottom] = cell.bounds;
           f = {x,y,width:right-x,height:bottom-y};
         }
+        guideTargets.push(placed?.frameTransform ? frameBoundsOnPage(placed) : f);
         const el = document.createElement("button");
         el.className = "page-edit-hit";
         el.title = disabled || text;
         el.setAttribute("aria-label", text.slice(0, 100));
         el.style.cssText = `left:${(100 * f.x) / w}%;top:${(100 * f.y) / h}%;width:${(100 * f.width) / w}%;height:${(100 * f.height) / h}%`;
+        if (placed?.frameTransform) frameStyle(el,placed);
         if (disabled) el.classList.add("unavailable");
         if (cell) {
           el.classList.add("table-cell-hit");
@@ -923,6 +962,7 @@ export function installFlowUI(ctx) {
             (e) => m.requiresOCR ? readBitmapLine(m) : activate(m, null, e),
             c.reason,
             m.cell,
+            m,
           );
         });
       edits
@@ -936,9 +976,17 @@ export function installFlowUI(ctx) {
             (q) => activate(e.model, e.id, q),
             false,
             e.model.cell,
+            e.model,
           ),
         );
       hits.replaceChildren(buttons);
+      frameTools.targets(guideTargets);
+    }
+    function fieldScale(key) {
+      const t=model?.frameTransform||unitTransform;
+      if (["charSpacing","firstIndent"].includes(key)) return t.scaleX;
+      if (["size","paragraphBefore","paragraphGap"].includes(key)) return t.scaleY;
+      return 1;
     }
     function showFields() {
       if (model) {
@@ -970,8 +1018,8 @@ export function installFlowUI(ctx) {
           "lineHeight",
           "charSpacing",
         ].includes(key)
-          ? +(model[key] || 0).toFixed(2)
-          : (model[key] ?? 0);
+          ? +((model[key] || 0)*fieldScale(key)).toFixed(2)
+          : typeof model[key]==="number" ? +(model[key]*fieldScale(key)).toFixed(3) : (model[key] ?? 0);
       for (const k of ["bold", "italic"])
         bar.querySelector("#pe-" + k).setAttribute("aria-pressed", !!model[k]);
       bar.querySelector("#pe-font").textContent =
@@ -1008,8 +1056,9 @@ export function installFlowUI(ctx) {
         ? "below"
         : "above";
       bar.querySelector("#pe-page-layer").disabled = !!model.cell;
+      const box=frameBox(model);
       bar.querySelectorAll("[data-frame]").forEach((e) => {
-        e.value = +model.frame[e.dataset.frame].toFixed(1);
+        e.value = +box[e.dataset.frame].toFixed(2);
         e.disabled =
           !!model.frames ||
           !!model.cell?.inferred ||
@@ -1018,7 +1067,7 @@ export function installFlowUI(ctx) {
       move.hidden = !!model.cell || !!model.frames;
       resize.title = model.cell
         ? "拖动增加行高，同一行及后续行同步调整"
-        : "拖动调整段落宽度与高度";
+        : "拖动调整文本框，按住 Ctrl 保持宽高比";
       frame.hidden = false;
       chainList();
       positionFrame();
@@ -1055,7 +1104,7 @@ export function installFlowUI(ctx) {
     function activate(m, flowId, e, reviewed = false) {
       // Retain the document-space click while background preparation may scroll.
       if (e && Number.isFinite(e.clientX)) {
-        const p = point(e);
+        const p = localPoint(m,point(e));
         e = { pdfX: p.x, pdfY: p.y };
       }
       return new Promise((resolve, reject) => {
@@ -1081,7 +1130,7 @@ export function installFlowUI(ctx) {
       pendingActivation = null;
       activationRunning = true;
       const formatPanels = bar.querySelectorAll(
-        ".pe-primary, .pe-properties, .pe-font-panel",
+        ".pe-primary, .pe-properties, .pe-font-panel, .pe-transform-panel",
       );
       for (const panel of formatPanels) panel.inert = true;
       bar.querySelector("#pe-resolve-font").disabled = true;
@@ -1141,6 +1190,7 @@ export function installFlowUI(ctx) {
         model.growthReason = suggested.reason;
       }
       model.growth ||= "fixed";
+      frameTools.begin(model);
       delete model.typingStyle;
       setInitial();
       if (reviewed) {
@@ -1173,7 +1223,7 @@ export function installFlowUI(ctx) {
         !model.writingMode?.startsWith("vertical") &&
         S.nativeEdits?.find(e => e.id === flowId && e.page === page && e.type === "flow");
       committedInk = previous?.ink?.length && previous.model?.fastLayout?.text === model.text
-        ? { frame: previous.model.frame, glyphs: previous.ink, anchors: previous.model.fastLayout.anchors }
+        ? { frame: previous.model.frame, glyphs: previous.model.fastLayout.glyphs || previous.ink, anchors: previous.model.fastLayout.anchors }
         : null;
       const originalPreview = !!committedInk || (!flowId && model.originalLayout?.text === model.text);
       const stage = originalPreview && fast && !model.cell && !model.rotation &&
@@ -1590,7 +1640,7 @@ export function installFlowUI(ctx) {
         sources: clone(model.sources),
         model: clone(model),
         fragment,
-        ink: clone(preview.glyphs),
+        ink: clone(displayGlyphs(model,preview.glyphs)),
         preflight: editWarnings(model, preview, lastConflicts),
       };
     }
@@ -1647,7 +1697,7 @@ export function installFlowUI(ctx) {
           res,
           w,
           h,
-          scale(),
+          paintScale(),
           model.allowOverflow ? null : model.frame,
         );
         fastInk.hidden = untouched;
@@ -1691,7 +1741,7 @@ export function installFlowUI(ctx) {
           obstacles.edits,
           page,
           id,
-          visibleGlyphs,
+          displayGlyphs(model,visibleGlyphs),
         );
       lastConflicts = conflicts;
       showCollisions(conflicts);
@@ -1858,7 +1908,8 @@ export function installFlowUI(ctx) {
     });
     // Preserve textarea selection when toolbar buttons take a pointer click.
     listen(bar, "mousedown", (e) => {
-      if (e.target.closest("button") && model) e.preventDefault();
+      if (e.target.closest("button") && model && !document.activeElement.closest?.(".pe-transform-panel"))
+        e.preventDefault();
     });
     async function reflow() {
       const stage = firstBackground;
@@ -2048,26 +2099,28 @@ export function installFlowUI(ctx) {
           ink.hidden = !!composite || untouched;
           selection();
           const obstacles = tableObstacles(m);
+          const visible=displayGlyphs(m,res.glyphs);
+          const extent=frameBoundsOnPage(m);
           const conflicts = flowConflicts(
             m,
             obstacles.objects,
             obstacles.edits,
             page,
             id,
-            res.glyphs,
+            visible,
           );
           if (
-            m.frame.x < 0 ||
-            m.frame.y < 0 ||
-            m.frame.x + m.frame.width > w ||
-            m.frame.y + m.frame.height > h ||
-            res.glyphs.some(
+            extent.x < 0 ||
+            extent.y < 0 ||
+            extent.x + extent.width > w ||
+            extent.y + extent.height > h ||
+            visible.some(
               (g) => g.x < 0 || g.y < 0 || g.x + g.w > w || g.y + g.h > h,
             )
           )
             conflicts.push({
               kind: "page",
-              bounds: frameBounds(m.frame),
+              bounds: frameBounds(extent),
               message: "部分文字在页面可见范围外，保存保留文本并按页面裁切",
             });
           if (m.tableGrowth) {
@@ -2219,7 +2272,7 @@ export function installFlowUI(ctx) {
             if ((typing?.[key] ?? r[key]) != null) {
               const v = typing?.[key] ?? r[key];
               bar.querySelector("#pe-" + id).value =
-                typeof v === "number" ? +v.toFixed(2) : v;
+                typeof v === "number" ? +(v*fieldScale(key)).toFixed(2) : v;
             }
           for (const key of ["bold", "italic"]) {
             const enabled = !!(typing?.[key] ?? r[key] ?? model[key]);
@@ -2255,10 +2308,10 @@ export function installFlowUI(ctx) {
         caret.style.left = Math.round(c.x * z * dpr) / dpr + "px";
         caret.style.top = Math.round(c.y * z * dpr) / dpr + "px";
         caret.style.width =
-          (c.vertical ? (c.w || model.size) * z : 1 / dpr) + "px";
+          (c.vertical ? (c.w || model.size) * z : 1 / dpr / (model.frameTransform?.scaleX||1)) + "px";
         caret.style.height =
           (c.vertical
-            ? 1 / dpr
+            ? 1 / dpr / (model.frameTransform?.scaleY||1)
             : Math.max(1, Math.round(c.h * z * dpr)) / dpr) + "px";
       }
       input.style.left = c.x * z + "px";
@@ -2603,7 +2656,7 @@ export function installFlowUI(ctx) {
         return;
       }
       if (!model || input.disabled || (busy && firstBackground?.id !== id) || composing) return;
-      const { x, y } = point(e);
+      const { x, y } = localPoint(model,point(e));
       if (!insideDraft(x, y)) return;
       e.preventDefault();
       e.stopPropagation();
@@ -2619,7 +2672,7 @@ export function installFlowUI(ctx) {
     });
     listen(layer, "pointermove", (e) => {
       if (drag?.pointerId !== e.pointerId || !model) return;
-      const p = point(e);
+      const p = localPoint(model,point(e));
       setDragRange(drag.anchor, selectionHit(p.x, p.y));
     });
     for (const event of ["pointerup", "pointercancel", "lostpointercapture"])
@@ -2630,7 +2683,7 @@ export function installFlowUI(ctx) {
     listen(layer, "click", (e) => {
       if (e.detail !== 2 && e.detail !== 3) return;
       if (!model || input.disabled || composing || e.target.closest("button")) return;
-      const { x, y } = point(e);
+      const { x, y } = localPoint(model,point(e));
       if (!insideDraft(x, y)) return;
       const glyph = hitGlyph(preview?.glyphs || [], x, y);
       if (!glyph) return;
@@ -2657,6 +2710,7 @@ export function installFlowUI(ctx) {
       e.stopPropagation();
       move.focus({ preventScroll: true });
       move.setPointerCapture(e.pointerId);
+      frameTools.startMove();
       const startPoint = point(e),
         x = startPoint.x,
         y = startPoint.y,
@@ -2665,7 +2719,7 @@ export function installFlowUI(ctx) {
       move.onpointermove = (q) => {
         if (q.pointerId!==e.pointerId || !model) return;
         const p = point(q);
-        const delta = constrainedDelta(p.x - x, p.y - y, q.shiftKey);
+        const delta = frameTools.align(q,constrainedDelta(p.x - x, p.y - y, q.shiftKey));
         if (!changed) {
           if (!delta.x && !delta.y) return;
           remember();
@@ -2674,10 +2728,13 @@ export function installFlowUI(ctx) {
         model.frame.x = Math.max(-14400, Math.min(14400, f.x + delta.x));
         model.frame.y = Math.max(-14400, Math.min(14400, f.y + delta.y));
         model.growth = "fixed";
+        model.editedFrame=true;
+        frameTools.report(q,"move");
         positionFrame();
         queue();
       };
       move.onpointerup = move.onpointercancel = move.onlostpointercapture = () => {
+        frameTools.done();
         move.onpointermove = move.onpointerup = move.onpointercancel = move.onlostpointercapture = null;
         if (!model) return;
         showFields();
@@ -2720,6 +2777,7 @@ export function installFlowUI(ctx) {
         Math.min(14400, model.frame.y + delta.y),
       );
       model.growth = "fixed";
+      model.editedFrame=true;
       positionFrame();
       showFields();
       queue();
@@ -2755,7 +2813,7 @@ export function installFlowUI(ctx) {
       const startPoint = point(e),
         x = startPoint.x,
         y = startPoint.y,
-        f = { ...model.frame };
+        start = framePose(model);
       let changed=false;
       grip.onpointermove = (q) => {
         if (q.pointerId!==e.pointerId || !model) return;
@@ -2765,15 +2823,19 @@ export function installFlowUI(ctx) {
           remember();
           changed=true;
         }
-        if (model.cell) setCellHeight(f.height + p.y - y);
+        if (model.cell) setCellHeight(start.frame.height + p.y - y);
         else {
-          model.frame=resizeFrame(f,grip.dataset.edge,p.x-x,p.y-y,q.shiftKey);
+          setFramePose(model,resizePose(start,grip.dataset.edge,p.x-x,p.y-y,
+            frameTools.linked(),q.ctrlKey||q.shiftKey||frameTools.locked()));
           model.growth="fixed";
+          model.editedFrame=true;
+          frameTools.report(q,"resize");
         }
         positionFrame();
         queue();
       };
       grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = () => {
+        frameTools.done();
         grip.onpointermove = grip.onpointerup = grip.onpointercancel = grip.onlostpointercapture = null;
         if (!model) return;
         showFields();
@@ -2808,7 +2870,7 @@ export function installFlowUI(ctx) {
           "paragraphBefore",
           "paragraphGap",
         ].includes(key)
-          ? +e.target.value
+          ? +e.target.value/fieldScale(key)
           : e.target.value;
         if (["size", "color", "charSpacing"].includes(key))
           rangeStyle(model, input.selectionStart, input.selectionEnd, {
@@ -2879,6 +2941,10 @@ export function installFlowUI(ctx) {
           return;
         const n = +e.value;
         if (!Number.isFinite(n)) return;
+        if (!model.cell && ["width","height"].includes(e.dataset.frame)) {
+          frameTools.measure(e.dataset.frame,n);
+          return;
+        }
         remember();
         if (model.cell) {
           setCellHeight(n);
@@ -2886,7 +2952,10 @@ export function installFlowUI(ctx) {
             await prepareBackground(null, true);
             candidateButtons();
           });
-        } else model.frame[e.dataset.frame] = n;
+        } else if (["x","y"].includes(e.dataset.frame)) {
+          model.frame[e.dataset.frame]+=n-frameBox(model)[e.dataset.frame];
+          model.editedFrame=true;
+        }
         model.growth = "fixed";
         model.allowOverflow = false;
         positionFrame();
@@ -2896,7 +2965,7 @@ export function installFlowUI(ctx) {
     let overlapping = [];
     function drawOverlapSelect() {
       if (!model) return;
-      const f = model.frame,
+      const f = frameBoundsOnPage(model),
         intersects = (b) =>
           b.x < f.x + f.width &&
           b.x + b.width > f.x &&
@@ -2914,13 +2983,13 @@ export function installFlowUI(ctx) {
               e.page === page &&
               e.type === "flow" &&
               e.id !== id &&
-              intersects(e.model.frame),
+              intersects(frameBoundsOnPage(e.model)),
           )
           .map((e) => ({ model: e.model, id: e.id })),
         ...candidates
           .filter(
             (c) =>
-              intersects(c.model.frame) &&
+              intersects(frameBoundsOnPage(c.model)) &&
               !c.reason &&
               !c.model.sources.some(
                 (s) =>
@@ -2950,6 +3019,7 @@ export function installFlowUI(ctx) {
     const panels = new Map();
     for (const [triggerId, selector] of [
       ["pe-more", ".pe-properties"],
+      ["pe-transform", ".pe-transform-panel"],
       ["pe-font", ".pe-font-panel"],
       ["pe-fallback", "#pe-fallback-panel"],
     ]) {
@@ -3542,6 +3612,8 @@ export function installFlowUI(ctx) {
       fastInk.hidden = true;
       if (showingPrecise) setPreciseView(false);
       model = null;
+      frameTools.begin(null);
+      content.style.transform="";
       tools.hidden = true;
       bar.querySelector("#pe-font-source").textContent = "";
       bar.querySelector("#pe-resolve-font").hidden = true;

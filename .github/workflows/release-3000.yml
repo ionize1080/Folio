@@ -46,6 +46,7 @@ jobs:
       - run: native/runtime/python.exe tests/bitmap-text-2120.py
       - run: native/runtime/python.exe tests/ocr-streams-2120.py
       - run: native/runtime/python.exe tests/bidirectional-2120.py
+      - run: native/runtime/python.exe tests/frame-transform-3000.py
       - run: native/runtime/python.exe tests/ruby-anchors-v191.py
       - run: native/runtime/python.exe tests/form-scopes-2120.py
       - run: native/runtime/python.exe tests/targeted-save-2120.py
@@ -174,6 +175,9 @@ jobs:
       - name: Text frame pixel alignment at multiple screen and PDF scales
         if: matrix.suite == 'editor'
         run: node tests/edit-frame-2120.cjs 1 1.25 1.5 1.75 2
+      - name: Text frame handles, transforms, rotation and editable PDF round-trip
+        if: matrix.suite == 'editor'
+        run: node tests/frame-transform-3000.cjs
       - name: Annotation geometry, replies and concurrent save recovery
         if: matrix.suite == 'review'
         run: node tests/annotations-ui-2120.cjs && node tests/comment-sidebar-2120.cjs && node tests/save-conflicts-2120.cjs && node tests/save-draft-2120.cjs
@@ -206,6 +210,7 @@ jobs:
             tests/output/ocr-viewport-2120/*.png
             tests/output/annotations-2120/*.png
             tests/output/ui-audit-283/*-2120/*.png
+            tests/output/ui-audit-283/*-3000/*.png
             tests/output/ui-audit-283/panels-languages-2120/report.json
             tests/output/comments-2120/*.png
           if-no-files-found: ignore

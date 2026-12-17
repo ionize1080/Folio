@@ -207,10 +207,16 @@ def fit_frame(model):
     return best
 
 
-def layout(model):
+def layout(model, *, placed=False):
     import fitz
     started = time.perf_counter()
     m = validate(model)
+    if m.get('frameTransform') is not None:
+        from frame_transform import apply_fragment, matrix
+        matrix(m)  # Validate before loading fonts or invoking the typesetter.
+        local = dict(m)
+        del local['frameTransform']
+        return apply_fragment(layout(local, placed=True), m)
     text = m['text']
     rtl = m.get('direction') == 'rtl'
     bidi = rtl or SCRIPT.search(text)
@@ -234,7 +240,7 @@ def layout(model):
         projected=source_projection(m)
         if projected:
             physical,tokens,inverse=projected
-            return restore_projection(layout(physical),tokens,inverse)
+            return restore_projection(layout(physical, placed=placed),tokens,inverse)
     # Keep unsupported control characters out of both the PDF and hit-test map.
     if any(ord(c) < 32 and c not in '\n\r\t' for c in text):
         raise ValueError('文字包含不可排版的控制字符')
@@ -282,8 +288,10 @@ def layout(model):
     if bidi:
         from bidi_text import logical_map
         blob=logical_map(blob,text,rtl)
-    if m.get('allowOverflow'):
+    if m.get('allowOverflow') or placed:
         # These are Story's own layout-frame clips, never inherited PDF clips.
+        # A rotated Story rectangle would also turn a supported horizontal
+        # label into a polygon-clipped object on the next editing pass.
         # A long word or an unusual side bearing can extend past its advance.
         # Overflow must remain visible/editable instead of being silently cut.
         # Original document / Form clips are independently validated on save.

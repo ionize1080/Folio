@@ -95,14 +95,25 @@ def restore_owned_origins(r, page, objects, height):
         name = 'FolioParagraph\0'.encode('utf-16-le')
         buf = (C.c_ushort * (max(len(name),len(expected)) // 2))()
         length = C.c_ulong()
+        owned=False
         for i in range(r.FPDFPageObj_CountMarks(item)):
             mark = r.FPDFPageObj_GetMark(item, i)
-            if (not mark or not r.FPDFPageObjMark_GetName(mark, buf, len(name), C.byref(length))
-                    or length.value != len(name) or C.string_at(buf,len(name)) != name):
+            if not mark or not r.FPDFPageObjMark_GetName(mark, buf, len(name), C.byref(length)):
+                continue
+            title=C.string_at(buf,min(len(name),length.value))
+            if title==name:
+                owned=True
+                keys=(b'FolioText',b'ActualText')
+            elif owned and text=='--' and title=='Span\0'.encode('utf-16-le'):
+                # The writer keeps a pair of hyphens in one TJ, with its
+                # own ActualText inside the paragraph. Recover each pen
+                # only if the independent second decode also reads "--".
+                keys=(b'ActualText',)
+            else:
                 continue
             if not all(r.FPDFPageObjMark_GetParamStringValue(mark,key,buf,len(expected),C.byref(length))
                        and length.value == len(expected) and C.string_at(buf,len(expected)) == expected
-                       for key in (b'FolioText',b'ActualText')):
+                       for key in keys):
                 continue
             if remove(item,mark,b'ActualText'):
                 retry.append(dict(index=obj['index'],type='text',text=text))
@@ -448,6 +459,19 @@ def render(m):
     placement={};mode='原始字位'
     # With equal character counts keep anchors when replacements fit their slots.
     exact=len(tokens)==len(gs)
+    # Retain the tracking of a proportional source letter across saves. The
+    # physical gap can differ from its nominal advance because of kerning.
+    if (exact and m.get('editedFrame') and not tracking and not boundaries
+            and not m.get('cell') and m.get('align')=='left' and change_end==change_start+1
+            and change_end<len(gs)):
+        i=change_start
+        g,t,nxt=gs[i],tokens[i],gs[i+1]
+        shift=t['width']-t['referenceWidth']
+        if (shift<-.25 and g['text'].isalpha() and t['text'].isalpha()
+                and not g.get('synthetic') and not t.get('fallbackFont')
+                and not g['style'].get('charSpacing') and abs(nxt['baseline']-g['baseline'])<.05
+                and abs(nxt['originX']-g['originX']-t['referenceWidth'])<=.08*t['size']):
+            tracking[i]=shift
     if exact:
         for i,t in enumerate(tokens):
             g=gs[i];nextg=gs[i+1] if i+1<len(gs) and abs(gs[i+1]['baseline']-g['baseline'])<.5 else None

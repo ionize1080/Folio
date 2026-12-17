@@ -134,10 +134,15 @@ def paragraph_operations(operations,text,soft_breaks=None,actual_text=False,dire
         properties[NameObject('/FolioDirection')]=NameObject('/R2L' if direction=='rtl' else '/L2R')
         if hint:
             from pypdf.generic import FloatObject
-            values,align=hint
+            values,align=hint[:2]
             if values and align in ('left','right','center','justify'):
                 properties[NameObject('/FolioFrame')]=ArrayObject([FloatObject(v) for v in values])
                 properties[NameObject('/FolioAlign')]=NameObject('/'+align)
+                if len(hint)>2:
+                    properties[NameObject('/FolioTransform')]=ArrayObject([FloatObject(v) for v in hint[2]])
+                if len(hint)>3 and hint[3]:
+                    offset,advance=hint[3]
+                    properties[NameObject('/FolioWrap')]=ArrayObject([NumberObject(offset),FloatObject(advance)])
     if soft_breaks is not None:
         validated=soft_break_offsets(text,soft_breaks)
         if validated is None:raise ValueError('软换行位置无效')

@@ -1,4 +1,5 @@
 import { sourceStyles } from "./flow-style.mjs";
+import {applyMatrix,displayGlyphs,frameBoundsOnPage,frameMatrix,inverseMatrix,mapRect,turnDegrees} from "./frame-transform.mjs";
 import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./flow-model.mjs";
 import { horizontalRows, textDirection, markVerticalColumns, isRtl } from "./flow-regions.mjs";
 import { rubyConflicts } from "./ruby-anchors.mjs";
@@ -219,6 +220,106 @@ function splitCrossingLabels(candidate, byIndex, indexForText, h, barriers) {
   return runs.flatMap(run => paragraphCandidates(run, h, barriers));
 }
 
+// A page-space bounding box grows every time it is rotated and inverted.
+// Preserve the independently measured origin. Use the advance to bound the
+// logical caret slot, without treating an empty rotated corner as more text.
+function localSource(o,inverse,h) {
+  const [a,b,c,d,e,f]=o.matrix,[u,v,w,z]=inverse;
+  const anchor=applyMatrix(inverse,e,h-f);
+  const matrix=[u*a-w*b,z*b-v*a,u*c-w*d,z*d-v*c,anchor.x,h-anchor.y];
+  const xScale=Math.hypot(matrix[0],matrix[1]),yScale=Math.hypot(matrix[2],matrix[3]);
+  const ratio=xScale/Math.hypot(a,b);
+  const size=Math.abs(o.size)*yScale;
+  if (!(xScale>.00001 && yScale>.00001 && size>=.009999 && size<1296.1 &&
+        matrix.every(Number.isFinite) && Number.isFinite(ratio))) return null;
+  const tilt=Math.abs(matrix[0]*matrix[2]+matrix[1]*matrix[3])>.03*xScale*yScale;
+  const glyphs=o.glyphs?.map(g=>{
+    const {x:originX,y:baseline}=applyMatrix(inverse,g.originX,g.baseline);
+    const box=mapRect(inverse,g.x,g.y,g.w,g.h);
+    return {...g,originX,baseline,x:box.x,y:box.y,w:box.width,h:box.height};
+  });
+  if (glyphs && Math.abs(matrix[1])<.0002 && matrix[0]>0) {
+    for (let j=0;j<glyphs.length;j++) {
+      const g=glyphs[j],next=glyphs[j+1];
+      if (g.w<=0||g.h<=0) continue;
+      // Bounding a rotated slot in page axes loses its local outline. Keep
+      // that outline for obstacles, use the local pen advance for selection.
+      const advance=next && Math.abs(next.baseline-g.baseline)<.05
+        ? next.originX-g.originX : 0;
+      if (advance>0 && advance<2.5*size) {
+        g.x=g.originX;
+        g.w=advance;
+      }
+      if (g.h>size*1.45) {
+        g.y=g.baseline-size*.85;
+        g.h=size;
+      }
+    }
+  }
+  return {...o,matrix,size,glyphs,syntheticItalic:tilt,italic:!!o.fontItalic||tilt,
+    strokeWidth:(o.strokeWidth||0)*ratio,charSpacing:(o.charSpacing||0)*ratio,
+    wordSpacing:(o.wordSpacing||0)*ratio};
+}
+
+// Trust neither text nor placement solely because a marked-content property
+// exists. Match every source and a measured physical glyph before recovering
+// an editable frame. Ordinary PDFs stay on the usual inference path.
+function placedParagraphs(objects,w,h) {
+  const groups=new Map(),list=[],indices=new Set();
+  for (const o of objects) {
+    if (o.type!=="text" || o.flowGroup==null || !o.flowFrame?.transform) continue;
+    if (!groups.has(o.flowGroup)) groups.set(o.flowGroup,[]);
+    groups.get(o.flowGroup).push(o);
+  }
+  for (const [id,group] of groups) {
+    if (group.some(o=>!o.flowEditable || o.formScope!==group[0].formScope) || clipGroups(group).length!==1) continue;
+    const saved=savedParagraph(group);
+    if (!saved) continue;
+    const {values,align,transform}=group[0].flowFrame;
+    const [pw,ph,x,y,width,height,lineHeight,firstIndent,ox,oy]=values;
+    const {angle,scaleX,scaleY,skew,rotation,writingMode}=transform;
+    if (!values.every(Number.isFinite) || Math.abs(pw-w)>.05 || Math.abs(ph-h)>.05 ||
+        width<1 || width>14400 || height<1 || height>14400 ||
+        Math.abs(x)>14400 || Math.abs(y)>14400 || lineHeight<1 || lineHeight>3 ||
+        firstIndent<0 || firstIndent>width || width*scaleX<.99999 || width*scaleX>14400.0001 ||
+        height*scaleY<.99999 || height*scaleY>14400.0001 ||
+        !group.some(o=>o.glyphs?.some(g=>Math.abs(g.originX-ox)<.1 && Math.abs(g.baseline-oy)<.1))) continue;
+    const frame={x,y,width,height};
+    const frameTransform={angle,scaleX,scaleY,skew};
+    const inverse=inverseMatrix(frameMatrix({frame,frameTransform}));
+    const src=group.map(o=>localSource(o,inverse,h));
+    if (src.some(o=>!o)) continue;
+    const first=src[0],direction=first.flowDirection||"ltr";
+    const witness=applyMatrix(inverse,ox,oy);
+    if (witness.x<x-2*first.size || witness.x>x+width+2*first.size ||
+        witness.y<y-2*first.size || witness.y>y+height+2*first.size) continue;
+    if (writingMode==="horizontal-tb" && src.some(o=>{
+      const deg=Math.atan2(-o.matrix[1],o.matrix[0])*180/Math.PI;
+      return Math.abs(turnDegrees(deg-rotation))>.05;
+    })) continue;
+    const model=mergeCandidates([{text:saved.text,sources:src.map(o=>({index:o.index,signature:o.signature})),
+      frame,rotation,writingMode,lineStarts:[0],size:first.size,direction}],w,h);
+    Object.assign(model,{frame,align,lineHeight,firstIndent,softBreaks:saved.softBreaks,
+      editedFrame:true,size:first.size});
+    if (angle || skew || scaleX!==1 || scaleY!==1) model.frameTransform=frameTransform;
+    sourceStyles(model,src);
+    if (model.styleMappingWarning || (rotation%90 && !model.originalLayout?.glyphs?.length)) continue;
+    if (model.originalLayout && model.frameTransform)
+      model.originalLayout.frameTransform={...model.frameTransform};
+    if (model.originalLayout && group[0].flowFrame.wrap)
+      model.originalLayout.wrap=group[0].flowFrame.wrap;
+    if (writingMode==="horizontal-tb") {
+      model.originalBaseline=first.glyphs?.[0]?.baseline ?? (h-first.matrix[5]);
+      model.baselineOffset=model.originalBaseline-y;
+    }
+    const warning=src.find(o=>o.structureWarning)?.structureWarning;
+    if (warning) model.structureWarning=warning;
+    list.push({id:"placed-"+id,model,original:frameBoundsOnPage(model),reason:""});
+    for (const o of group) indices.add(o.index);
+  }
+  return {list,indices};
+}
+
 // A scan of engineering paper can carry thousands of short vector strokes
 // on top of the image. Do not create a tab stop for every background square.
 // The explicit table tool can still access the complete original detection.
@@ -253,6 +354,7 @@ function automaticTables(objects, w, h, tables) {
 export function pageCandidates(objects, w, h, regions = [], tables = [], {includeGrids=false} = {}) {
   if (!includeGrids) tables = automaticTables(objects,w,h,tables);
   const bitmapRows = bitmapTextRows(objects, w, h);
+  const placed=placedParagraphs(objects,w,h);
   // PDF font size is in text space; Office PDFs often use 280pt with a 0.05 CTM.
   // Baseline / grouping thresholds must use its effective page-space size.
   objects = objects.map((o) => {
@@ -270,7 +372,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     }
     return {
       ...o, matrix,
-      flowEditable: o.bitmapText ? false : o.flowEditable,
+      flowEditable: o.bitmapText || placed.indices.has(o.index) ? false : o.flowEditable,
       size: Math.abs(o.size) * Math.hypot(matrix[2], matrix[3]),
       ...(negative && {charSpacing: -(o.charSpacing || 0), wordSpacing: -(o.wordSpacing || 0)}),
     };
@@ -917,7 +1019,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     });
   }
   styleBlankCells(cellStyles);
-  candidates.push(...bitmapRows);
+  candidates.push(...bitmapRows,...placed.list);
   return candidates.sort((a, b) =>
     a.model.writingMode?.startsWith("vertical") &&
     a.model.writingMode === b.model.writingMode
@@ -956,7 +1058,8 @@ export function flowConflicts(
     }
   // Chart grid lines and underlines often intersect the source text. Compare
   // each hit, not the paragraph bounds, so new crossings are still reported.
-  const sourceInk = model.originalLayout?.glyphs?.filter(
+  const original=model.originalLayout;
+  const sourceInk = original && displayGlyphs(original, original.glyphs)?.filter(
     (g) => g.w > 0.05 && g.h > 0.05,
   );
   let priorInk;
@@ -967,7 +1070,7 @@ export function flowConflicts(
     return priorInk.has(key(g));
   };
   const touches = (box, ignoreRetained = false) => {
-    if (!glyphs) return intersects(frameBounds(model.frame), box, 1);
+    if (!glyphs) return intersects(frameBounds(frameBoundsOnPage(model)), box, 1);
     for (
       let y = Math.floor(box[1] / bucketHeight);
       y <= Math.floor(box[3] / bucketHeight);
@@ -987,7 +1090,7 @@ export function flowConflicts(
     if (e.index != null && ids.has(e.index))
       conflicts.push({
         kind: "source",
-        bounds: frameBounds(model.frame),
+        bounds: frameBounds(frameBoundsOnPage(model)),
         message: "这段文字已有对象修改，请先撤销该对象修改",
       });
     if (e.type === "flow" && e.model) {
@@ -997,7 +1100,7 @@ export function flowConflicts(
         g.y + g.h * 0.13,
         g.x + g.w,
         g.y + g.h * 0.87,
-      ]) || [frameBounds(e.model.frame)];
+      ]) || [frameBounds(frameBoundsOnPage(e.model))];
       const b = boxes.find((box) => touches(box));
       if (b)
         conflicts.push({
@@ -1145,7 +1248,7 @@ export function growthLimit(model, objects, edits, page, ownId) {
     if (e.page === page && e.id !== ownId && e.model) {
       if (e.ink?.length)
         e.ink.forEach((g) => consider([g.x, g.y, g.x + g.w, g.y + g.h]));
-      else consider(frameBounds(e.model.frame));
+      else consider(frameBounds(frameBoundsOnPage(e.model)));
     }
   return Math.max(f.height, Math.min(model.pageHeight - f.y, bottom - f.y));
 }
@@ -1213,7 +1316,7 @@ export function horizontalLimit(model, objects, edits, page, ownId) {
       consider(topBounds(o, model.pageHeight));
   for (const e of edits)
     if (e.page === page && e.id !== ownId && e.model)
-      consider(frameBounds(e.model.frame));
+      consider(frameBounds(frameBoundsOnPage(e.model)));
   return Math.max(f.width, right - f.x);
 }
 export function suggestGrowth(model, objects, regions, edits, page, id) {

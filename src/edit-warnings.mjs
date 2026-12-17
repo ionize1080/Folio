@@ -1,8 +1,9 @@
+import {displayGlyphs} from "./frame-transform.mjs";
 // Geometry warnings never authorize or reject a content write. Integrity stays
 // a separate state; signatures use quantized geometry so subpixel noise does
 // not repeatedly re-open an acknowledged warning.
 export function editWarnings(model, layout, conflicts = []) {
-  const glyphs = layout?.glyphs || [];
+  const glyphs = displayGlyphs(model,layout?.glyphs) || [];
   const page = glyphs.some(
     (g) =>
       g.w > 0 &&

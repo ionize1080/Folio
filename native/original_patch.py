@@ -83,7 +83,7 @@ def _unadjusted_widths(page, stream, at, font):
 def correction(page, stream, mapped, description, flow, cache=None):
     try:
         model=flow.get('model') or {}; original=model.get('originalLayout') or {}
-        if model.get('fittedInk'):return None
+        if model.get('fittedInk') or model.get('frameTransform') or model.get('editedFrame'):return None
         old=original.get('text'); new=model.get('text')
         if not old or not new or old==new or len(old)!=len(new): return None
         from bidi_text import SCRIPT
