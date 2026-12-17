@@ -102,6 +102,93 @@ def glyph_flags(parts):
     if len(_validated_outlines)>_MAX_OUTLINES:
         _validated_outlines.popitem(last=False)
 
+def _repair_bmp_map(data, count):
+    """Filter deleted GIDs in a format 4 subtable, without renumbering glyphs."""
+    # OpenType 'cmap' format 4. Only rebuild ordered, bounded segments.
+    if len(data) < 24:
+        return
+    _, length, language, twice = struct.unpack_from('>4H', data)
+    if length != len(data) or not twice or twice % 2 or 16 + 4 * twice > length:
+        return
+    segments = twice // 2
+    def array_at(pos):
+        return struct.unpack_from(f'>{segments}H', data, pos)
+
+    ends = array_at(14)
+    starts = array_at(16 + twice)
+    deltas = array_at(16 + 2 * twice)
+    offsets = array_at(16 + 3 * twice)
+    if ends[-1] != 0xffff or starts[-1] != 0xffff:
+        return
+    previous = -1
+    damaged = False
+    for i, (lo, hi, delta, offset) in enumerate(zip(starts, ends, deltas, offsets)):
+        if not previous < lo <= hi:
+            return
+        previous = hi
+        if not offset:
+            # When the sum wraps, the run must include 0xffff, an invalid GID.
+            damaged |= ((lo + delta) & 0xffff) + hi - lo >= count
+            continue
+        pos = 16 + 3 * twice + 2 * i + offset
+        size = 2 * (hi - lo + 1)
+        if offset % 2 or pos < 16 + 4 * twice or pos + size > length:
+            return
+        if not damaged:
+            damaged = any(gid and ((gid + delta) & 0xffff) >= count
+                          for gid, in struct.iter_unpack('>H', data[pos:pos+size]))
+    if not damaged:
+        return
+    from fontTools.ttLib import TTFont
+    from fontTools.ttLib.tables._c_m_a_p import CmapSubtable
+    font = TTFont()
+    order = ['.notdef', *(f'g{i}' for i in range(1, count))]
+    font.setGlyphOrder(order)
+    sub = CmapSubtable.newSubtable(4)
+    sub.decompile(bytes(data), font)
+    valid = font.getReverseGlyphMap()
+    sub.cmap = {code: name for code, name in sub.cmap.items() if name in valid}
+    return sub.compile(font)
+
+
+def prune_cmap(blob, count):
+    """Repair stale indices left by PDF subsetting on the derived face only."""
+    if len(blob) < 4:
+        return blob
+    version, n = struct.unpack_from('>HH', blob)
+    if version or n > 64 or len(blob) < 4 + 8 * n:
+        return blob
+    result = None
+    replacements = {}
+    for i in range(n):
+        field = 8 + i * 8
+        pos = struct.unpack_from('>I', blob, field)[0]
+        if pos < 4 + 8 * n or pos + 4 > len(blob):
+            continue
+        if pos not in replacements:
+            fmt, length = struct.unpack_from('>HH', blob, pos)
+            if fmt not in (0, 4) or pos + length > len(blob):
+                continue
+            table = memoryview(blob)[pos:pos+length]
+            repaired = None
+            if fmt == 4:
+                repaired = _repair_bmp_map(table, count)
+            elif length == 262 and count < 256 and max(table[6:]) >= count:
+                repaired = bytes(table[:6]) + bytes(g if g < count else 0 for g in table[6:])
+            if repaired:
+                if result is None:
+                    result = bytearray(blob)
+                # Directory entries can share a subtable. Leave bytes for other
+                # encodings (including non-BMP and variation selectors) intact.
+                replacements[pos] = len(result)
+                result.extend(repaired)
+            else:
+                replacements[pos] = pos
+        if replacements[pos] != pos:
+            struct.pack_into('>I', result, field, replacements[pos])
+    return bytes(result) if result is not None else blob
+
+
 def normalize(blob):
     parts = tables(blob)
     # Empty optional hint/kerning tables have no content to preserve and are
@@ -135,6 +222,7 @@ def normalize(blob):
     metrics = struct.unpack_from('>H', parts[b'hhea'], 34)[0]
     if not 1 <= metrics <= count or len(parts[b'hmtx']) < 4*metrics+2*(count-metrics):
         raise ValueError('字体字宽数量不一致')
+    parts[b'cmap'] = prune_cmap(parts[b'cmap'], count)
     maximum = max(struct.iter_unpack('>H2x', memoryview(parts[b'hmtx'])[:4*metrics]))[0]
     if not parts.get(b'OS/2'):
         # PDF subsets may omit Windows metadata. Recover conservative metrics

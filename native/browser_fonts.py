@@ -4,7 +4,32 @@ Chromium FontFace accepts sfnt/WOFF; PDF standard fonts may be raw CFF.
 import io,math,sys
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).parent/'vendor'))
-BROWSER_READY_VERSION = 2
+BROWSER_READY_VERSION = 4
+
+
+def _normalize_cff(cff,top,*,wrap=False):
+    """Keep graphics and advances intact when wrapping PDF-only CFF subsets."""
+    changed=_normalize_cid(top,wrap=wrap)
+    # Adobe CFF §7. PDF subsets sometimes put a full display name containing
+    # spaces in the Name INDEX. Do not change the separate family names.
+    reserved=set("[](){}<>/%")
+    for i,name in enumerate(cff.fontNames):
+        clean="".join(c for c in name if 33<=ord(c)<=126 and c not in reserved)[:127]
+        if not clean:
+            clean="FolioCFF"+str(i)
+        if name!=clean:
+            cff.fontNames[i]=clean
+            changed=True
+    # Chromium on Windows cannot instantiate some TeX CFF subsets with
+    # an explicit zero ExpansionFactor. Omit that one optional private
+    # dictionary entry on the derived face. Keep the charstrings and hints.
+    for dictionary in [top,*getattr(top,"FDArray",())]:
+        private=getattr(dictionary,"Private",None)
+        if private and private.rawDict.get("ExpansionFactor")==0:
+            del private.rawDict["ExpansionFactor"]
+            private.__dict__.pop("ExpansionFactor",None)
+            changed=True
+    return changed
 
 
 def _normalize_cid(top, *, wrap=False):
@@ -66,7 +91,7 @@ def opentype(blob,mapping=None):
             parts=tables(blob)
             if b'CFF ' in parts:
                 cff,top=read_cff(parts[b'CFF '])
-                if _normalize_cid(top):
+                if _normalize_cff(cff,top):
                     from types import SimpleNamespace
                     out=io.BytesIO();cff.compile(out,SimpleNamespace(recalcBBoxes=False,getGlyphOrder=lambda:top.charset))
                     parts[b'CFF ']=out.getvalue();blob=build(blob[:4],parts)
@@ -80,7 +105,7 @@ def opentype(blob,mapping=None):
     from fontTools.ttLib import newTable
     from fontTools.pens.boundsPen import BoundsPen
     cff,top=read_cff(blob)
-    _normalize_cid(top, wrap=True)
+    _normalize_cff(cff,top,wrap=True)
     order=list(top.charset)
     face=fitz.Font(fontbuffer=blob);cmap={}
     source=mapping if mapping is not None else {cp:face.has_glyph(cp) for cp in face.valid_codepoints()}
@@ -108,7 +133,7 @@ def opentype(blob,mapping=None):
     fb=FontBuilder(units,isTTF=False);fb.setupGlyphOrder(order);fb.setupCharacterMap(cmap);fb.setupHorizontalMetrics(metrics)
     ascent=round(face.ascender*units);descent=round(face.descender*units)
     fb.setupHorizontalHeader(ascent=ascent,descent=descent)
-    ps='FolioFast-'+''.join(c for c in name if c.isalnum())[:45]
+    ps='FolioFast-'+(''.join(c for c in name if c.isascii() and c.isalnum())[:45] or 'Embedded')
     fb.setupNameTable({'familyName':name,'styleName':('Bold' if bold else '')+(' Italic' if italic else '') or 'Regular','uniqueFontIdentifier':ps,'fullName':name,'psName':ps})
     fb.setupOS2(sTypoAscender=ascent,sTypoDescender=descent,usWinAscent=max(units,ascent),usWinDescent=max(units//4,-descent),usWeightClass=700 if bold else 400,fsSelection=(32 if bold else 0)|(1 if italic else 0)|(64 if not bold and not italic else 0))
     fb.setupPost(italicAngle=-12 if italic else 0)

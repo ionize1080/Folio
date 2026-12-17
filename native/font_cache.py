@@ -145,7 +145,9 @@ def publish_font(cache, key, blob, info):
             if (previous.get('coverageVersion') == info.get('coverageVersion')
                     and (not info.get('browserReadyVersion') or
                          previous.get('browserReadyVersion')==info['browserReadyVersion'] or
-                         (previous.get('browserReadyVersion')==2 and info['browserReadyVersion']==1))
+                         (previous.get('browserReadyVersion') in (2,3,4) and
+                          info['browserReadyVersion'] in (1,2,3) and
+                          previous['browserReadyVersion']>info['browserReadyVersion']))
                     and set(previous['coverage']) == set(info['coverage'])):
                 return
             # Old writers may still be running when the rebuilt worker opens
