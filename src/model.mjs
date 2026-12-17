@@ -311,34 +311,60 @@ export function deduplicate(nodes) {
   }
   return out;
 }
+export function localTarget(t,count=Infinity) {
+  return t && !t.external && (!t.actionType || t.actionType==="GoTo") &&
+    Number.isSafeInteger(t.page) && t.page>0 && t.page<=count &&
+    typeof t.mode==="string" && Object.hasOwn(MODES,t.mode) && Array.isArray(t.args) && t.args.length===MODES[t.mode]
+    && t.args.every(v=>v===null || Number.isFinite(v))
+    && (t.mode!=="FitR" || (t.args.every(Number.isFinite) && t.args[2]>t.args[0] && t.args[3]>t.args[1]))
+    && (t.mode!=="XYZ" || t.args[2]===null || t.args[2]>=0);
+}
+
+function validName(name) {
+  return typeof name === "string" && name.length <= 1024 &&
+    name.trim() && !/[\0-\x1f]/.test(name);
+}
+
+// Never serialize sourceRef, raw PDF dictionaries, decoded action records,
+// OCR text, project-only data or the local path of a linked document.
+export function portableBookmarks(nodes, scope = "all", selected = new Set()) {
+  validate(nodes);
+  const keep = scope === "branch" ? descendants(nodes, selected)
+    : scope === "selected" ? selected : null;
+  const parents = new Map(), result = [], skippedAt = [];
+  for (const n of nodes) {
+    const parent = parents.get(n.parent) ?? null;
+    if (keep && !keep.has(n.id)) {
+      parents.set(n.id, parent);
+      continue;
+    }
+    const out = makeNode(n.title, 1, parent);
+    parents.set(n.id, out.id);
+    out.open = n.open !== false;
+    out.color = n.color;
+    out.bold = !!n.bold;
+    out.italic = !!n.italic;
+    const t = n.target;
+    if (t.kind !== "none" && localTarget(t) && !t.hasNext) {
+      out.target = {kind:"dest", page:t.page, mode:t.mode, args:[...t.args]};
+      if (validName(t.named)) out.target.named = t.named;
+    } else {
+      out.target = {kind:"none"};
+      if (t.kind !== "none") skippedAt.push(result.length);
+    }
+    result.push(out);
+  }
+  return {nodes:result, skipped:skippedAt.length, skippedAt};
+}
+
 export function importJSON(text, pageCount) {
   const data = JSON.parse(text);
-  if (data.format !== "folio-outline/1")
-    throw Error("不是 Folio 书签 JSON 文件");
-  const nodes = clone(data.nodes),
-    ids = new Map(nodes.map((n) => [n.id, uid()]));
-  let skipped = 0;
-  for (const n of nodes) {
-    n.id = ids.get(n.id);
-    n.parent = n.parent === null ? null : ids.get(n.parent);
-    n.sourceRef = null;
-    if (n.target.kind === "preserve") {
-      if (n.target.page)
-        n.target = {
-          kind: "dest",
-          page: n.target.page,
-          mode: n.target.mode || "XYZ",
-          args: n.target.args || [null, null, null],
-        };
-      else {
-        n.target = { kind: "dest", page: 1, mode: "Fit", args: [] };
-        skipped++;
-      }
-    }
-  }
-  return { nodes: validate(nodes, pageCount), skipped };
+  if (data?.format !== "folio-outline/1") throw Error("不是 Folio 书签 JSON 文件");
+  const result = portableBookmarks(data.nodes);
+  validate(result.nodes, pageCount);
+  return result;
 }
-export function parseTOC(text, pageCount, offset = 0) {
+export function parseTOC(text, pageCount, offset = 0, allowHeaders = false) {
   if (!Number.isInteger(offset)) throw Error("页码偏移必须为整数");
   const nodes = [],
     parents = [];
@@ -356,20 +382,22 @@ export function parseTOC(text, pageCount, offset = 0) {
     const rawLabel =
       separator && body.slice(separator.index + separator[0].length).trim();
     const label = rawLabel && parsePageLabel(rawLabel);
-    const title = separator && body.slice(0, separator.index).trim();
-    if (!title || !label) {
+    const header = allowHeaders && /\t *$/.test(body);
+    const title = header ? body.trim() : separator && body.slice(0, separator.index).trim();
+    if (!title || (!label && !header)) {
       bad++;
       continue;
     }
     const indent = leading.replaceAll("\t", "  ").length,
       depth = Math.min(Math.floor(indent / 2), parents.length),
-      page = label.value + offset;
+      page = header ? null : label.value + offset;
     const n = makeNode(title, page, depth ? parents[depth - 1] : null);
+    if (header) n.target = { kind: "none" };
     n.origin = {
       source: "TOC",
       text: line,
       printedPageLabel: rawLabel,
-      pageLabelSystem: label.system,
+      pageLabelSystem: label?.system,
     };
     parents.length = depth;
     parents.push(n.id);

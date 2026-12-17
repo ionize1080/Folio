@@ -171,6 +171,7 @@ class FileStore {
         "md",
         "folio",
         "csv",
+        "xcbkm",
         "xlsx",
         "docx",
         "zip",

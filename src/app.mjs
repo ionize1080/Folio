@@ -11,7 +11,7 @@ import {installColorPicker} from "./color-picker.mjs";
 import {enhanceChoices} from "./choice-chips.mjs";
 import {installTargetThumb} from "./target-thumb.mjs";
 import { pdfLoadingOptions } from './pdf-loading.mjs';
-import { bookmarkHTML } from "./bookmark-html.mjs";
+import { exchangeDialog as openExchange } from "./bookmark-exchange-ui.mjs";
 import { resolvePageInput } from "./page-labels.mjs";
 import { buildExportSnapshot, rememberPageContent } from "./export-snapshot.mjs";
 import {
@@ -83,7 +83,6 @@ import {
   move,
   sortTree,
   deduplicate,
-  importJSON,
   parseTOC,
   History,
   shareOCR,
@@ -459,6 +458,7 @@ const MODAL_META = [
   ["书签统计与质量", "shield", "书签 · 质量检查", "form-lg"], ["按标题校准", "target", "书签 · 目标校准", "form-lg"],
   ["调整书签跳转留白", "spacing", "书签 · 跳转留白", "form"], ["批量规则", "sliders", "书签", "wide"],
   ["每 N 页生成", "bookmark-plus", "书签 · 按页生成", "form"], ["导入 / 导出", "exchange", "书签 · 交换", "form"],
+  ["书签导入预览", "exchange", "书签 · 交换", "form"],
   ["偏好设置", "settings", "偏好", "form-lg"], ["查找重复", "dedupe", "书签 · 去重", "form-lg"],
   ["更改书签缩放", "zoom", "书签 · 缩放", "form"], ["切换标题大小写", "case", "书签 · 标题", "form"],
   ["离线 OCR", "scan", "文字识别", "auto"],
@@ -563,7 +563,8 @@ async function choose(kind) {
     const input = document.createElement("input");
     input.type = "file";
     input.accept =
-      kind === "pdf" ? ".pdf" : kind === "json" ? ".json" : ".txt,.tsv";
+      kind === "pdf" ? ".pdf" : kind === "json" ? ".json" :
+      kind === "csv" ? ".csv,.tsv" : kind === "xcbkm" ? ".xcbkm" : ".txt,.tsv";
     input.onchange = async () =>
       resolve(
         input.files[0]
@@ -2351,99 +2352,11 @@ function saveProject(){
     });
 }
 function exchangeDialog() {
-  modal(
-    "导入 / 导出与工作工程",
-    `<p>JSON 包含层级、颜色、字形和跳转参数。TXT 适合在 Excel 或文本编辑器中整理。</p><div class="callout">跨文件导入时，原始动作字典不会复制。可解析的本地目标会转为显式目标；不可解析的动作会提示并定位第 1 页。PDF-XChange 专用书签交换格式暂未实现。</div><div class="xchg-section"><h4>导出</h4><div class="xchg-grid"><button id="export-json" class="xchg-card"><i data-icon="export"></i><span><b>导出 Folio JSON</b><small>完整保留层级、样式与跳转参数</small></span></button><button id="export-txt" class="xchg-card"><i data-icon="contents"></i><span><b>导出目录 TXT</b><small>纯文本目录，可在 Excel 中整理</small></span></button><button id="export-html" class="xchg-card"><i data-icon="globe"></i><span><b>导出书签 HTML</b><small>可在浏览器中查看的书签页</small></span></button></div></div><div class="xchg-section"><h4>导入</h4><div class="xchg-grid"><button id="import-json" class="xchg-card"><i data-icon="launch"></i><span><b>导入 Folio JSON</b><small>恢复完整的书签结构</small></span></button><button id="import-txt" class="xchg-card"><i data-icon="file"></i><span><b>导入目录 TXT</b><small>从目录文本创建书签</small></span></button></div></div><div class="xchg-section"><h4>工作工程</h4><div class="xchg-grid xchg-wide"><button id="export-project" class="xchg-card"><i data-icon="layers"></i><span><b>保存工作工程 .folio</b><small>含原 PDF、已应用修改与 OCR 校对，可继续编辑</small></span></button></div></div><p class="hint">工作工程包含原 PDF、已应用修改、OCR 校对与流式段落结构，可通过“打开”继续编辑。PDF 用于交付，工程用于续编；工程保留原始内容与修改记录。</p>`,
-    [{ text: "完成", run: closeModal }],
-  );
-  $("#export-project").onclick = saveProject;
-  $("#export-json").onclick = () =>
-    guarded(async () => {
-      await writeFile(
-        "bookmarks.json",
-        new TextEncoder().encode(
-          JSON.stringify(
-            {
-              format: "folio-outline/1",
-              source: S.name,
-              nodes: S.nodes.map(({ raw, sourceRef, ...n }) => n),
-            },
-            null,
-            2,
-          ),
-        ),
-        "json",
-      );
-    });
-  $("#export-html").onclick = () =>
-    guarded(async () => {
-      await writeFile(
-        "bookmarks.html",
-        new TextEncoder().encode(
-          bookmarkHTML(S.nodes, S.name, {
-            lang: getLanguage(),
-            page: t("页码"),
-            help: t(
-              "将 HTML 与同名 PDF 放在同一文件夹。链接跳转到本地页码；外部和未解析动作仅显示标题。",
-            ),
-          }),
-        ),
-        "html",
-      );
-    });
-  $("#export-txt").onclick = () =>
-    guarded(async () => {
-      const d = depths(S.nodes);
-      await writeFile(
-        "bookmarks.txt",
-        new TextEncoder().encode(
-          "\uFEFF" +
-            S.nodes
-              .map(
-                (n) =>
-                  "  ".repeat(d.get(n.id)) +
-                  n.title.replace(/[\r\n\t]/g, " ") +
-                  "\t" +
-                  (n.target.page || ""),
-              )
-              .join("\r\n"),
-        ),
-        "txt",
-      );
-    });
-  $("#import-json").onclick = () =>
-    guarded(async () => {
-      const f = await choose("json");
-      if (!f) return;
-      const { nodes, skipped } = importJSON(
-        new TextDecoder().decode(f.bytes),
-        S.info.pageCount,
-      );
-      if (
-        skipped &&
-        !(await confirmDialog(
-          "部分动作不能导入",
-          `${skipped} 个书签没有可解析的本地页码，导入后将定位第 1 页。`,
-          "继续导入",
-        ))
-      )
-        return;
-      commit([...S.nodes, ...nodes]);
-      closeModal();
-      toast(`已追加 ${nodes.length} 个书签`);
-    });
-  $("#import-txt").onclick = () =>
-    guarded(async () => {
-      const f = await choose("txt");
-      if (!f) return;
-      const { nodes, bad } = parseTOC(
-        new TextDecoder().decode(f.bytes).replace(/^\uFEFF/, ""),
-        S.info.pageCount,
-      );
-      commit([...S.nodes, ...nodes]);
-      closeModal();
-      toast(`已追加 ${nodes.length} 项，跳过 ${bad} 行`);
-    });
+  openExchange({
+    S, session:documentSession, modal, closeModal, guarded, choose, writeFile,
+    commit, saveProject, toast, cleanup:fn=>{modalCleanup=fn;},
+    destinations:()=>rpc("destinations",{forTransfer:true}),
+  });
 }
 function treeMenu() {
   modal(

@@ -1,0 +1,152 @@
+// Exercise the actual ribbon, isolated exchange worker, desktop save and reopen.
+const assert=require("node:assert/strict");
+const path=require("node:path");
+const fs=require("node:fs");
+const pause=ms=>new Promise(r=>setTimeout(r,ms));
+
+(async()=>{
+  const {app,page,close,out,frames,errors,openPDF}=await require("./ui-audit-support.cjs")("bookmark-exchange-3000");
+  const {PDFDocument}=await import("../src/vendor/pdf-lib.js");
+  const {PdfEngine}=await import("../src/pdf-core.mjs");
+  const {readXChange}=await import("../src/bookmark-xchange.mjs");
+  const {readBookmarkCSV}=await import("../src/bookmark-csv.mjs");
+  const {makeNode,importJSON}=await import("../src/model.mjs");
+  const seed=Date.now();
+  const file=ext=>path.join(out,"marks-"+seed+"."+ext);
+  const q=selector=>page.locator(selector);
+  const current=()=>page.evaluate(async()=> (await import("./app.mjs")).S.nodes);
+  const waitForCount=async n=>page.waitForFunction(async n=>(await import("./app.mjs")).S.nodes.length===n,n);
+  const setOpen=async f=>app.evaluate(({dialog},file)=>{dialog.showOpenDialog=async()=>({canceled:!file,filePaths:file?[file]:[]});},f);
+  const setOutput=async f=>app.evaluate(({dialog},filePath)=>{dialog.showSaveDialog=async()=>({canceled:!filePath,filePath});},f);
+  const open=async()=>{
+    await q("#ribbon-tab-bookmarks").click();
+    await q('[data-ribbon-command="exchange"]').first().click();
+    await q("#xchg-range").waitFor();
+  };
+  const check=async label=>{
+    await frames();
+    await q("#modal").evaluate(async d=>Promise.all(d.getAnimations().map(a=>a.finished.catch(()=>{}))));
+    const problems=await q("#modal").evaluate(d=>{
+      const out=[];
+      for(const el of [d,...d.querySelectorAll(".bx-panel,.bx-format,.bx-project,.bx-controls,label,button,select")]){
+        if(!el.clientWidth)continue;
+        if(el.scrollWidth>el.clientWidth+3)out.push([el.id||el.className,el.scrollWidth,el.clientWidth]);
+      }
+      const box=d.getBoundingClientRect();
+      if(box.top<0 || box.bottom>innerHeight+.5 || box.left<0 || box.right>innerWidth+.5)out.push(box);
+      if(document.documentElement.lang.startsWith("en") &&
+         /[\u4e00-\u9fff]/.test([...d.querySelectorAll("label,button,th,.hint,.bx-format small")].map(n=>n.innerText).join("")))out.push("translation");
+      return out;
+    });
+    await q("#modal").screenshot({path:path.join(out,label+".png"),scale:"css"});
+    assert.deepEqual(problems,[],label);
+  };
+  const after=async (selector,fn,timeout=20000)=>{
+    const until=Date.now()+timeout;
+    while(Date.now()<until){
+      if(await q("#modal-error").isVisible())throw Error(await q("#modal-error").innerText());
+      if(await fn())return;
+      await pause(80);
+    }
+    throw Error(selector+": "+(await q("#toast").textContent()));
+  };
+  try{
+    const doc=await PDFDocument.create();
+    for(let i=0;i<6;i++)doc.addPage([400,580]).drawText("Section "+(i+1),{x:30,y:500});
+    const engine=new PdfEngine();
+    await engine.open(await doc.save());
+    const a=makeNode("卷首 Book I",1);
+    const b=makeNode('A, "B" & Ω',3,a.id);
+    b.color="#0066cc";b.italic=true;b.target.args=[null,255.25,1.5];b.target.named="review-3";
+    const c=makeNode("末页 🐾",6,b.id);
+    c.bold=true;c.target.mode="FitR";c.target.args=[40,100,300,430];
+    const d=makeNode("Notes",2);
+    const original=await engine.save({nodes:[a,b,c,d]});
+    fs.writeFileSync(file("pdf"),original);
+    await openPDF(file("pdf"));
+    await open();
+    await check("zh-Hans");
+    await setOpen(null);
+    await q("#import-json").click();
+    await page.waitForFunction(()=>!document.querySelector("#import-json").disabled);
+    await setOutput(null);
+    await q("#export-xcbkm").click();
+    await page.waitForFunction(()=>!document.querySelector("#export-xcbkm").disabled);
+    for(const ext of ["xcbkm","csv","json","txt","html"]){
+      await setOutput(file(ext));
+      await q("#export-"+ext).click();
+      await after("export "+ext,()=>fs.existsSync(file(ext)));
+      await page.waitForFunction(()=>!document.querySelector("#export-xcbkm").disabled);
+      assert.ok(fs.statSync(file(ext)).size>25);
+    }
+    const x=(await readXChange(fs.readFileSync(file("xcbkm")))).nodes;
+    assert.deepEqual(x.map(n=>n.target.page),[1,3,6,2]);
+    assert.deepEqual(x[1].target.args,b.target.args);
+    assert.equal(x[1].target.named,undefined);
+    assert.equal(readBookmarkCSV(fs.readFileSync(file("csv"),"utf8")).nodes[1].target.named,"review-3");
+    assert.equal(importJSON(fs.readFileSync(file("json"),"utf8"),6).nodes.length,4);
+    assert.equal((fs.readFileSync(file("html"),"utf8").match(/#page=/g)||[]).length,4);
+    await page.keyboard.press("Escape");
+    const id=(await current())[1].id;
+    await q('.tree-row[data-id="'+id+'"]').click();
+    await open();
+    await q("#xchg-range").selectOption("branch");
+    const branch=file("branch.xcbkm");
+    await setOutput(branch);await q("#export-xcbkm").click();
+    await after("branch",()=>fs.existsSync(branch));
+    await page.waitForFunction(()=>!document.querySelector("#export-xcbkm").disabled);
+    const archived=(await readXChange(fs.readFileSync(branch))).nodes;
+    assert.deepEqual(archived.map(n=>n.target.page),[3,6]);
+    assert.equal(archived[0].parent,null);
+    assert.equal(archived[1].parent,archived[0].id);
+    await setOpen(branch);await q("#import-xcbkm").click();
+    await q("#xchg-apply").waitFor();
+    await q("#xchg-shift").fill("1");await q("#xchg-only").check();
+    assert.equal(await q("#xchg-list tr").count(),1);
+    assert.match(await q("#xchg-list").innerText(),/页码超出范围/);
+    await q("#xchg-shift").fill("-.5");
+    assert.equal(await q("#xchg-apply").isDisabled(),true);
+    await q("#xchg-shift").fill("-1");
+    assert.equal(await q("#xchg-only").isChecked(),false);
+    await q("#xchg-position").selectOption("child");
+    await check("insert-branch");
+    await q("#xchg-apply").click();
+    await waitForCount(6);
+    const inserted=await current();
+    assert.deepEqual(inserted.map(n=>n.target.page),[1,3,2,5,6,2]);
+    assert.equal(inserted[2].parent,inserted[1].id);
+    assert.equal(inserted[3].parent,inserted[2].id);
+    await page.keyboard.press("Control+z");await waitForCount(4);
+    await page.keyboard.press("Control+y");await waitForCount(6);
+    await open();
+    await setOpen(file("txt"));await q("#import-txt").click();await q("#xchg-apply").waitFor();
+    assert.equal(await q("#xchg-list tr").count(),4);
+    await q("#modal-footer button").first().click();
+    await page.evaluate(async()=>{
+      (await import("./i18n.mjs")).setLanguage("en");
+      (await import("./appearance.mjs")).applyAppearance({theme:"dark",palette:"mulberry"});
+    });
+    await check("en-dark");
+    await setOpen(file("csv"));await q("#import-csv").click();
+    await q("#xchg-position").selectOption("replace");
+    await check("en-preview");
+    await q("#xchg-apply").click();await waitForCount(4);
+    const output=file("reopened.pdf");
+    await setOutput(output);await page.keyboard.press("Control+Shift+s");
+    await after("saved",()=>fs.existsSync(output),60000);
+    const cold=await new PdfEngine().open(fs.readFileSync(output));
+    assert.deepEqual(cold.nodes.map(n=>n.title),[a.title,b.title,c.title,d.title]);
+    assert.deepEqual(cold.nodes[1].target.args,b.target.args);
+    assert.equal(cold.nodes[1].target.named,"review-3");
+    assert.equal(cold.nodes[2].bold,true);
+    assert.deepEqual(cold.nodes[2].target.args,c.target.args);
+    assert.equal(cold.nodes[2].parent,cold.nodes[1].id);
+    assert.deepEqual(fs.readFileSync(file("pdf")),Buffer.from(original));
+    assert.deepEqual(errors,[]);
+    console.log("PASS exchange, import preview, offsets, branch insert, undo/redo, replace and cold save");
+  }catch(e){
+    console.error(e.message,errors,await q("#modal-error").textContent({timeout:1000}).catch(()=>""));
+    await page.screenshot({path:path.join(out,"error.png"),scale:"css"}).catch(()=>{});
+    throw e;
+  }finally{await close();}
+})().catch(e=>{console.error(e);process.exitCode=1;});

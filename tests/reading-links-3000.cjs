@@ -33,11 +33,29 @@ const fs=require("node:fs"),path=require("node:path");
     pdf.catalog.set(N("Outlines"),c.register(c.obj({Type:"Outlines",First:first,Last:first,Count:1})));
     const file=path.join(out,"Index.pdf");
     fs.writeFileSync(file,await pdf.save());
+    // A tall first page must reserve scrollbar space before the first paint.
+    // Track the actual rendered link across the initial ResizeObserver pass.
+    await page.evaluate(()=>{
+      const host=document.querySelector("#canvas-host");
+      const observer=new MutationObserver(()=>{
+        const link=host.querySelector(".pdf-navigation a");
+        if (!link) return;
+        observer.disconnect();
+        window.firstReadingLink=link;
+      });
+      observer.observe(host,{childList:true,subtree:true});
+    });
     await openPDF(file);
     const links=p=>page.locator('.pdf-page[data-page="'+p+'"] .pdf-navigation a');
     await links(1).first().waitFor();
     await page.locator("#busy").waitFor({state:"hidden"});
     assert.equal(await links(1).count(),2);
+    assert.equal(await page.evaluate(async()=>{
+      const {surface}=await import("./app.mjs");
+      await surface.refresh();
+      return surface.host.scrollWidth===surface.host.clientWidth &&
+        window.firstReadingLink===surface.host.querySelector(".pdf-navigation a");
+    }),true,"fit to width keeps the first link mounted without horizontal overflow");
     const homeId=(await page.evaluate(()=>window.desktop.tabsState())).activeDocumentId;
     const point=async a=>{
       await a.scrollIntoViewIfNeeded();

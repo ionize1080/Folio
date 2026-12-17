@@ -13,11 +13,12 @@ import {
   degrees,
   StandardFonts,
 } from "./vendor/pdf-lib.js";
-import { MODES, validate, uid, childrenMap } from "./model.mjs";
+import { MODES, validate, uid } from "./model.mjs";
+import { indexedView, linkOutlines } from "./outline-links.mjs";
 import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable,misplacedIndex} from './incremental-pdf.mjs';
 import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearanceCommands,isHighlighter} from './annotation-style.mjs';
 import {commentIndex, replyParent} from "./annotation-review.mjs";
-import {byteKey, destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
+import {byteKey, destinationNames, destinationArray, sameDestination, writeNamedDestinations} from "./named-destinations.mjs";
 import {decodePdfText,pdfStringBytes} from "./pdf-text-string.mjs";
 import {pageLinks,remoteDestination,remoteGoTo} from "./pdf-links.mjs";
 const N = (s) => PDFName.of(s),
@@ -114,14 +115,22 @@ export class PdfEngine {
     };
   }
   readNames() {
-    const {legacy, modern, entries, byBytes} = destinationNames(this);
+    const {legacy, modern, entries, byBytes, malformed} = destinationNames(this);
+    this.unsafeDestinationTree = malformed || entries.length !== byBytes.size;
     this.legacyDests = legacy;
     this.treeDests = modern;
     this.byteDests = byBytes;
     this.destinationEntries = entries;
     return new Map([...legacy, ...modern]);
   }
-  destinations({includeAliases=false}={}) {
+  destinations({includeAliases=false,forTransfer=false}={}) {
+    if (forTransfer) {
+      if (this.unsafeDestinationTree) return null;
+      return [
+        ...Array.from(this.legacyDests.keys(), name=>({name})),
+        ...this.destinationEntries.map(({name,value})=>({name,...this.parseDest(value)})),
+      ];
+    }
     if (includeAliases) {
       return [
         ...Array.from(this.legacyDests, ([name,d]) => ({name, ...this.parseDest(d)})),
@@ -214,6 +223,7 @@ export class PdfEngine {
   readOutlines() {
     const root = this.lookup(this.doc.catalog.get(N("Outlines")));
     if (!(root instanceof PDFDict)) return [];
+    let recovered = false;
     const out = [],
       stack = [],
       visited = new Set();
@@ -239,7 +249,22 @@ export class PdfEngine {
           (action instanceof PDFDict && str(this.lookup(action.get(N("S")))) === "GoTo"
             ? action
             : null),
-        parsed = this.parseDest(dest);
+        normal = this.parseDest(dest);
+      // A PDF-XChange transfer into a document without a matching name
+      // tree may leave both /N and /Dest as indexed arrays. ISO 32000-2
+      // §12.3.2.2 requires a page reference here. Only repair a corroborated
+      // local view, never a remote action, a chain or a conflicting pair.
+      let parsed = normal;
+      if (!normal && dest && !d.has(N("A")) && d.has(N("N"))) {
+        const fallback = indexedView(this.lookup(d.get(N("N"))), this.lookup, this.pages.length);
+        const value = this.lookup(dest);
+        if (fallback && (value instanceof PDFName || value instanceof PDFString ||
+            value instanceof PDFHexString || sameDestination(fallback,
+              indexedView(value, this.lookup, this.pages.length)))) {
+          parsed = fallback;
+          recovered = true;
+        }
+      }
       let remote;
       try { if(!dest && action instanceof PDFDict)remote=remoteGoTo(action); }
       catch { /* Preserve a malformed action without enabling it. */ }
@@ -270,7 +295,8 @@ export class PdfEngine {
         color,
         sourceRef,
         target: {
-          kind: d.has(N("Dest")) || d.has(N("A")) ? "preserve" : "none",
+          kind: parsed && !normal ? "dest" : d.has(N("Dest")) || d.has(N("A")) ? "preserve" : "none",
+          ...(parsed && !normal ? {exchangeFallback:true} : {}),
           actionType: action instanceof PDFDict ? str(action.get(N("S"))) : null,
           uri:action instanceof PDFDict ? str(this.lookup(action.get(N("URI")))) : null,
           hasNext:action instanceof PDFDict && !!action.get(N("Next")),
@@ -295,6 +321,8 @@ export class PdfEngine {
       if (d.get(N("Next"))) stack.push({ ref: d.get(N("Next")), parent });
       if (d.get(N("First"))) stack.push({ ref: d.get(N("First")), parent: id });
     }
+    if (recovered)
+      this.warnings.push("已从书签交换信息恢复本地跳转，保存时将写入对应页面引用。");
     return out;
   }
   outlineSignature(dict) {
@@ -392,8 +420,7 @@ export class PdfEngine {
       rootRef = previousRoot instanceof PDFRef?previousRoot:ctx.register(root),
       dicts = new Map(),
       refs = new Map(),
-      usedRefs = new Set([rootRef.toString()]),
-      children = childrenMap(nodes);
+      usedRefs = new Set([rootRef.toString()]);
     ctx.assign(rootRef,root);
     for (const n of nodes) {
       const src = this.sources.get(n.sourceRef),
@@ -428,6 +455,7 @@ export class PdfEngine {
         ),
       );
       if (n.target.kind === "dest" || n.target.kind === "none") {
+        if (n.target.exchangeFallback) d.delete(N("N"));
         d.delete(N("A"));
         d.delete(N("Dest"));
         if (n.target.kind === "dest")
@@ -441,36 +469,7 @@ export class PdfEngine {
       usedRefs.add(ref.toString());
       refs.set(n.id,ref);
     }
-    // Count is the number of visible descendants if this node were open, not total descendants.
-    const visible = new Map();
-    for (let i = nodes.length - 1; i >= 0; i--) {
-      const n = nodes[i],
-        kids = children.get(n.id) || [];
-      visible.set(
-        n.id,
-        kids.reduce((v, c) => v + 1 + (c.open ? visible.get(c.id) || 0 : 0), 0),
-      );
-    }
-    for (const [parent, kids] of children) {
-      const pd = parent === null ? root : dicts.get(parent),
-        pr = parent === null ? rootRef : refs.get(parent);
-      pd.set(N("First"), refs.get(kids[0].id));
-      pd.set(N("Last"), refs.get(kids.at(-1).id));
-      kids.forEach((n, i) => {
-        const d = dicts.get(n.id);
-        d.set(N("Parent"), pr);
-        if (i) d.set(N("Prev"), refs.get(kids[i - 1].id));
-        if (i + 1 < kids.length) d.set(N("Next"), refs.get(kids[i + 1].id));
-        const count = visible.get(n.id);
-        if (count) d.set(N("Count"), PDFNumber.of(n.open ? count : -count));
-      });
-    }
-    const rootCount = (children.get(null) || []).reduce(
-      (v, n) => v + 1 + (n.open ? visible.get(n.id) : 0),
-      0,
-    );
-    if (rootCount) root.set(N("Count"), PDFNumber.of(rootCount));
-    else root.delete(N("Count"));
+    linkOutlines(nodes,dicts,refs,root,rootRef);
     this.doc.catalog.set(N("Outlines"), rootRef);
     this.outlineRefs=refs;
   }

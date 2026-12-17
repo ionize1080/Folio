@@ -425,6 +425,8 @@ else app.whenReady().then(async () => {
       kind === "pdf"
         ? ["pdf", "folio"]
         : kind === "office" ? ["doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","txt","csv","md","html"]
+        : kind === "xcbkm" ? ["xcbkm"]
+        : kind === "csv" ? ["csv","tsv"]
         : kind === "json"
           ? ["json"]
           : ["txt", "tsv"];
@@ -435,6 +437,8 @@ else app.whenReady().then(async () => {
     if (r.canceled) return null;
     const file = r.filePaths[0],
       s = await fs.stat(file);
+    if (["xcbkm","csv"].includes(kind) && s.size > 64 * 1024 ** 2)
+      throw Error("书签文件过大，请分支导出");
     if (kind === "pdf") void recordRecentFile(file, s.size);
     if (/\.pdf$/i.test(file) && s.size > 768 * 1024 ** 2)
       return largeFiles.register(file);

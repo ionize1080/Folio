@@ -524,24 +524,6 @@
   "导入 / 导出与工作工程": [
     "src/app.mjs"
   ],
-  "JSON 包含层级、颜色、字形和跳转参数。TXT 适合在 Excel 或文本编辑器中整理。": [
-    "src/app.mjs"
-  ],
-  "跨文件导入时，原始动作字典不会复制。可解析的本地目标会转为显式目标；不可解析的动作会提示并定位第 1 页。PDF-XChange 专用书签交换格式暂未实现。": [
-    "src/app.mjs"
-  ],
-  "导出 Folio JSON": [
-    "src/app.mjs"
-  ],
-  "导出目录 TXT": [
-    "src/app.mjs"
-  ],
-  "导入 Folio JSON": [
-    "src/app.mjs"
-  ],
-  "导入目录 TXT": [
-    "src/app.mjs"
-  ],
   "保存工作工程 .folio": [
     "src/app.mjs"
   ],
@@ -552,18 +534,6 @@
     "src/app.mjs",
     "src/image-page-ui.mjs",
     "src/object-selection-ui.mjs"
-  ],
-  "部分动作不能导入": [
-    "src/app.mjs"
-  ],
-  "{0} 个书签没有可解析的本地页码，导入后将定位第 1 页。": [
-    "src/app.mjs"
-  ],
-  "继续导入": [
-    "src/app.mjs"
-  ],
-  "已追加 {0} 个书签": [
-    "src/app.mjs"
   ],
   "已追加 {0} 项，跳过 {1} 行": [
     "src/app.mjs"
@@ -1067,7 +1037,8 @@
     "src/app.mjs"
   ],
   "所选书签之前": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "所选书签之后": [
     "src/app.mjs"
@@ -1266,12 +1237,14 @@
   "上一组": [
     "src/app.mjs",
     "src/large-workspace.mjs",
-    "src/page-picker.mjs"
+    "src/page-picker.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "下一组": [
     "src/app.mjs",
     "src/large-workspace.mjs",
-    "src/page-picker.mjs"
+    "src/page-picker.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "筛选生成的标题…": [
     "src/app.mjs"
@@ -3049,7 +3022,8 @@
   ],
   "页码超出范围": [
     "src/generation.mjs",
-    "src/page-diff.mjs"
+    "src/page-diff.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "第 1 层": [
     "src/generation.mjs"
@@ -6466,7 +6440,8 @@
     "src/index.html"
   ],
   "无动作": [
-    "src/index.html"
+    "src/index.html",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "例如：CONFIDENTIAL-\\d+": [
     "src/standards-controls.mjs"
@@ -7594,7 +7569,8 @@
     "src/bookmark-panel.mjs"
   ],
   "{0} 项仅保留标题": [
-    "src/bookmark-panel.mjs"
+    "src/bookmark-panel.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "放大预览": [
     "src/bookmark-panel.mjs"
@@ -7853,5 +7829,152 @@
   ],
   "关联文件中找不到该跳转目标": [
     "src/reading-links.mjs"
+  ],
+  "交换层级、样式和落点。命名目标导出为直接跳转。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "在电子表格中批量编辑层级、标题、页码、颜色和坐标。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "保留层级、样式、命名目标和视图参数。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "用缩进表示层级，以制表符分隔标题和页码。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "将目录与同名 PDF 放在一起，可在浏览器中跳转。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导入 {0}": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导出 {0}": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导入…": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导出…": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导出范围": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "导入前可以核对层级、调整页码和选择插入位置。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "保留原 PDF、修改记录和 OCR 校对，便于继续编辑。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "书签文件处理超时，请尝试分支导出": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "书签文件过大，请分支导出": [
+    "src/bookmark-csv.mjs",
+    "src/bookmark-exchange-ui.mjs",
+    "src/bookmark-exchange-worker.mjs",
+    "main.cjs"
+  ],
+  "无法读取书签文件": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "文件中没有可导入的书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "正在处理书签…": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已导出 {0} 个书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已导入 {0} 个书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "书签导入预览": [
+    "src/app.mjs",
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "插入到开头": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "只看需要核对的书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "返回": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "未复制动作": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已改为直接跳转": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "无标题": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "跳转模式": [
+    "src/app.mjs",
+    "src/bookmark-exchange-ui.mjs",
+    "src/model.mjs"
+  ],
+  "书签导入 / 导出（PDF-XChange、CSV、JSON、TXT、HTML）": [
+    "src/command-palette.mjs"
+  ],
+  "已从书签交换信息恢复本地跳转，保存时将写入对应页面引用。": [
+    "src/pdf-core.mjs"
+  ],
+  "CSV 单元格过长或列数过多": [
+    "src/bookmark-csv.mjs"
+  ],
+  "CSV 引号位置无效": [
+    "src/bookmark-csv.mjs"
+  ],
+  "CSV 引号未闭合": [
+    "src/bookmark-csv.mjs"
+  ],
+  "CSV 记录无效 ({0})": [
+    "src/bookmark-csv.mjs"
+  ],
+  "CSV 需要标题和页码两列，列名不能重复": [
+    "src/bookmark-csv.mjs"
+  ],
+  "不支持的文件类型": [
+    "src/bookmark-exchange-worker.mjs"
+  ],
+  "请将文本保存为 UTF-8 或带字节序标记的 UTF-16": [
+    "src/bookmark-exchange-worker.mjs"
+  ],
+  "无法读取 PDF-XChange 书签文件，请检查文件格式或重新导出": [
+    "src/bookmark-xchange.mjs"
+  ],
+  "页码偏移": [
+    "src/app.mjs",
+    "src/bookmark-exchange-ui.mjs",
+    "src/bookmark-transfer.mjs",
+    "src/model.mjs"
+  ],
+  "1 个书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已导入 1 个书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "已导出 1 个书签": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "仅保留标题的书签有 {0} 项，包含外部、连续或无法解析的动作。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "无法识别的行数为 {0}": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "仅保留标题 {0} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "重名目标转为直接跳转 {0} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "将替换全部现有书签，可撤销": [
+    "src/bookmark-exchange-ui.mjs"
   ]
 }

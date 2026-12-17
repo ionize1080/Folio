@@ -98,13 +98,17 @@ const path=require("node:path"),fs=require("node:fs");
       await surface.update();
       await Promise.all([...surface.entries.values()].map(e=>e.promise));
     });
-    await item.waitFor();
-    await item.evaluate(el=>el.scrollIntoView({block:"nearest"}));
-    const box=await item.evaluate(el=>el.getBoundingClientRect().toJSON());
-    assert.ok(box.width>0&&box.height>0);
+    // Opening a document tab may replace a provisional page during layout.
+    // Wait for the live link to settle and check hit testing on the text layer.
+    await item.scrollIntoViewIfNeeded();
+    const box=await item.boundingBox();
+    assert.ok(box?.width>0&&box.height>0);
+    const x=box.x+box.width*.4,y=box.y+box.height/2;
+    await index.mouse.move(x,y);
+    await index.locator(".pdf-navigation a:nth-child(4).hit").waitFor();
     const opened=app.context().waitForEvent("page",{predicate:p=>p!==page&&p!==index});
     opened.catch(()=>{});
-    await index.mouse.click(box.x+box.width*.4,box.y+box.height/2);
+    await index.mouse.click(x,y);
     const volume=await opened;
     await volume.waitForURL("folio://app/index.html");
     await volume.locator("#page-shell").waitFor();

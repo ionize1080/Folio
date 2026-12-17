@@ -1,14 +1,7 @@
-import { clone, depths, descendants, makeNode, MODES } from "./model.mjs";
+import { clone, depths, descendants, makeNode, localTarget } from "./model.mjs";
 import { readingContent } from "./reading-content.mjs";
 
-export function localTarget(t,count=Infinity) {
-  return t && !t.external && (!t.actionType || t.actionType==="GoTo") &&
-    Number.isSafeInteger(t.page) && t.page>0 && t.page<=count &&
-    typeof t.mode==="string" && Object.hasOwn(MODES,t.mode) && Array.isArray(t.args) && t.args.length===MODES[t.mode]
-    && t.args.every(v=>v===null || Number.isFinite(v))
-    && (t.mode!=="FitR" || (t.args.every(Number.isFinite) && t.args[2]>t.args[0] && t.args[3]>t.args[1]))
-    && (t.mode!=="XYZ" || t.args[2]===null || t.args[2]>=0);
-}
+export { localTarget };
 
 export function scopedBookmarks(nodes,scope,selected,level=0) {
   const chosen = scope==="branch" ? descendants(nodes,selected) : scope==="selected" ? selected : null;

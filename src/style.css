@@ -1013,6 +1013,9 @@ body[data-right="hidden"] .inspector {
 .view-check input {
   margin: 0;
 }
+/* Reserve the vertical track before measuring fit-to-width. Otherwise the
+   first tall page forces a horizontal scrollbar and a second render. */
+body.has-document #canvas-host { scrollbar-gutter: stable; }
 #canvas-host {
   padding: 0;
   overflow-anchor: none;

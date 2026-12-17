@@ -269,6 +269,6 @@ export function insertGenerated(existing, generated, where, selectedId) {
   }
   for (const n of chunk)
     if (n.parent === null) n.parent = where === "child" ? ref.id : ref.parent;
-  nodes.splice(at, 0, ...chunk);
-  return validate(nodes);
+  // A long outline can exceed the JavaScript argument limit for splice().
+  return validate(nodes.slice(0, at).concat(chunk, nodes.slice(at)));
 }
