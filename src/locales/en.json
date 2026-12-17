@@ -4302,5 +4302,9 @@
   "第 {0} 行有 {1} 个字形，当前有 {2} 个非空白字符。": "Line {0} has {1} source glyphs and {2} non-space characters in the draft.",
   "定位第 {0} 行": "Go to line {0}",
   "定位第 {0} 行第 {1} 字": "Go to line {0}, character {1}",
-  "对照第 {0} 行第 {1} 字": "Compare line {0}, character {1}"
+  "对照第 {0} 行第 {1} 字": "Compare line {0}, character {1}",
+  "编辑框线宽": "Edit frame width",
+  "仅调整屏幕上的边框，缩放文档时线宽不变。": "The border stays the same width on screen at every document zoom level.",
+  "细线 1 px": "Thin 1 px",
+  "加粗 2 px": "Bold 2 px"
 }

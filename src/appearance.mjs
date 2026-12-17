@@ -33,7 +33,31 @@ export function colors(name, custom, dark) {
   const accent=readable(chosen,dark?"#33383F":"#F2F3F5",dark?255:0,5);
   return {accent,ink:contrast(accent,"#FFFFFF")>=4.5?"#FFFFFF":"#101318",canvas:dark?p.night:p.paper};
 }
+// Chromium converts CSS borders to integral device pixels. Recompute only
+// when the window moves between displays or the UI scale changes.
+let displayScale;
+function monitorFrameScale(){
+  const ratio=window.devicePixelRatio||1;
+  if(displayScale===ratio)return;
+  displayScale=ratio;
+  const root=document.documentElement;
+  root.style.setProperty("--screen-hairline",1/ratio+"px");
+  root.style.setProperty("--screen-double",2/ratio+"px");
+  matchMedia("(resolution: "+ratio+"dppx)").addEventListener("change",monitorFrameScale,{once:true});
+}
+
+export function frameWeightControls(){
+  return '<div class="pref-row"><div class="pref-label"><b id="frame-weight-label">编辑框线宽</b>'+
+    '<small>仅调整屏幕上的边框，缩放文档时线宽不变。</small></div>'+
+    '<div class="pref-control frame-weights" role="radiogroup" aria-labelledby="frame-weight-label">'+
+    '<label><input type="radio" name="editFramePixels" value="1"><i aria-hidden="true"></i>细线 1 px</label>'+
+    '<label><input type="radio" name="editFramePixels" value="2"><i aria-hidden="true"></i>加粗 2 px</label>'+
+    '</div></div>';
+}
+
 export function applyAppearance(settings) {
+  monitorFrameScale();
+  document.documentElement.dataset.frameWeight=settings.editFramePixels===2?"2":"1";
   document.documentElement.style.setProperty("--corner-radius", (settings.cornerRadius ?? 8) + "px");
   const dark=settings.theme==="dark" || (settings.theme==="system" && matchMedia("(prefers-color-scheme: dark)").matches);
   const {accent,ink,canvas}=colors(settings.palette,settings.customAccent,dark);

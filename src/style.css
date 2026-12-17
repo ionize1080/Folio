@@ -16,6 +16,7 @@
      Keep document controls independent of PDF zoom and toolbar theme. */
   --edit-rule: .5px;
   --edit-blue: #1266d6;
+  --frame-stroke: var(--screen-hairline, var(--edit-rule));
   --shadow: 0 14px 50px #1e30531a;
   --row: 34px;
   color-scheme: light;
@@ -1869,7 +1870,7 @@ body[data-right="narrow"] .inspector > .panel-rail {
   position: absolute;
   pointer-events: auto;
   background: transparent;
-  border: var(--edit-rule) solid transparent;
+  border: var(--frame-stroke) solid transparent;
   border-radius: 0;
   transition: none;
   padding: 0;
@@ -1894,6 +1895,7 @@ body[data-right="narrow"] .inspector > .panel-rail {
   pointer-events: none;
   overflow: visible;
 }
+:root[data-frame-weight="2"] { --frame-stroke: var(--screen-double, 1px); }
 .page-edit-frame {
   position: absolute;
   pointer-events: none;
@@ -1902,7 +1904,7 @@ body[data-right="narrow"] .inspector > .panel-rail {
   content: "";
   position: absolute;
   inset: -2px;
-  border: var(--edit-rule) solid var(--edit-blue);
+  border: var(--frame-stroke) solid var(--edit-blue);
 }
 .page-edit-frame.in-cell::before {
   inset: 0;
@@ -4437,7 +4439,7 @@ body.dark .page-tile.selected {
 .image-page-hit {
   position: absolute;
   pointer-events: auto;
-  border: var(--edit-rule) dashed #648cec;
+  border: var(--frame-stroke) dashed #648cec;
   border-radius: 0;
   background: transparent;
   padding: 0;
@@ -4446,7 +4448,7 @@ body.dark .page-tile.selected {
 .image-page-hit:enabled:hover,
 .image-page-hit:enabled:active,
 .image-page-hit.selected {
-  border: var(--edit-rule) solid var(--edit-blue);
+  border: var(--frame-stroke) solid var(--edit-blue);
   /* These buttons are hit regions, not opaque controls. The global toolbar
      hover rule otherwise paints a solid rectangle over the actual image. */
   background: transparent;
@@ -4636,11 +4638,11 @@ body.object-select-mode .inspector {
 }
 .selection-object {
   position: absolute;
-  border: var(--edit-rule) dashed #7598d2;
+  border: var(--frame-stroke) dashed #7598d2;
   pointer-events: none;
 }
 .selection-object.selected {
-  border: var(--edit-rule) solid var(--edit-blue);
+  border: var(--frame-stroke) solid var(--edit-blue);
   background: #468aff0d;
 }
 .selection-object.readonly {

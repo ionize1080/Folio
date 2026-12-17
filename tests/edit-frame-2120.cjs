@@ -12,9 +12,49 @@ async function check(scale) {
     const doc=await PDFDocument.create(), sheet=doc.addPage([400,460]);
     const font=await doc.embedFont(StandardFonts.Helvetica);
     const file=path.join(out,"proof.pdf");
+    // Use the PDF advance, not the rightmost ink bound. Helvetica has
+    // 4,503 units for these ten glyphs, including the final side bearing.
+    const endX=81.35+font.widthOfTextAtSize("Station 07",18.5);
+    assert.ok(Math.abs(endX-164.6555)<.0001);
     sheet.drawText("Station 07",{font,x:81.35,y:348.4,size:18.5,color:rgb(.07,.17,.27)});
     sheet.drawText("First reading",{font,x:81.35,y:252,size:14});
     fs.writeFileSync(file,await doc.save());
+    if(scale===2) {
+      const settings=page.locator('[data-action=settings]').first();
+      const radio=value=>page.locator('.frame-weights label').filter({has:page.locator('input[value="'+value+'"]')});
+      const current=()=>page.evaluate(()=>Number(document.documentElement.dataset.frameWeight));
+      const show=async()=>{
+        await settings.click();
+        await radio(1).waitFor();
+        await frames();
+      };
+      assert.equal(await current(),1);
+      await show();
+      await radio(2).click();
+      await frames();
+      assert.equal(await current(),2);
+      await page.screenshot({path:path.join(out,"weight-preview.png"),scale:"device"});
+      await page.keyboard.press("Escape");
+      await page.locator("#modal").waitFor({state:"hidden"});
+      assert.equal(await current(),1);
+      await show();
+      await radio(1).locator("input").focus();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await current(),2);
+      await page.locator("#modal-footer .primary").click();
+      await page.locator("#modal").waitFor({state:"hidden"});
+      await page.reload();
+      await settings.waitFor();
+      await frames();
+      assert.equal(await current(),2);
+      await show();
+      assert.ok(await radio(2).locator("input").isChecked());
+      await radio(1).click();
+      await page.locator("#modal-footer .primary").click();
+      await page.locator("#modal").waitFor({state:"hidden"});
+      assert.equal(await current(),1);
+      console.log("PASS live stroke preview, cancel, keyboard, persisted setting and restore");
+    }
     await openPDF(file);
     await page.locator("#zoom").selectOption("1");
     await frames();
@@ -34,7 +74,12 @@ async function check(scale) {
       await page.waitForFunction(()=>{
         const layer=document.querySelector(".page-edit-layer");
         const base=layer?.querySelector(".page-edit-background");
-        return base && Math.abs(base.width-layer.getBoundingClientRect().width*devicePixelRatio)<1.1;
+        if(!base)return false;
+        // The raster has its own six-megapixel memory ceiling. Frame and
+        // caret remain on the full-resolution compositor at every scale.
+        const z=layer.getBoundingClientRect().width/400;
+        const raster=Math.min(z*Math.min(3,devicePixelRatio),Math.sqrt(6_000_000/(400*460)));
+        return Math.abs(base.width-400*raster)<1.1 && Math.abs(base.height-460*raster)<1.1;
       });
       const state=await frame.evaluate(el=>{
         const layer=el.parentElement;
@@ -46,50 +91,63 @@ async function check(scale) {
           inputX:parseFloat(field.style.left)/z,inputY:parseFloat(field.style.top)/z};
       });
       assert.equal(state.offset,10);
+      assert.ok(Math.abs(state.inputX-endX)<.005,JSON.stringify(state));
       const tolerance=.54/(state.z*state.dpr)+.035;
-      for (const [key,value] of [["x",164.585],["y",95.875],["h",18.5]]) {
+      for (const [key,value] of [["x",endX],["y",95.875],["h",18.5]]) {
         assert.ok(Math.abs(state[key]-value)<=tolerance,JSON.stringify(state));
       }
       assert.ok(Math.abs(state.x-state.inputX)<=tolerance && Math.abs(state.y-state.inputY)<=tolerance,
         JSON.stringify(state));
     }
-    for (const zoom of ["1","0.75","1.25","2"]) {
-      await page.locator("#zoom").selectOption(zoom);
-      await frame.scrollIntoViewIfNeeded();
+    for(const weight of [2,1]){
+      // A second Folio window can change a preference during an edit.
+      const original=await frame.boundingBox();
+      await page.evaluate(editFramePixels=>{
+        const key="folio-settings";
+        const newValue=JSON.stringify({...JSON.parse(localStorage.getItem(key)||"{}"),editFramePixels});
+        localStorage.setItem(key,newValue);
+        dispatchEvent(new StorageEvent("storage",{key,newValue}));
+      },weight);
       await frames();
-      await page.waitForTimeout(260);
-      await frames();
-      await checkCaret();
-      const geom=await frame.evaluate(el=>{
-        const {x,y,width:w,height:h}=el.getBoundingClientRect(),css=getComputedStyle(el,"::before");
-        return {x,y,w,h,dpr:devicePixelRatio,offset:parseFloat(css.left),rule:parseFloat(css.borderTopWidth),
-          viewport:innerWidth,shadow:getComputedStyle(el).boxShadow,outline:getComputedStyle(el).outlineStyle};
-      });
-      assert.equal(geom.shadow,"none");
-      assert.equal(geom.outline,"none");
-      assert.ok(Math.abs(geom.dpr-scale)<.02,JSON.stringify(geom));
-      assert.ok(Math.abs(geom.rule*geom.dpr-1)<.04,JSON.stringify(geom));
-      const shot=path.join(out,"zoom-"+zoom+".png");
-      // capturePage rounds odd DIP widths at 175% and resamples the native
-      // pixels. Ask the renderer for its original compositor surface instead.
-      await page.screenshot({path:shot,scale:"device"});
-      const scans=await app.evaluate(({nativeImage},{shot,g})=>{
-        const im=nativeImage.createFromPath(shot),{width}=im.getSize(),data=im.toBitmap();
-        const f=width/g.viewport, left=g.x+g.offset, top=g.y+g.offset,
-          right=g.x+g.w-g.offset, bottom=g.y+g.h-g.offset;
-        const scan=(x,y,dx,dy)=>Array.from({length:9},(_,i)=>{
-          const p=4*((Math.round(y*f)+dy*(i-4))*width+Math.round(x*f)+dx*(i-4));
-          return [data[p+2],data[p+1],data[p]];
+      assert.deepEqual(await frame.boundingBox(),original);
+      for (const zoom of ["1","0.75","1.25","2"]) {
+        await page.locator("#zoom").selectOption(zoom);
+        await frame.scrollIntoViewIfNeeded();
+        await frames();
+        await page.waitForTimeout(260);
+        await frames();
+        await checkCaret();
+        const geom=await frame.evaluate(el=>{
+          const {x,y,width:w,height:h}=el.getBoundingClientRect(),css=getComputedStyle(el,"::before");
+          return {x,y,w,h,dpr:devicePixelRatio,offset:parseFloat(css.left),rule:parseFloat(css.borderTopWidth),
+            viewport:innerWidth,shadow:getComputedStyle(el).boxShadow,outline:getComputedStyle(el).outlineStyle};
         });
-        return [scan(g.x+.74*g.w,top,0,1),scan(g.x+.74*g.w,bottom,0,1),
-          scan(left,g.y+.79*g.h,1,0),scan(right,g.y+.79*g.h,1,0)];
-      },{shot,g:geom});
-      const ink=scans.map(row=>row.filter(([r,g,b])=>b-r>8 && b-g>5));
-      for (const line of ink) {
-        assert.equal(line.length,1,JSON.stringify({geom,zoom,scans}));
-        assert.ok(line[0][2]-line[0][0]>140,JSON.stringify(line));
+        assert.equal(geom.shadow,"none");
+        assert.equal(geom.outline,"none");
+        assert.ok(Math.abs(geom.dpr-scale)<.02,JSON.stringify(geom));
+        assert.ok(Math.abs(geom.rule*geom.dpr-weight)<.04,JSON.stringify(geom));
+        const shot=path.join(out,(weight===2?"bold-":"")+"zoom-"+zoom+".png");
+        // capturePage rounds odd DIP widths at 175% and resamples the native
+        // pixels. Ask the renderer for its original compositor surface instead.
+        await page.screenshot({path:shot,scale:"device"});
+        const scans=await app.evaluate(({nativeImage},{shot,g})=>{
+          const im=nativeImage.createFromPath(shot),{width}=im.getSize(),data=im.toBitmap();
+          const f=width/g.viewport, left=g.x+g.offset, top=g.y+g.offset,
+            right=g.x+g.w-g.offset, bottom=g.y+g.h-g.offset;
+          const scan=(x,y,dx,dy)=>Array.from({length:9},(_,i)=>{
+            const p=4*((Math.round(y*f)+dy*(i-4))*width+Math.round(x*f)+dx*(i-4));
+            return [data[p+2],data[p+1],data[p]];
+          });
+          return [scan(g.x+.74*g.w,top,0,1),scan(g.x+.74*g.w,bottom,0,1),
+            scan(left,g.y+.79*g.h,1,0),scan(right,g.y+.79*g.h,1,0)];
+        },{shot,g:geom});
+        const ink=scans.map(row=>row.filter(([r,g,b])=>b-r>8 && b-g>5));
+        for (const line of ink) {
+          assert.equal(line.length,weight,JSON.stringify({geom,zoom,weight,scans}));
+          assert.ok(line.every(p=>p[2]-p[0]>140),JSON.stringify(line));
+        }
+        console.log("PASS scale",scale,"zoom",zoom,"pixels",weight,"four crisp edges",ink[0][0].join(","));
       }
-      console.log("PASS scale",scale,"zoom",zoom,"four crisp edges",ink[0][0].join(","));
     }
     if (scale===1) {
       const read=()=>frame.boundingBox();

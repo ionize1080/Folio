@@ -42,6 +42,7 @@ export function readSettings(defaults, text) {
     saveMode: ["auto", "compact"],
     bookmarkZoom: ["inherit", "current", "actual", "Fit", "FitH", "FitV"],
     bookmarkSize: [11,12,14,16],
+    editFramePixels: [1,2],
   };
   const ranges = {
     cornerRadius: [0, 16],

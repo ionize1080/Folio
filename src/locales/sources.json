@@ -8682,5 +8682,17 @@
   ],
   "对照第 {0} 行第 {1} 字": [
     "src/paragraph-ocr.mjs"
+  ],
+  "编辑框线宽": [
+    "src/appearance.mjs"
+  ],
+  "仅调整屏幕上的边框，缩放文档时线宽不变。": [
+    "src/appearance.mjs"
+  ],
+  "细线 1 px": [
+    "src/appearance.mjs"
+  ],
+  "加粗 2 px": [
+    "src/appearance.mjs"
   ]
 }
