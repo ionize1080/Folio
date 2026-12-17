@@ -93,6 +93,7 @@ for (const item of [
   "update-download.cjs",
   "printing.cjs",
   "bookmark-links.cjs",
+  "contents-bundle.cjs",
   "portable-update.py",
   "file-store.cjs",
   "source-store.cjs",

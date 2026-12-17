@@ -101,6 +101,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     for (const [key,name,keywords] of [
       ["tools","从标记生成","bookmark from highlights comments links 书签工具 高亮 批注 标题 检索词"],
       ["toc","创建目录页","contents bookmark table of contents"],
+      ["master","跨文件总目录","master table of contents bookmark portfolio 多文档"],
       ["targets","转换跳转目标","named destinations 命名目标"],
       ["number","分级编号","bookmark number"],
       ["links","标题转链接","bookmark links"],

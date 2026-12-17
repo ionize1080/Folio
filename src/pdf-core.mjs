@@ -18,10 +18,11 @@ import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOrigi
 import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearanceCommands,isHighlighter} from './annotation-style.mjs';
 import {commentIndex, replyParent} from "./annotation-review.mjs";
 import {byteKey, destinationNames, destinationArray, writeNamedDestinations} from "./named-destinations.mjs";
+import {decodePdfText,pdfStringBytes} from "./pdf-text-string.mjs";
 const N = (s) => PDFName.of(s),
   str = (o) =>
     o instanceof PDFString || o instanceof PDFHexString
-      ? o.decodeText()
+      ? decodePdfText(o)
       : o instanceof PDFName
         ? o.decodeText()
         : "";
@@ -31,7 +32,7 @@ function readableRaw(o) {
   if (o instanceof PDFString)
     return (
       "<" +
-      Array.from(o.asBytes(), (b) => b.toString(16).padStart(2, "0")).join("") +
+      Array.from(pdfStringBytes(o), (b) => b.toString(16).padStart(2, "0")).join("") +
       ">"
     );
   if (o instanceof PDFArray)
@@ -197,7 +198,8 @@ export class PdfEngine {
       }
       const legacy=a instanceof PDFName;
       if (!legacy && !(a instanceof PDFString || a instanceof PDFHexString)) break;
-      const name=str(a), key=legacy ? name : byteKey(a.asBytes());
+      const bytes=legacy?null:pdfStringBytes(a);
+      const name=legacy?str(a):decodePdfText(a,bytes,false), key=legacy ? name : byteKey(bytes);
       const token=(legacy?"N":"S")+key;
       if (seen.has(token)) return null;
       seen.add(token);
@@ -406,7 +408,12 @@ export class PdfEngine {
             ].includes(k.decodeText())
           )
             d.set(k, v);
-      d.set(N("Title"), PDFHexString.fromText(n.title));
+      // Retain the original encoding and inline language tags on style,
+      // order or destination edits. Replacement titles use UTF-16BE.
+      const title=src?.get(N("Title"));
+      const original=title && this.lookup(title);
+      d.set(N("Title"), (original instanceof PDFString || original instanceof PDFHexString) &&
+        str(original)===n.title ? title : PDFHexString.fromText(n.title));
       d.set(N("F"), PDFNumber.of((n.bold ? 2 : 0) + (n.italic ? 1 : 0)));
       d.set(
         N("C"),

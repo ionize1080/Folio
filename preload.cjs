@@ -104,6 +104,7 @@ contextBridge.exposeInMainWorld("desktop", {
   abortSaveStream: (id) => ipcRenderer.invoke("save-stream-abort", id),
   save: (data) => ipcRenderer.invoke("save", data),
   checkBookmarkLinks: items=>ipcRenderer.invoke('bookmark-links',items),
+  contentsBundle: payload=>ipcRenderer.invoke('contents-bundle',payload),
   setDirty: (value) => ipcRenderer.invoke("dirty", value),
   close: () => ipcRenderer.invoke("close"),
   // Returns an unsubscribe function like the other listeners. Previously this

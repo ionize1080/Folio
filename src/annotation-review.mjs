@@ -1,6 +1,7 @@
 import { PDFArray, PDFDict, PDFName, PDFNumber, PDFRef, PDFString, PDFHexString } from "./vendor/pdf-lib.js";
+import { decodePdfText } from "./pdf-text-string.mjs";
 const N = key => PDFName.of(key);
-const text = v => v instanceof PDFHexString || v instanceof PDFString ? v.decodeText() : "";
+const text = v => v instanceof PDFHexString || v instanceof PDFString ? decodePdfText(v) : "";
 const name = v => v instanceof PDFName ? v.decodeText() : "";
 const number = v => v instanceof PDFNumber ? v.asNumber() : NaN;
 const markup = new Set(["Text", "FreeText", "Line", "Square", "Circle", "Polygon",

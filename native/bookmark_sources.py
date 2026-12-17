@@ -76,7 +76,7 @@ def _resolve_destinations(pdf):
     names=pdf.Root.get("/Names")
     pairs=[]
     if isinstance(names,p.Dictionary):
-        _walk_name_tree(names.get("/Dests"),pairs,set())
+        _walk_name_tree(names.get("/Dests"),pairs,set(),byte_keys=True)
     modern=dict(pairs)
 
     def target(obj):
@@ -87,7 +87,7 @@ def _resolve_destinations(pdf):
             if not isinstance(obj,(p.String,p.Name)):
                 break
             named=isinstance(obj,p.Name)
-            name=str(obj)[1:] if named else str(obj)
+            name=str(obj)[1:] if named else bytes(obj)
             if name in seen:
                 return
             seen.add(name)

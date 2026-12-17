@@ -1,6 +1,7 @@
 import {
   PDFName, PDFDict, PDFArray, PDFNumber, PDFString, PDFHexString, PDFNull,
 } from "./vendor/pdf-lib.js";
+import {decodePdfText,pdfStringBytes} from "./pdf-text-string.mjs";
 
 const N = PDFName.of;
 const stringKey = value => value instanceof PDFHexString || value instanceof PDFString;
@@ -54,7 +55,7 @@ export function destinationNames(engine) {
           malformed = true;
           continue;
         }
-        const name = key.decodeText(), bytes=key.asBytes();
+        const bytes=pdfStringBytes(key), name=decodePdfText(key,bytes,false);
         byBytes.set(byteKey(bytes),value);
         modern.set(name,value);
         entries.push({raw, name, value, bytes});

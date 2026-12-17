@@ -480,6 +480,26 @@ else app.whenReady().then(async () => {
   });
   ipc("save", (data) => {const owner=sender();return fileStore.saveFromEditor(data,progress=>{if(!owner.isDestroyed())owner.send('save-progress',progress);});});
   ipc('bookmark-links',items=>require('./bookmark-links.cjs').checkLinks(items,(url,options)=>require('electron').net.fetch(url,options)));
+  const bundles=new WeakMap();
+  ipc("contents-bundle",data=>{
+    const owner=sender(),lifetime=sources.get(owner);
+    if(!lifetime)throw Error("文件选择已失效，请重新添加 PDF");
+    if(!bundles.has(lifetime)){
+      const {ContentsBundle}=require("./contents-bundle.cjs");
+      const worker=editorWorker("native");
+      bundles.set(lifetime,new ContentsBundle({
+        active:()=>!owner.isDestroyed() && sources.get(owner)===lifetime,
+        store:fileStore,
+        request:payload=>fontWarmup.foregroundTask(()=>worker.request(payload)),
+        pick:async()=>{
+          const choice=await dialog.showOpenDialog(win,{properties:["openFile","multiSelections"],
+            filters:[{name:"PDF",extensions:["pdf"]}]});
+          return choice.canceled?[]:choice.filePaths;
+        }
+      }));
+    }
+    return bundles.get(lifetime).run(data);
+  });
   ipc("save-prepare", (data) => fileStore.prepare(data));
   ipc("edit-text-field", command => {
     const target = sender();

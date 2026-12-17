@@ -82,11 +82,15 @@ def _destination(pages, entry):
     return A([pages[entry["page"]-1],N("/"+entry["mode"]),*entry["args"]])
 
 
-def _add_link(pdf,page,rect,dest,title,visible=False):
+def _add_link(pdf,page,rect,dest,title,visible=False,*,action=None):
     if not isinstance(page.get("/Annots"),p.Array):
         page.Annots=A()
-    link=D(Type=N.Annot,Subtype=N.Link,Rect=A(rect),Dest=dest,Border=[0,0,0],H=N.I,
+    link=D(Type=N.Annot,Subtype=N.Link,Rect=A(rect),Border=[0,0,0],H=N.I,
            Contents=p.String(title),P=page,F=4)
+    if action is None:
+        link.Dest=dest
+    else:
+        link.A=action
     if visible:
         link.BS=D(Type=N.Border,S=N.U,W=0.7)
         link.C=[0.1,0.34,0.7]
@@ -114,9 +118,31 @@ def _prepend_outline(pdf, title, page):
     return new
 
 
+def render_contents(layout,plan,items,opts,removed=0):
+    from contents_bidi import finish_maps
+    count=len(plan[0])
+    which=opts.get("previewPage",1)
+    which=max(1,min(which if type(which) is int else 1,count))
+    summary=dict(count=count,replaced=removed,items=items,untargeted=layout.untargeted,
+                 shortened=layout.short_labels,width=layout.width,height=layout.height)
+    links=[]
+    with fitz.open() as result:
+        if opts.get("preview",False):
+            page,_=layout.paint(result,plan,which-1)
+            z=min(2,1760/max(layout.width,layout.height))
+            png=page.get_pixmap(matrix=fitz.Matrix(z,z),alpha=False).tobytes("png")
+            return dict(preview=base64.b64encode(png).decode(),page=which,
+                        missing=len(layout.missing),**summary),None,None
+        for i in range(count):
+            _,targets=layout.paint(result,plan,i)
+            links.append(targets)
+        finish_maps(result,layout.bidi)
+        result.subset_fonts()
+        data=result.tobytes(deflate=True,garbage=4)
+    return dict(missing=len(layout.missing),**summary),links,data
+
 def contents(pdf,entries,opts,password,output=None):
     from contents_layout import Contents
-    from contents_bidi import finish_maps
     from contents_refresh import locate, check_shrink, insert_pages, stamp, refresh_outline
     previous=locate(pdf,opts["updateGroup"]) if "updateGroup" in opts else None
     removed=previous["count"] if previous else 0
@@ -147,24 +173,9 @@ def contents(pdf,entries,opts,password,output=None):
             raise ValueError("无法稳定计算目录页码，请改用逻辑页码")
     count=len(plan[0])
     check_shrink(pdf,previous,count)
-    which=opts.get("previewPage",1)
-    which=max(1,min(which if type(which) is int else 1,count))
-    summary=dict(count=count,replaced=removed,items=len(entries),untargeted=layout.untargeted,
-                 shortened=layout.short_labels,width=layout.width,height=layout.height)
-    links=[]
-    with fitz.open() as result:
-        if opts.get("preview",False):
-            page,_=layout.paint(result,plan,which-1)
-            z=min(2,1760/max(layout.width,layout.height))
-            png=page.get_pixmap(matrix=fitz.Matrix(z,z),alpha=False).tobytes("png")
-            return dict(preview=base64.b64encode(png).decode(),page=which,
-                        missing=len(layout.missing),**summary)
-        for i in range(count):
-            _,targets=layout.paint(result,plan,i)
-            links.append(targets)
-        finish_maps(result,layout.bidi)
-        result.subset_fonts()
-        data=result.tobytes(deflate=True,garbage=4)
+    summary,links,data=render_contents(layout,plan,len(entries),opts,removed)
+    if data is None:
+        return summary
     existing=[pg.obj for pg in pdf.pages]
     if (layout.label_mode in ("logical","named") or "/PageLabels" in pdf.Root
             or any(k in opts for k in ("labelPrefix","numberStyle","numberStart"))):
@@ -181,7 +192,7 @@ def contents(pdf,entries,opts,password,output=None):
     if opts.get("includeBookmark",True) and not refresh_outline(pdf,previous,layout.title):
         mark=_prepend_outline(pdf,layout.title,pdf.pages[start-1].obj)
         mark.FolioTOC=p.String(group)
-    return _save_pikepdf(pdf,password=password,output=output,missing=len(layout.missing),**summary)
+    return _save_pikepdf(pdf,password=password,output=output,min_version="1.6",**summary)
 
 
 def _normalize(ch, strict):

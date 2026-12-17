@@ -1,4 +1,5 @@
 import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
+import { fileSelection } from "./contents-bundle.mjs";
 import { icon } from "./icons.mjs";
 import { t } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
@@ -88,9 +89,12 @@ export function bookmarkPanel(ctx,initial="collect") {
   const current=id=>!closed && rev===id;
   const status=s=>{message.textContent=s;message.title=s;};
   const note=s=>{q(".bp-note").hidden=!s;q(".bp-note").textContent=s;};
+  const bundle=fileSelection({context:S,yes,value,fieldsBox,status,write:()=>toast("已保存总目录")});
+  const master=()=>tool==="toc" && value("position")==="bundle";
   const close=()=>{
     if(writing)return;
     closed=true;rev++;clearTimeout(debounce);
+    bundle.close();
     snapshot?.then(bytes=>{if(bytes!==S.bytes)void releaseSource(bytes);},()=>{});
     dialog.close();dialog.remove();previous?.focus({preventScroll:true});
   };
@@ -116,6 +120,12 @@ export function bookmarkPanel(ctx,initial="collect") {
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
     contents?.visibility();
+    if(contents){
+      const on=master();
+      bundle.sync(on);
+      apply.textContent=t(on?"保存总目录…":"另存副本…");
+      q(".hint").textContent=t(on?"生成独立 PDF，点击条目可打开源文件。选中的文件不会被修改。":tools.find(row=>row[0]==="toc")[3]);
+    }
     const src=value("source"), marks=src==="comments"||src==="highlights";
     show("markup",src==="highlights");show("group",marks);show("replies",src==="comments");
     show("terms",src==="text");show("every",src==="text");
@@ -165,16 +175,20 @@ export function bookmarkPanel(ctx,initial="collect") {
     if(max && min>max)throw Error("起始层级不能大于结束层级");
     const entries=[];
     let skipped=0;
-    for (const n of scope()) {
+    const selected=new Set(scope().map(n=>n.id));
+    const parents=[];
+    for (const n of startNodes) {
       const level=d.get(n.id)+1;
-      if (level<min || (max && level>max)) continue;
-      const title=n.title,head={title,level,color:n.color,bold:n.bold,italic:n.italic};
+      while(parents.length && parents.at(-1)>=level)parents.pop();
+      if (!selected.has(n.id) || level<min || (max && level>max)) continue;
+      const title=n.title,head={title,level:parents.length+min,color:n.color,bold:n.bold,italic:n.italic};
       if (!title?.trim()) {skipped++;continue;}
       if (localTarget(n.target,total)) {
         const {page,mode,args,named}=n.target;
         entries.push({...head,page,mode,args,named});
       } else if (value("invalid")==="heading") entries.push({...head,headingOnly:true});
-      else skipped++;
+      else {skipped++;continue;}
+      parents.push(level);
     }
     return {entries,skipped};
   }
@@ -331,21 +345,27 @@ export function bookmarkPanel(ctx,initial="collect") {
         return;
       }
       if(tool==="toc" || tool==="links") {
-        const {entries,skipped}=selectedEntries();
-        if(!entries.length){status("当前范围没有可用的本地跳转书签");return;}
+        const multi=master();
+        const {entries,skipped}=multi?{entries:[],skipped:0}:selectedEntries();
+        if(!multi&&!entries.length){status("当前范围没有可用的本地跳转书签");return;}
         if(tool==="toc") {
           const options={...contents.read(),entries};
-          const result=await native({...options,preview:true,previewPage:page});
+          const result=multi?await bundle.preview(options,page):await native({...options,preview:true,previewPage:page});
           if(!current(id))return;
           previewSheet(result);
           const warnings=[];
+          if(multi){
+            bundle.describe(result);
+            if(result.firstOnly)warnings.push(t("{0} 份文件没有匹配的书签，已链接到首页",[result.firstOnly]));
+            if(result.skipped)warnings.push(t("已跳过 {0} 项",[result.skipped]));
+          }
           if (result.replaced)warnings.push(t("将更新原有的 {0} 页目录",[result.replaced]));
           if (result.missing)warnings.push(t("有 {0} 种字符缺少字形，请检查目录预览。",[result.missing]));
           if (skipped)warnings.push(t("已跳过 {0} 项",[skipped]));
           if (result.untargeted)warnings.push(t("{0} 项仅保留标题",[result.untargeted]));
           if (result.shortened)warnings.push(t("{0} 个过长标签已改用页序",[result.shortened]));
           note(warnings.join(" · "));
-          ready(result.items,()=>saveCopy(options,"contents"));
+          ready(result.items,multi?()=>bundle.save(result.previewId):()=>saveCopy(options,"contents"));
           status(t("目录共 {0} 页，包含 {1} 项",[result.count,result.items]));
         } else {
           const options={operation:"links",entries,pages:pages(),case:yes("case"),whole:yes("whole"),
@@ -393,7 +413,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===key)||tools[0];
+    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key))||tools[0];
     tool=entry[0];
     contents=null;livePreview=false;zoomed=false;
     dialog.classList.toggle("bp-toc",tool==="toc");
@@ -402,6 +422,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     fieldsBox.innerHTML=fields(tool,total,chosen.size>0);
     const defaults=history.get(tool)||(tool==="reading"?settings:{
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
+      fileHeadings:true,masterOutline:true,newWindow:true,
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
@@ -411,7 +432,11 @@ export function bookmarkPanel(ctx,initial="collect") {
       else el.value=v;
     }
     if (tool==="toc") {
-      let depth=1;
+      if(key==="master"&&window.desktop?.contentsBundle){
+        field("position").value="bundle";field("title").value=t("跨文件总目录");
+      }
+      bundle.bind();
+      let depth=master()?6:1;
       for (const v of depths(startNodes).values())depth=Math.max(depth,v+1);
       contents=contentsEditor({fieldsBox,field,value,yes,
         show:(key,on)=>field(key).parentElement.hidden=!on,depth,
@@ -432,6 +457,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   }
   fieldsBox.oninput=event=>{
     if(writing)return;
+    if(contents&&event.target.dataset.field==="position")livePreview=false;
     contents?.change(event.target.dataset.field);
     if (contents && ["stylePart","units"].includes(event.target.dataset.field)) return;
     if(needsPreview()) {

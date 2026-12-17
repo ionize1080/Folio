@@ -245,7 +245,7 @@ def _walk_number_tree(node, out, seen, depth=0):
             _walk_number_tree(kid, out, seen, depth + 1)
 
 
-def _walk_name_tree(node, out, seen, depth=0):
+def _walk_name_tree(node, out, seen, depth=0, *, byte_keys=False):
     if depth > 64 or not isinstance(node, pikepdf.Dictionary):
         return
     ident = node.objgen
@@ -257,13 +257,16 @@ def _walk_name_tree(node, out, seen, depth=0):
     if isinstance(names, pikepdf.Array):
         for i in range(0, len(names) - 1, 2):
             try:
-                out.append((str(names[i]), names[i + 1]))
+                key=names[i]
+                if byte_keys and not isinstance(key,pikepdf.String):
+                    continue
+                out.append((bytes(key) if byte_keys else str(key), names[i + 1]))
             except Exception:
                 continue
     kids = node.get("/Kids")
     if isinstance(kids, pikepdf.Array):
         for kid in kids:
-            _walk_name_tree(kid, out, seen, depth + 1)
+            _walk_name_tree(kid, out, seen, depth + 1, byte_keys=byte_keys)
 
 
 def _read_page_label_ranges(pdf):

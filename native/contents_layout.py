@@ -231,7 +231,8 @@ class Contents:
             page=row["page"]
             if not page:
                 self.untargeted+=1
-            label="" if not page or self.label_mode=="none" else labels[page-1]
+            label="" if not page or self.label_mode=="none" else (
+                row["remoteLabel"] if labels is None else labels[page-1])
             if self.label_mode=="named" and page:
                 label=row.get("named") or label
             label=logical(label)

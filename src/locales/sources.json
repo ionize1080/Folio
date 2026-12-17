@@ -7751,5 +7751,98 @@
   ],
   "模板列表已更新，请重新选择": [
     "src/contents-templates.mjs"
+  ],
+  "目录位置": [
+    "src/contents-bundle.mjs"
+  ],
+  "独立或跨文件总目录": [
+    "src/contents-bundle.mjs"
+  ],
+  "跨文件总目录": [
+    "src/contents-bundle.mjs"
+  ],
+  "{0} 份文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "仅使用文件名": [
+    "src/contents-bundle.mjs"
+  ],
+  "分发时请将所有源文件和总目录放在同一文件夹。": [
+    "src/contents-bundle.mjs"
+  ],
+  "同步生成书签树": [
+    "src/contents-bundle.mjs"
+  ],
+  "在新窗口打开目标": [
+    "src/contents-bundle.mjs"
+  ],
+  "按文件分组": [
+    "src/contents-bundle.mjs"
+  ],
+  "源文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "移除文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "第 {0} 份文件的标题": [
+    "src/contents-bundle.mjs"
+  ],
+  "请先添加要编入总目录的 PDF": [
+    "src/contents-bundle.mjs"
+  ],
+  "链接到首页": [
+    "src/contents-bundle.mjs"
+  ],
+  "链接相对于总目录保存。移动文件时请保留文件夹结构。": [
+    "src/contents-bundle.mjs"
+  ],
+  "{0} 份文件没有匹配的书签，已链接到首页": [
+    "src/contents-bundle.mjs"
+  ],
+  "保存总目录…": [
+    "src/contents-bundle.mjs"
+  ],
+  "已保存总目录": [
+    "src/contents-bundle.mjs"
+  ],
+  "生成独立 PDF，点击条目可打开源文件。选中的文件不会被修改。": [
+    "src/contents-bundle.mjs"
+  ],
+  "总目录与源文件同名，请更换总目录文件名": [
+    "src/contents-bundle.mjs"
+  ],
+  "文件名重复，请改用相对路径或重命名文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "文件选择已失效，请重新添加 PDF": [
+    "src/contents-bundle.mjs"
+  ],
+  "无法读取源文件，请重新选择 PDF": [
+    "src/contents-bundle.mjs"
+  ],
+  "源文件已更改，请重新预览总目录": [
+    "src/contents-bundle.mjs"
+  ],
+  "请将总目录保存到源文件所在磁盘，或选择仅使用文件名": [
+    "src/contents-bundle.mjs"
+  ],
+  "请选择 1 至 100 份 PDF": [
+    "src/contents-bundle.mjs"
+  ],
+  "请选择 PDF 文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "PDF 没有页面": [
+    "src/contents-bundle.mjs"
+  ],
+  "无法读取第 {0} 份 PDF，请检查文件": [
+    "src/contents-bundle.mjs"
+  ],
+  "第 {0} 份 PDF 需要密码，请先解密后再添加": [
+    "src/contents-bundle.mjs"
+  ],
+  "添加 PDF…": [
+    "src/contents-bundle.mjs"
   ]
 }

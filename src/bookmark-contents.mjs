@@ -2,6 +2,7 @@
 // adds pages or links, and it always targets a new copy.
 import { nativeRequest } from "./native-source.mjs";
 import { presetFields, setupPresets } from "./contents-templates.mjs";
+import { bundleFields } from "./contents-bundle.mjs";
 import { t } from "./i18n.mjs";
 
 const units={mm:72/25.4,cm:72/2.54,in:72,pt:1};
@@ -21,9 +22,12 @@ export function contentsFields(scope,total,{input,select,check}) {
   const section=(key,label,body)=>'<details data-section="'+key+'"><summary>'+label+
     '</summary><div class="bp-subgrid">'+body+'</div></details>';
   return '<div class="bp-long bp-subgrid">'+
-    input("title","目录标题","text",'maxlength="160"')+scope+
+    input("title","目录标题","text",'maxlength="160"')+
+    select("position","目录位置",[["before","指定页之前"],["current","当前页之前"],["end","文档末尾"],["update","更新已有目录"],
+      ...(window.desktop?.contentsBundle?[["bundle","独立或跨文件总目录"]]:[])])+
+    bundleFields({check})+
     measure("minLevel","起始层级",1,1,10000,1)+measure("depth","结束层级（0 为全部）",0,0,10000,1)+
-    select("position","插入位置",[["before","指定页之前"],["current","当前页之前"],["end","文档末尾"],["update","更新已有目录"]])+
+    scope+
     select("updateGroup","要更新的目录",[["auto","自动识别已有目录"]])+
     measure("insertAt","插入到此页之前",1,1,total+1,1)+
     select("invalid","无本地跳转的书签",[["skip","跳过"],["heading","仅保留标题"]])+
@@ -158,6 +162,8 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
   }
   function visibility() {
     const update=value("position")==="update";
+    show("scope",value("position")!=="bundle");
+    show("includeBookmark",value("position")!=="bundle");
     show("insertAt",value("position")==="before");
     show("updateGroup",update);
     updateNote.hidden=!update;
