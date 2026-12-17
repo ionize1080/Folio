@@ -4,6 +4,7 @@ import { icon } from "./icons.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
 import { topicIndex, joinAdjacent, sortOutline } from "./bookmark-organize.mjs";
+import { proofLanguages, reviewTitles } from "./bookmark-proof-ui.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
 import { nativeRequest, releaseSource } from "./native-source.mjs";
@@ -16,6 +17,7 @@ const tools = [
   ["collect","从标记生成","bookmark-plus","根据高亮、评语、链接或结构标题生成书签。"],
   ["targets","转换跳转目标","target","保留原页面、坐标和缩放。转换时跳过外部链接和后续动作。"],
   ["number","分级编号","rules","按大纲层级重新编号，或清除标题中的原有编号。"],
+  ["proof","校对标题","text-lines","拼写建议来自本机词典。中文检查重复标点、多余空格和异常字符。仅应用确认的修正。"],
   ["organize","整理层级","branch","将末级标题提到索引首层，原章节名指向对应小节。原书签保留在前。"],
   ["toc","创建目录页","contents","生成带跳转链接的目录页，原书签和批注随正文移动。"],
   ["binding","跨文件导航","folder","在每份 PDF 副本中加入共同书签，点击文件标题即可跳转。按下方顺序保存到新文件夹，原文件不变。"],
@@ -64,6 +66,8 @@ function fields(tool,total,hasSelection) {
     check("deeper","包含更深层级")+check("ignoreCase","忽略大小写")+
     check("loose","忽略空白和全半角差异")+
     check("keepFirst","目标不同时沿用第一项");
+  if(tool==="proof")return scope+select("dictionary","拼写词典",[["","仅检查排版"]])+
+    check("punctuation","同时检查标点与空格")+check("capitals","检查全大写单词");
   if(tool==="toc")return contentsFields(scope,total,{input,check,select});
   if(tool==="binding")return input("bindingTitle","导航组及文件夹名称","text",'maxlength="128" required')+
     select("navPosition","插入位置",[["first","书签树开头"],["last","书签树末尾"]])+
@@ -101,6 +105,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const fieldsBox=q(".bp-fields");
   q("header p").textContent=S.name;
   const history=new Map();
+  const proofDraft={};
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
   let contents,contentsState,livePreview=false,debounce,zoomed=false;
   const inventory=()=>names??=rpc("destinations",{includeAliases:true});
@@ -150,6 +155,12 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("keepColor",marks);
     show("prefix",value("operation")==="name");
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
+    if(tool==="proof"){
+      show("punctuation",!!value("dictionary"));
+      show("capitals",!!value("dictionary"));
+      field("capitals").disabled=!value("dictionary");
+      field("punctuation").disabled=!value("dictionary");
+    }
     if (tool==="organize") {
       const index=value("arrange")==="index", order=value("arrange")==="order";
       for (const key of ["indexTitle","indexLevel","ancestors","indexOrder","combine"])show(key,index);
@@ -398,6 +409,8 @@ export function bookmarkPanel(ctx,initial="collect") {
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
       if(tool==="organize")return organize();
+      if(tool==="proof")return await reviewTitles({nodes:scope(),all:startNodes,field,out,draft:proofDraft,
+        current:()=>current(id),status,apply,preview,commit,ready});
       if(tool==="binding"){
         const result=await bundle.inspectBinding();
         if(!current(id))return;
@@ -525,6 +538,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     contents=null;livePreview=false;zoomed=false;
     dialog.classList.toggle("bp-toc",tool==="toc");
     dialog.classList.toggle("bp-binding",tool==="binding");
+    dialog.classList.toggle("bp-proof",tool==="proof");
     // Keep skipped files and name collisions visible when the list scrolls.
     (tool==="binding"?q("footer"):out).before(q(".bp-note"));
     for(const button of all("nav button")) button.setAttribute("aria-pressed",String(button.dataset.tool===tool));
@@ -534,7 +548,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
       indexTitle:t("主题索引"),combine:true,
-      bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,
+      bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
@@ -561,6 +575,16 @@ export function bookmarkPanel(ctx,initial="collect") {
     apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort"].includes(tool)?"另存副本…":tool==="collect"?"生成书签":"应用";
     if(tool==="binding")apply.textContent=t("选择保存位置…");
     invalidate();
+    if(tool==="proof"){
+      apply.textContent=t("应用修正");
+      const select=field("dictionary");
+      select.disabled=true;
+      status(t("正在读取本机词典…"));
+      proofLanguages(select,defaults.dictionary).then(()=>{
+        if(!closed&&select.isConnected)refresh();
+      });
+      return;
+    }
     if(!needsPreview())refresh();
   }
   for(const [key,title,name] of tools){

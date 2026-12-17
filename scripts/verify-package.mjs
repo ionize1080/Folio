@@ -309,6 +309,7 @@ for (const f of [
   "contents_bidi.py",
   "contents_bundle.py",
   "bookmark_binding.py",
+  "bookmark_spelling.py",
   "contents_refresh.py",
   "frame_transform.py",
   "text_outlines.py",

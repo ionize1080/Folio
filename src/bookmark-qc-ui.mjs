@@ -1,12 +1,12 @@
 import {auditBookmarks,repairBookmarks,deleteBookmarks,sortBookmarks,everyNBookmarks} from './bookmark-qc.mjs';
 import {childrenMap,flattenChildren} from './model.mjs';
 import {icon} from './icons.mjs';
-export function installBookmarkQC({S,surface,modal,closeModal,esc,commit,toast}){
+export function installBookmarkQC({S,surface,modal,closeModal,esc,commit,toast,proof}){
   const $=s=>document.querySelector(s),menu=$('.more-tools-menu');
   const scope='<option value="all">所有书签</option><option value="selected">所选书签及子项</option>';
   function qc(){
     if(!S.pdf)return;let chosen=new Set(),report,visible,linkResults=[];
-    modal('书签统计与质量检查',`<p id="qc-summary" class="callout"></p><div class="form-grid"><label>问题类别<select id="qc-filter"><option value="all">全部问题</option></select></label><label>修复目标页（留空仅修复格式）<input id="qc-page" type="number" min="1" max="${S.info.pageCount}"></label></div><div class="adjust-tools"><button id="qc-select">选中本类全部</button><button id="qc-clear">取消选择</button><button id="qc-links">检测所选网络链接</button><button id="qc-repair">尝试修复</button><button id="qc-delete">仅删除节点</button><button id="qc-delete-tree">删除节点及子项</button></div><p class="hint">仅删除节点会保留并提升子项；修复和删除均可撤销。不会猜测失效链接的目标。网络链接显示“未检测”而不判为死链。</p><div id="qc-list" class="qc-list"></div><p id="qc-status" role="status"></p>`,[{text:'关闭',run:closeModal}]);
+    modal('书签统计与质量检查',`<p id="qc-summary" class="callout"></p><div class="form-grid"><label>问题类别<select id="qc-filter"><option value="all">全部问题</option></select></label><label>修复目标页（留空仅修复格式）<input id="qc-page" type="number" min="1" max="${S.info.pageCount}"></label></div><div class="adjust-tools"><button id="qc-proof">校对标题</button><button id="qc-select">选中本类全部</button><button id="qc-clear">取消选择</button><button id="qc-links">检测所选网络链接</button><button id="qc-repair">尝试修复</button><button id="qc-delete">仅删除节点</button><button id="qc-delete-tree">删除节点及子项</button></div><p class="hint">仅删除节点会保留并提升子项；修复和删除均可撤销。不会猜测失效链接的目标。网络链接显示“未检测”而不判为死链。</p><div id="qc-list" class="qc-list"></div><p id="qc-status" role="status"></p>`,[{text:'关闭',run:closeModal}]);
     function paint(){report=auditBookmarks(S.nodes,S.info.pageCount);for(const r of linkResults){report.issues=report.issues.filter(x=>!(x.id===r.id&&x.code==="unchecked"));report.issues.push({id:r.id,title:S.nodes.find(n=>n.id===r.id)?.title||"",code:r.status==="dead"?"dead-link":r.status==="ok"?"link-ok":"link-unknown",message:r.status==="dead"?`链接失效：${r.message}`:r.status==="ok"?`链接可达：${r.message}`:`无法确认：${r.message}`});}const s=report.stats;
       $('#qc-summary').textContent=`${s.total} 个书签 · ${s.roots} 个根节点 · ${s.depth} 层 · 覆盖 ${s.targetPages} 页 · ${s.affected} 个待复核节点`;
       const selected=$('#qc-filter').value,counts=new Map();for(const x of report.issues)counts.set(x.code,(counts.get(x.code)||0)+1);
@@ -27,6 +27,7 @@ export function installBookmarkQC({S,surface,modal,closeModal,esc,commit,toast})
       $('#qc-status').textContent=`已选 ${chosen.size} 个节点 · ${visible.length} 个问题${visible.length>1000?'（显示前 1000 条；全选涵盖全部）':''}`;
     }
     const apply=fn=>{try{if(!chosen.size)return;const nodes=fn();commit(nodes);chosen.clear();paint();toast('书签已更新，可撤销');}catch(e){$('#qc-status').textContent=e.message;}};
+    $('#qc-proof').onclick=()=>{closeModal();proof();};
     $('#qc-list').onchange=e=>{const id=e.target.dataset.id;if(id){e.target.checked?chosen.add(id):chosen.delete(id);paint();}};
     $('#qc-list').onclick=e=>{const id=e.target.dataset.go;if(id){e.preventDefault();const n=S.nodes.find(n=>n.id===id);S.selected=new Set([id]);closeModal();if(n?.target.page)surface.go(n.target.page,n.target);}};
     $('#qc-links').onclick=async()=>{const items=S.nodes.filter(n=>chosen.has(n.id)&&n.target?.actionType==='URI').map(n=>({id:n.id,uri:n.target.uri}));if(!items.length)return;const b=$('#qc-links'),list=$('#qc-list'),source=S.pdf;b.disabled=true;try{$('#qc-status').textContent=`正在检测 ${items.length} 个链接…`;const res=await window.desktop.checkBookmarkLinks(items);if(!list.isConnected||S.pdf!==source)return;linkResults=res;paint();}catch(e){if(list.isConnected&&$('#qc-status'))$('#qc-status').textContent=e.message;}finally{if(b.isConnected)b.disabled=!S.nodes.some(n=>chosen.has(n.id)&&n.target?.actionType==='URI');}};

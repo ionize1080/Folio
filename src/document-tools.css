@@ -401,6 +401,66 @@
 .bp-sheet>div {display:flex;align-items:center;justify-content:center;gap:14px;margin-bottom:10px;font-size:12px;font-variant-numeric:tabular-nums;}
 .bp-sheet button {width:32px;height:30px;font-size:18px;}
 .bookmark-panel footer span {margin-right:auto;}
+.bp-proof .bp-review,.bp-proof .bp-review-foot {font-size:13px;}
+.bp-proof .bp-review {border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;}
+.bp-proof .bp-review-nav,.bp-proof .bp-review-foot,.bp-proof .bp-review-options,
+.bp-proof .bp-review-edit,.bp-proof .bp-review-actions {
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+}
+.bp-proof .bp-review-nav {padding:7px 12px;gap:6px;background:var(--panel2);border-bottom:1px solid var(--line);}
+.bp-proof .bp-review-nav strong {flex:1 1 148px;font-weight:600;font-variant-numeric:tabular-nums;}
+.bp-proof .bp-review-nav button {min-width:0;width:30px;height:30px;min-height:0;padding:4px;}
+.bp-proof .bp-review-nav svg {width:16px;height:16px;}
+.bp-proof .bp-review-item {padding:14px;display:grid;grid-template-columns:minmax(0,1fr);gap:11px;}
+.bp-proof .bp-review-title {
+  position:relative;margin:0;line-height:1.72;font-size:16px;white-space:pre-wrap;
+  max-height:6.88em;overflow:auto;overflow-wrap:anywhere;
+}
+.bp-proof .bp-review-title mark {color:var(--accent-strong);font-weight:600;
+  background:color-mix(in srgb,var(--accent) 14%,transparent);border-bottom:2px solid var(--accent);}
+.bp-proof .bp-review-options {min-height:30px;}
+.bp-proof .bp-review-options button {
+  min-width:0;max-width:100%;min-height:30px;height:auto;padding:4px 11px;
+  color:var(--accent-strong);border-color:var(--line);border-radius:var(--r-sm);
+  overflow-wrap:anywhere;white-space:normal;
+}
+.bp-proof .bp-review-edit input {flex:1 1 128px;min-width:0;}
+.bp-proof .bp-review-edit button {min-height:34px;}
+.bp-proof .bp-review-edit [data-proof="replace"] {color:var(--accent-strong);background:var(--selected);}
+.bp-proof .bp-review-actions {border-top:1px solid var(--line);padding-top:10px;}
+.bp-proof .bp-review-actions [data-proof="restore"],.bp-proof .bp-review-foot button {margin-inline-start:auto;}
+.bp-proof .bp-review-nav [data-proof="list"] {width:auto;padding:4px 9px;}
+.bp-proof .bp-review-nav [data-proof="list"][aria-expanded=true] {background:var(--selected);color:var(--accent-strong);}
+.bp-proof .bp-review-title mark.bp-replaced {text-decoration:line-through;color:var(--muted);border-bottom:none;background:none;}
+.bp-proof .bp-review-title ins {text-decoration:none;color:var(--accent-strong);font-weight:600;padding-inline:4px;}
+.bp-proof .bp-review-queue {padding:10px 12px;}
+.bp-proof .bp-queue-tools,.bp-proof .bp-queue-foot {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.bp-proof .bp-queue-tools input {flex:2 1 132px;min-width:0;}
+.bp-proof .bp-queue-tools select {flex:1 1 100px;min-width:0;}
+.bp-proof .bp-queue-list {margin-block:8px;max-height:clamp(90px,26vh,328px);overflow:auto;}
+.bp-proof .bp-queue-list button {
+  width:100%;min-width:0;min-height:36px;display:grid;grid-template-columns:6ch minmax(0,1fr) minmax(0,30%);
+  align-items:center;gap:8px;border:0;text-align:start;font-size:13px;
+}
+.bp-proof .bp-queue-list button[aria-current=true] {background:var(--selected);}
+.bp-proof .bp-queue-list button:hover {background:var(--hover);}
+.bp-proof .bp-queue-list button small {color:var(--muted);font-variant-numeric:tabular-nums;}
+.bp-proof .bp-queue-list button bdi,.bp-proof .bp-queue-list button span {
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.bp-proof .bp-queue-list mark {color:var(--accent-strong);background:none;font-weight:600;}
+.bp-proof .bp-queue-list button span {text-align:end;color:var(--muted);font-size:12px;}
+.bp-proof .bp-queue-foot span {margin-inline-end:auto;color:var(--muted);}
+.bp-proof .bp-preview [hidden] {display:none!important;}
+.bp-proof .bp-review-foot {margin-top:9px;}
+.bp-proof .bp-review-foot small,.bp-proof .bp-review-options small {font-size:12px;color:var(--muted);}
+@media (max-height:660px) {
+  .bp-proof .document-tool-detail>.hint {margin-bottom:10px;line-height:1.5;}
+  .bookmark-panel.bp-proof .bp-fields {row-gap:7px;}
+  .bp-proof .bp-preview:not(:empty) {margin-top:10px;}
+  .bp-proof .bp-review-item {padding:10px;gap:7px;}
+  .bp-proof .bp-review-title {max-height:3.44em;}
+}
 @media(max-width:710px){
   .bookmark-panel .document-tools-body{grid-template-columns:146px minmax(0,1fr);}
   .bookmark-panel nav {padding:8px;}

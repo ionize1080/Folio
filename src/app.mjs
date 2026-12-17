@@ -4791,7 +4791,7 @@ async function refreshNative(
     setBusy(false);
   }
 }
-installBookmarkQC({S,surface,modal,closeModal,esc,commit,toast});
+installBookmarkQC({S,surface,modal,closeModal,esc,commit,toast,proof:()=>openBookmarkTools("proof")});
 const bookmarkUI = installBookmarkUI({
   S,
   surface,
@@ -4895,6 +4895,7 @@ Object.assign(actions, {
   "bookmark-toc":()=>openBookmarkTools("toc"),
   "bookmark-master":()=>openBookmarkTools("master"),
   "bookmark-binding":()=>openBookmarkTools("binding"),
+  "bookmark-proof":()=>openBookmarkTools("proof"),
   "bookmark-targets":()=>openBookmarkTools("targets"),
   "bookmark-number":()=>openBookmarkTools("number"),
   "bookmark-organize":()=>openBookmarkTools("organize"),

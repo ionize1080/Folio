@@ -8259,5 +8259,128 @@
   ],
   "跨文件导航参数无效": [
     "src/contents-bundle.mjs"
+  ],
+  "书签标题不能为空": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "{0} 个不同单词": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "上一项": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "下一项": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "仅检查排版": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "全部忽略 ({0})": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "全部替换 ({0})": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "删除此处": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "复核完成 · 已忽略 {0} 处": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "多余空格": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "已修正": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "已忽略": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "已检查 {0} 个标题": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "应用 {0} 处修正": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "应用修正": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "异常字符": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "忽略": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "替换内容": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "未发现待复核项": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "正在查找建议…": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "正在检查拼写 {0} / {1}": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "疑似拼写错误": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "请核对原文，可手动输入": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "输入替换内容": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "还原本项": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "还有 {0} 处待复核": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "重复标点": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "重置校对": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "同时检查标点与空格": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "拼写建议来自本机词典。中文检查重复标点、多余空格和异常字符。仅应用确认的修正。": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "拼写词典": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "校对标题": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "检查全大写单词": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "正在读取本机词典…": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "所选拼写词典不可用": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "拼写检查参数无效": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "单个空格": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "复核清单": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "复核状态": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "搜索标题或修正内容": [
+    "src/bookmark-proof-ui.mjs"
+  ],
+  "返回校对": [
+    "src/bookmark-proof-ui.mjs"
   ]
 }
