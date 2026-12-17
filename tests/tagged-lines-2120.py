@@ -127,6 +127,90 @@ def embedded_alternative():
         assert b'/ActualText (B)' not in pdf.pages[0].obj.Contents.read_bytes()
 
 
+def inline_alternatives_on_shared_lines():
+    """Replace two inline ActualText spans, keeping both adjacent marked lines."""
+    from content import map_objects
+    from pypdf import PdfReader
+    from text_advance import text_line_site
+
+    def document(span):
+        with pikepdf.open(io.BytesIO(fixture())) as pdf:
+            page = pdf.pages[0].obj
+            page.Resources.Font.T = pdf.make_indirect(pikepdf.Dictionary(
+                Type=pikepdf.Name.Font, Subtype=pikepdf.Name.Type1, BaseFont=pikepdf.Name.Courier))
+            page.Contents = pdf.make_stream(
+                b'/P <</MCID 0>> BDC BT /T 12 Tf 45 310 Td '
+                b'/Span <</ActualText (Keep)>> BDC (Keep) Tj EMC ' + span +
+                b' /Span <</ActualText (B)>> BDC (B) Tj EMC (C) Tj '
+                b'/Span <</ActualText (Last)>> BDC 0 -62 Td (Last) Tj EMC ET EMC')
+            buf = io.BytesIO()
+            pdf.save(buf)
+            return buf.getvalue()
+
+    span = b'/Span <</ActualText (A)>> BDC 0 -62 Td (A) Tj EMC'
+    src = document(span)
+    _, choices = models(src)
+    assert [m['text'] for m in choices] == ['Keep', 'ABC', 'Last']
+    edit = choices[1]
+    assert len(edit['sources']) == 3
+    edit['text'] = 'AXC'
+    out = save(src, edit)
+    check_nesting(out)
+    assert_tag_structure_preserved(src, out)
+    assert sorted(m['text'] for m in models(out)[1]) == ['AXC', 'Keep', 'Last']
+    for i in range(3):
+        for old, new in zip(crop(src, i), crop(out, i)):
+            assert (old != new) == (i == 1)
+    with pikepdf.open(io.BytesIO(out)) as pdf:
+        ops = pikepdf.parse_content_stream(pdf.pages[0])
+        assert [str(a[1].ActualText) for a, op in ops
+                if str(op) == 'BDC' and '/ActualText' in a[1]] == ['Keep', 'Last']
+    for candidate in (span, span.replace(b'(A)>>', b'(A) /Lang (fr)>>'),
+                      span.replace(b'(A)>>', b'(A) /Alt (Other)>>'),
+                      span.replace(b'(A) Tj', b'(A) Tj (X) Tj'),
+                      span.replace(b'(A) Tj', b'/Span BMC (A) Tj EMC'),
+                      span.replace(b'(A) Tj', b'1 0 0 rg (A) Tj')):
+        page = PdfReader(io.BytesIO(document(candidate))).pages[0]
+        stream, mapped = map_objects(page)
+        entries = mapped[1:-1]
+        site = text_line_site(stream, entries, entries[0]['structureScopes'][0], page=page)
+        assert bool(site) == (candidate == span), candidate
+    print('Inline alternatives edited within a shared paragraph, keeping adjacent spans and structure')
+
+
+def rendering_intent():
+    from content import map_objects
+    from pypdf import PdfReader
+    from text_advance import text_line_site
+
+    for intent in (b'/RelativeColorimetric', b'/AbsoluteColorimetric', b'/Perceptual',
+                   b'/Saturation', b'/Unknown', b'(Saturation)', b''):
+        with pikepdf.open(io.BytesIO(fixture())) as pdf:
+            page = pdf.pages[0].obj
+            page.Contents = pdf.make_stream(page.Contents.read_bytes().replace(
+                b'0.7 Tw', intent + b' ri 0.7 Tw'))
+            buf = io.BytesIO()
+            pdf.save(buf)
+            src = buf.getvalue()
+        page = PdfReader(io.BytesIO(src)).pages[0]
+        stream, mapped = map_objects(page)
+        site = text_line_site(stream, [mapped[2]], mapped[2]['structureScopes'][0], page=page)
+        assert bool(site) == (intent.startswith(b'/') and intent != b'/Unknown'), intent
+        if intent != b'/RelativeColorimetric':
+            continue
+        edit = models(src)[1][2]
+        edit['text'] = 'Updated'
+        out = save(src, edit)
+        check_nesting(out)
+        assert_tag_structure_preserved(src, out)
+        with pikepdf.open(io.BytesIO(out)) as pdf:
+            ops = pikepdf.parse_content_stream(pdf.pages[0])
+            assert [str(a[0]) for a, op in ops if str(op) == 'ri'] == [intent.decode()]
+        for i in range(5):
+            for old, new in zip(crop(src, i), crop(out, i)):
+                assert (old != new) == (i == 2)
+
+
 def trailing_alternative():
     """A later Span can keep its own selection and alternative text."""
     with pikepdf.open(io.BytesIO(fixture())) as pdf:
@@ -390,6 +474,8 @@ if __name__ == '__main__':
     verify()
     long_run()
     embedded_alternative()
+    inline_alternatives_on_shared_lines()
+    rendering_intent()
     trailing_alternative()
     repeated_rows()
     continued_line()

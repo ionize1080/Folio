@@ -2,7 +2,7 @@
 No invisible duplicate text is left in search/copy. Unsupported encodings fail closed.
 """
 from functools import lru_cache
-from pypdf.generic import ArrayObject, FloatObject, TextStringObject
+from pypdf.generic import ArrayObject, FloatObject, NameObject, TextStringObject
 
 
 @lru_cache(maxsize=36)
@@ -165,8 +165,9 @@ def text_line_site(stream, entries, scope, advances_by_show=None, *, page=None):
     if (begin is None or end is None or end - begin > 16384 or
             not 0 <= begin < first < end < len(stream.operations) or
             any(entry.get('begin') != begin or entry.get('end') != end
-                or entry.get('semanticScopes') or entry.get('flowScope')
-                or (scope is None and entry.get('structureScopes')) for entry in entries)):
+                or entry.get('flowScope')
+                or (scope is None and (entry.get('semanticScopes') or entry.get('structureScopes')))
+                for entry in entries)):
         return None
     if scope is None:
         start, stop = begin, end
@@ -175,36 +176,69 @@ def text_line_site(stream, entries, scope, advances_by_show=None, *, page=None):
         if not (begin < start < first < stop < end or start < begin < first < end < stop):
             return None
     ops = stream.operations
+    # Splitting before a ligature must never cut its ActualText wrapper in
+    # two. check_editable and clear_actual_text verify and detach a selected
+    # one-show span. Its MCID remains on the enclosing paragraph.
+    cut = first
+    selected_spans = {}
+    for entry in entries:
+        marks = entry.get('semanticScopes')
+        if not marks:
+            continue
+        if len(marks) != 1 or marks[0]['count'] != 1 or not start < begin:
+            return None
+        left, right = marks[0]['at'], marks[0]['end']
+        if not begin < left < entry['at'] < right < end:
+            return None
+        args, op = ops[left]
+        if (op != b'BDC' or len(args) != 2 or args[0] != '/Span' or
+                not isinstance(args[1], dict) or set(args[1]) != {'/ActualText'} or
+                ops[right][1] != b'EMC'):
+            return None
+        selected_spans[left] = right
+        if entry['at'] == first:
+            if any(command not in (b'Tm', b'Td', b'TD', b'T*')
+                   for _, command in ops[left + 1:first]):
+                return None
+            cut = left
     # A split cannot close an enclosing marked sequence or a clipping text
     # object. Keep quote operators and nested tags on the whole-scope path.
     # A font-neutral gs remains in place through ET/BT. Never replay it.
     neutral_gs = set()
     depth = 0
     last = max(entry['at'] for entry in entries)
-    tail_span = False
+    inline = None
     for i in range(begin + 1, end):
         args, op = ops[i]
         if op in (b'BDC', b'BMC'):
-            # A trailing inline replacement (often an Arabic ligature) is
-            # wholly after the cut. Keep its BDC, text and EMC together in
-            # the resumed BT. No nested MCID or crossing mark is accepted.
-            if (start < begin and i > last and depth == 0 and op == b'BDC'
+            # Untouched inline replacements on either side stay together.
+            # Reject nested MCIDs, crossing marks and extra properties.
+            if (start < begin and depth == 0 and op == b'BDC'
+                    and (i < cut or i > last or i in selected_spans)
                     and len(args) == 2 and args[0] == '/Span'
                     and isinstance(args[1], dict) and set(args[1]) == {'/ActualText'}):
-                tail_span = True
+                inline = i
                 depth = 1
                 continue
             if start < i < stop or (i == start and depth):
                 return None
             depth += 1
         elif op == b'EMC':
-            if tail_span:
-                tail_span = False
+            if inline is not None:
+                if inline < cut <= i or selected_spans.get(inline, i) != i:
+                    return None
+                inline = None
                 depth = 0
                 continue
             if start < i < stop or depth <= 0:
                 return None
             depth -= 1
+        elif op == b'ri':
+            # Rendering intent survives ET/BT and has no effect on either
+            # text matrix. Keep the original operator in place exactly once.
+            if (len(args) != 1 or not isinstance(args[0], NameObject) or args[0] not in
+                    ('/RelativeColorimetric', '/AbsoluteColorimetric', '/Perceptual', '/Saturation')):
+                return None
         elif op == b'gs':
             if _keeps_text_font(page, args):
                 neutral_gs.add(i)
@@ -307,14 +341,14 @@ def text_line_site(stream, entries, scope, advances_by_show=None, *, page=None):
         if commands is None:
             return None
         boundaries[at] = [([], b'ET'), ops[at], ([], b'BT')] + commands
-    resume = replay(first)
+    resume = replay(cut)
     if resume is None:
         return None
     # A Form inherits the source text state. Restore normal character and
     # word spacing just for the newly typeset text, inside its own q/Q.
     reset = [([FloatObject(v)], op) for op, v in (
         (b'Tc', 0), (b'Tw', 0), (b'Tz', 100), (b'Ts', 0), (b'Tr', 0), (b'TL', 0))]
-    return boundaries, (first - 1, resume, reset)
+    return boundaries, (cut - 1, resume, reset)
 
 
 def earlier_paint_site(stream, entries, cache):
