@@ -1,3 +1,4 @@
+import {textHeightScale} from "./flow-style.mjs";
 // PDF-space geometry, independent of display zoom, rotation and CropBox origin.
 export function rectangle(a, b) {
   return [
@@ -60,7 +61,7 @@ export function makeObjectEdit(o, prior, page, change) {
     if (change.size !== undefined)
       edit.objectStyle.scale =
         change.size /
-        (o.size * Math.max(1e-9, Math.hypot(o.matrix[2], o.matrix[3])));
+        (Math.abs(o.size) * Math.max(1e-9, textHeightScale(o.matrix)));
     if (change.fill) edit.objectStyle.fill = change.fill;
   } else if (o.type === "text") {
     if (change.size !== undefined) edit.size = change.size;

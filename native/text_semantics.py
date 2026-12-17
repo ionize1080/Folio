@@ -143,6 +143,8 @@ def paragraph_operations(operations,text,soft_breaks=None,actual_text=False,dire
                 if len(hint)>3 and hint[3]:
                     offset,advance=hint[3]
                     properties[NameObject('/FolioWrap')]=ArrayObject([NumberObject(offset),FloatObject(advance)])
+                if len(hint)>4 and hint[4]:
+                    properties[NameObject('/FolioSpacing')]=ArrayObject([FloatObject(v) for v in hint[4]])
     if soft_breaks is not None:
         validated=soft_break_offsets(text,soft_breaks)
         if validated is None:raise ValueError('软换行位置无效')

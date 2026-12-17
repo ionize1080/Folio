@@ -79,6 +79,7 @@ for (const f of [
   "src/contents-templates.mjs",
   "src/contents-bundle.mjs",
   "src/frame-transform.mjs",
+  "src/frame-spacing.mjs",
   "src/frame-guides.mjs",
   "src/frame-panel.mjs",
   "src/text-outlines-ui.mjs",

@@ -10,6 +10,36 @@ import math
 MODES = ("horizontal-tb", "vertical-rl", "vertical-lr")
 
 
+def spacing_hint(values,text):
+    """A bounded, numeric run list. Never carry previous strings or font IDs."""
+    if (not isinstance(values,(list,tuple)) or not 7<=len(values)<=775
+            or (len(values)-7)%3 or not isinstance(text,str) or len(text)>4096):
+        return None
+    if not all(isinstance(v,(int,float)) and not isinstance(v,bool)
+               and -28800<=v<=28800 and math.isfinite(v) for v in values):
+        return None
+    n=sum(1+(ord(ch)>0xffff) for ch in text)
+    version,length,slot,width,size,scale,face=values[:7]
+    if (version!=1 or length!=n or not 0<=slot<n or not 0<width<=14400
+            or not 0<size<=1296.001 or not 0<scale<=10000
+            or not -1<=face<n or face==slot):
+        return None
+    offsets=values[7::3]
+    if any(not 0<=v<n or i and v<=offsets[i-1] for i,v in enumerate(offsets)):
+        return None
+    if any(int(v)!=v for v in [slot,face,*offsets]):
+        return None
+    if n!=len(text):
+        starts=set()
+        i=0
+        for ch in text:
+            starts.add(i)
+            i+=1+(ord(ch)>0xffff)
+        if slot not in starts or face!=-1 and face not in starts or any(v not in starts for v in offsets):
+            return None
+    return [int(v) if v==int(v) else float(v) for v in values]
+
+
 def valid_wrap(value):
     return (isinstance(value, (list, tuple)) and len(value) == 2 and
             type(value[0]) is int and 1 <= value[0] <= 200000 and

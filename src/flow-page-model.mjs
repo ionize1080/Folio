@@ -1,4 +1,4 @@
-import { sourceStyles } from "./flow-style.mjs";
+import { sourceStyles, textHeightScale } from "./flow-style.mjs";
 import {applyMatrix,displayGlyphs,frameBoundsOnPage,frameMatrix,inverseMatrix,mapRect,turnDegrees} from "./frame-transform.mjs";
 import { paragraphCandidates, mergeCandidates, sameReadingDirection } from "./flow-model.mjs";
 import { horizontalRows, textDirection, markVerticalColumns, isRtl } from "./flow-regions.mjs";
@@ -227,7 +227,7 @@ function localSource(o,inverse,h) {
   const [a,b,c,d,e,f]=o.matrix,[u,v,w,z]=inverse;
   const anchor=applyMatrix(inverse,e,h-f);
   const matrix=[u*a-w*b,z*b-v*a,u*c-w*d,z*d-v*c,anchor.x,h-anchor.y];
-  const xScale=Math.hypot(matrix[0],matrix[1]),yScale=Math.hypot(matrix[2],matrix[3]);
+  const xScale=Math.hypot(matrix[0],matrix[1]),yScale=textHeightScale(matrix);
   const ratio=xScale/Math.hypot(a,b);
   const size=Math.abs(o.size)*yScale;
   if (!(xScale>.00001 && yScale>.00001 && size>=.009999 && size<1296.1 &&
@@ -308,6 +308,8 @@ function placedParagraphs(objects,w,h) {
       model.originalLayout.frameTransform={...model.frameTransform};
     if (model.originalLayout && group[0].flowFrame.wrap)
       model.originalLayout.wrap=group[0].flowFrame.wrap;
+    if (model.originalLayout && group[0].flowSpacing)
+      model.originalLayout.spacing=group[0].flowSpacing;
     if (writingMode==="horizontal-tb") {
       model.originalBaseline=first.glyphs?.[0]?.baseline ?? (h-first.matrix[5]);
       model.baselineOffset=model.originalBaseline-y;
@@ -373,7 +375,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     return {
       ...o, matrix,
       flowEditable: o.bitmapText || placed.indices.has(o.index) ? false : o.flowEditable,
-      size: Math.abs(o.size) * Math.hypot(matrix[2], matrix[3]),
+      size: Math.abs(o.size) * textHeightScale(matrix),
       ...(negative && {charSpacing: -(o.charSpacing || 0), wordSpacing: -(o.wordSpacing || 0)}),
     };
   });

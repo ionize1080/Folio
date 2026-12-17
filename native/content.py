@@ -97,6 +97,9 @@ def map_objects(page):
                 marks[-1]['flowDirection']='rtl' if properties['/FolioDirection']=='/R2L' else 'ltr'
                 from bidi_text import read_hint
                 marks[-1]['flowFrame']=read_hint(properties)
+                if marks[-1]['flowFrame'] and '/FolioSpacing' in properties:
+                    from frame_transform import spacing_hint
+                    marks[-1]['flowSpacing']=spacing_hint(properties['/FolioSpacing'],flow_text)
             if isinstance(properties,dict) and ('/ActualText' in properties or '/Alt' in properties or '/E' in properties):
                 marks[-1]['keepAlternative']=irregular or not isinstance(value,str) or '/Alt' in properties or '/E' in properties
             if isinstance(properties,dict) and '/Lang' in properties:
@@ -126,6 +129,8 @@ def map_objects(page):
                     if mark.get('flowSoftBreaks') is not None:obj.setdefault('flowSoftBreaks',mark['flowSoftBreaks'])
                     if 'flowDirection' in mark:obj.setdefault('flowDirection',mark['flowDirection'])
                     if mark.get('flowFrame'):obj.setdefault('flowFrame',mark['flowFrame'])
+                    if obj is mark['objects'][0] and mark.get('flowSpacing'):
+                        obj.setdefault('flowSpacing',mark['flowSpacing'])
                     if reflowable:obj.setdefault('flowScope',scope)
             if mark['mcid'] is not None:
                 tag={'at':mark['at'],'end':i,'count':len(mark['objects']),'mcid':int(mark['mcid'])}
@@ -530,6 +535,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                     if 'flowSoftBreaks' in a:b['flowSoftBreaks']=a['flowSoftBreaks']
                     if 'flowDirection' in a:b['flowDirection']=a['flowDirection']
                     if 'flowFrame' in a:b['flowFrame']=a['flowFrame']
+                    if 'flowSpacing' in a:b['flowSpacing']=a['flowSpacing']
                 b['textGroup']=a.get('begin')
                 b['independentFlow']=bool(a.get('single') or safe.get(a['at']) is not None)
                 b['flowEditable']=b['flowEditable'] and b['independentFlow']
@@ -911,10 +917,12 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                 if bidi or placed:
                     hint=(frame_hint(blob,model),model.get('align'))
                     if placed:
-                        from frame_transform import parameters, valid_wrap
+                        from frame_transform import parameters, valid_wrap, spacing_hint
                         fast=model.get('fastLayout') or {}
                         wrap=fast.get('wrap') if isinstance(fast,dict) and fast.get('text')==logical else None
                         hint+= (parameters(model),wrap if valid_wrap(wrap) else None)
+                        if isinstance(fast,dict) and fast.get('text')==logical:
+                            hint+=(spacing_hint(fast.get('spacing'),logical),)
                 blob=mark_paragraph(blob,logical,model.get('softBreaks',[]),
                                     (direction or 'ltr') if bidi or placed else None,hint)
                 structured=[scope for source in sources for scope in mapped[source['index']].get('structureScopes',[])]

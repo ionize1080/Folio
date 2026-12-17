@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT/"native"), str(ROOT/"tests")]
 import fitz
-from frame_transform import matrix, read_parameters
+from frame_transform import matrix, read_parameters, spacing_hint
 from p8_helpers import models, save, pixels
 from story import layout
 
@@ -38,6 +38,16 @@ def origins(data):
 
 
 class FrameTransform(unittest.TestCase):
+    def test_spacing_is_numeric_bounded_and_requires_a_matching_utf16_length(self):
+        valid=[1,5,0,9.5,16,100,-1,3,5.5,-20.4]
+        self.assertEqual(spacing_hint(valid,"a💡bc"),valid)
+        self.assertIsNone(spacing_hint(valid,"abcd"))
+        for bad in ([],valid+[0],valid+[1,2,3],valid+[5,0,0],valid+[3,1,1]*300):
+            self.assertIsNone(spacing_hint(bad,"a💡bc"))
+        for i,v in ((0,True),(2,2.1),(3,-7),(4,0),(5,float("inf")),(6,0),
+                    (7,-2),(7,2),(8,28801),(9,"test")):
+            self.assertIsNone(spacing_hint([*valid[:i],v,*valid[i+1:]],"a💡bc"))
+
     def test_generated_word_break_and_double_hyphen_recover_real_positions(self):
         from fast_layout import font_data
         key = font_data("builtin-latin")["key"]
@@ -53,11 +63,13 @@ class FrameTransform(unittest.TestCase):
             fast = dict(version=1,text=text,glyphs=glyphs)
             if text.startswith("One"):
                 fast["wrap"]=[4,5.25]
+                fast["spacing"]=[1,8,1,9.3,16,100,-1,4,35.2,-21.6]
             m.update(layoutMode="preserve",fontKey=key,allowOverflow=True,fastLayout=fast)
             _,entries=models(save(base(),m))
             item=next(c for c in entries if c["text"]==text)
             original=item["originalLayout"]
             self.assertEqual(original.get("wrap"),fast.get("wrap"))
+            self.assertEqual(original.get("spacing"),fast.get("spacing"))
             for expected,actual in zip(glyphs,original["glyphs"],strict=True):
                 self.assertAlmostEqual(actual["originX"],expected["originX"],delta=.002)
                 self.assertAlmostEqual(actual["baseline"],expected["baseline"],delta=.002)

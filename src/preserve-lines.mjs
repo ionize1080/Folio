@@ -65,7 +65,11 @@ export function adjustSpacing(model, slots, glyph, replacement, oldWidth, newWid
   // The visual bounds of rotated ink are conservative. Permit a small side
   // bearing only when joining a previously wrapped line after a contraction.
   const tolerance = layout.wrap && delta < 0 ? Math.max(em * .17,.25) : .25;
-  if ((delta > 0 || layout.wrap) && inkRight + delta > right + tolerance) {
+  // If the last field of a fixed row grows past the frame, surface an
+  // overset warning at that edge. Never reflow earlier columns or allow
+  // growth across an intervening field, even with overflow enabled.
+  const lastField = end === source.length && boundaries.size && !layout.wrap;
+  if (!lastField && (delta > 0 || layout.wrap) && inkRight + delta > right + tolerance) {
     if (end !== source.length || boundaries.size || /[\r\n\t]/.test(model.text) ||
         source.some(g=>Math.abs(g.baseline-here.baseline) > .05 ||
           Math.abs((g.style?.size ?? em)-em) > .05)) return false;

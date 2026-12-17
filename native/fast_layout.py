@@ -208,6 +208,10 @@ def anchored_style(m):
         if key!=inherited.get('fontKey'):return None
         face=None
         if ch not in '\n\r\t':
+            # A mixed-font paragraph can include one run with no Unicode
+            # face. Let the regular font resolver handle it, never request
+            # a non-existent font from the browser cache.
+            if not key:return None
             if key not in fonts:
                 fonts[key]=font_data(key);coverage[key]=set(fonts[key]['coverage'])
             face=fonts[key]

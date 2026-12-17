@@ -2,6 +2,7 @@ import { hardGapStarts } from "./hard-gaps.mjs";
 import { sourceLigature, ligatureCoverage, reflowLigatures } from "./ligatures.mjs";
 import { adjustSpacing, preserveLine } from "./preserve-lines.mjs";
 import { angledLayout } from "./angled-text.mjs";
+import { recoverSpacing, placeRecovered, spacingHint } from "./frame-spacing.mjs";
 // Deterministic browser layout. O(characters + runs); measuring is cached by face,
 // size and character. Hard source line breaks are retained in the text model.
 const unsupported = /[\p{Mark}\u0590-\u109f\u200c\u200d\ufb1d-\ufdff\ufe70-\ufefc\u{1ee00}-\u{1eeff}]/u;
@@ -150,6 +151,7 @@ export function fastLayout(m, measure) {
     original = m.originalLayout?.glyphs || [],
     oldText = m.originalLayout?.text;
   const byOffset = new Map(original.map((g) => [g.start, g]));
+  const reference = recoverSpacing(m,measure);
   let adjusted = false, changedSlots = 0;
   const spacing = {};
   let slotCompatible =
@@ -365,7 +367,7 @@ export function fastLayout(m, measure) {
       cachedStyle = { ...m, ...run };
       cachedRun = run;
     }
-    const style = cachedStyle,
+    const style = reference?.slot===offset?reference.style:cachedStyle,
       size = style.size || m.size;
     const measured =
       ch === "\n"
@@ -552,16 +554,19 @@ export function fastLayout(m, measure) {
       vertical: !!vertical,
     };
   const localLine = !column && !geometrySame && !splitLigature && preserveLine(m, gs, anchors);
+  const recovered = !column && !splitLigature && placeRecovered(reference,gs,anchors);
   if (
     !column &&
     !geometrySame &&
     !localLine &&
+    !recovered &&
     m.layoutMode !== "reflow" &&
     hardGapStarts(original).size
   )
     throw Error(
       "原文含固定列间距；本次修改无法保留各列位置，请缩短修改或明确选择段落重排",
     );
+  const spacingData= !recovered && !column && !splitLigature ? spacingHint(m,gs,measure) : null;
   const overflow = gs.some(
     (g) =>
       g.text.trim() &&
@@ -580,9 +585,10 @@ export function fastLayout(m, measure) {
     mappingComplete: true,
     fallbackCount: details.length,
     fallbackDetails: details,
-    ...(geometrySame && (adjusted ? spacing.wrap : m.originalLayout?.wrap) ?
+    ...(spacingData?{spacing:spacingData}:{}),
+    ...(!recovered && geometrySame && (adjusted ? spacing.wrap : m.originalLayout?.wrap) ?
       {wrap:adjusted ? spacing.wrap : m.originalLayout.wrap} : {}),
-    layoutMode: adjusted && geometrySame
+    layoutMode: recovered ? "原始字位" : adjusted && geometrySame
       ? "局部行重排"
       : geometrySame || column
       ? "原始字位"

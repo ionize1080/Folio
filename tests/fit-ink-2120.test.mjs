@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import validation from "../flow-validation.cjs";
 import { originalClip, fitEntry, fitClippedEdit } from "../src/fit-ink.mjs";
 import { pageCandidates } from "../src/flow-page-model.mjs";
-import { sourceStyles } from "../src/flow-style.mjs";
+import { sourceStyles, textHeightScale } from "../src/flow-style.mjs";
 import { editWarnings } from "../src/edit-warnings.mjs";
 import { fastLayout } from "../src/fast-layout.mjs";
 import { createHitTester, hitOffset, hitGlyph } from "../src/flow-hit-test.mjs";
@@ -194,6 +194,41 @@ test("saved explicit spaces use their own rotated matrices without borrowing a n
   assert.deepEqual(get().map(g=>[g.originX,g.baseline]),[[20,90],[28,84],[36,78],[44,72]]);
   objects[2].flowGroup=8;
   assert.equal(get()[2].synthetic,true);
+});
+
+test("leading space runs retain the effective scale and a wide first gap after inverse rotation", () => {
+  for(const scale of [.99999998987,1.000000056,1.125]){
+    const text="  Ab";
+    const objects=[" "," ","A","b"].map((s,i)=>{
+      const x=[20,26,42,51][i];
+      return label(i,s,x,540,7,{flowGroup:3,flowText:text,textSpacingExplicit:true,
+        matrix:[scale,0,0,1,x,540],glyphs:s.trim()?[{text:s,originX:x,baseline:60,x,y:52,w:6,h:9}]:[]});
+    });
+    const m=sourceStyles({...model,text,size:10,frame:{x:20,y:45,width:46,height:19},
+      sources:objects.map(({index})=>({index}))},objects);
+    assert.equal(m.runs[0].start,0);
+    assert.equal(m.runs[0].end,2);
+    assert.equal(m.runs[0].horizontalScale,m.originalLayout.glyphs[0].style.horizontalScale);
+    const result=fastLayout(m,()=>({width:6,fontKey:"test"}));
+    assert.deepEqual(result.glyphs.map(g=>g.originX),[20,26,42,51]);
+  }
+});
+
+test("rotated italic shear does not grow type on every edit, including a separate Tz",()=>{
+  for(const scale of [.72,1,1.25])for(const angle of [0,.26,Math.PI/2,Math.PI]){
+    const c=Math.cos(angle),s=Math.sin(angle);
+    for(const shear of [0,.22,-.35]){
+      const matrix=[scale*c,scale*s,c*shear-s,s*shear+c,50,500];
+      assert.ok(Math.abs(textHeightScale(matrix)-1)<1e-10);
+      const o=label(0,"Text",50,500,20,{matrix,italic:true,syntheticItalic:true});
+      const item=sourceStyles({...model,text:"Text",sources:[{index:0}]},[o]);
+      assert.ok(Math.abs(item.runs[0].horizontalScale-100*scale)<1e-9);
+    }
+  }
+  const item=pageCandidates([label(0,"Book",50,500,20,{matrix:[1,0,.22,1,50,500],
+    italic:true,syntheticItalic:true})],340,610)[0].model;
+  assert.equal(item.size,10);
+  assert.equal(item.runs[0].horizontalScale,100);
 });
 
 test("a single marked range with interleaved numeric columns keeps independent edit targets", () => {

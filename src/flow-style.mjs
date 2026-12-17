@@ -1,3 +1,12 @@
+// Height is the perpendicular distance between transformed baselines. A
+// synthetic italic shear changes the second axis length, not the font size.
+export function textHeightScale([a,b,c,d]){
+  if(!b&&a)return Math.abs(d);
+  if(!a&&b)return Math.abs(c);
+  const baseline=Math.hypot(a,b);
+  return baseline ? Math.abs(a/baseline*d-b/baseline*c) : Math.hypot(c,d);
+}
+
 // Keep UTF-16 style runs with the same text offsets used by the native input.
 function sameRunStyle(a, b) {
   // A PDF can have a separate paint object for every character. Most style
@@ -101,10 +110,10 @@ export function sourceStyles(model, objects) {
       charSpacing: o.charSpacing || 0,
       wordSpacing: o.wordSpacing || 0,
       // PDFium already includes Tz in the text object's first axis. The
-      // second axis sets its effective point size. Applying the raw Tz a
+      // perpendicular component sets its point size. Applying the raw Tz a
       // second time would progressively stretch text on repeated edits.
       horizontalScale: 100 * Math.hypot(o.matrix[0], o.matrix[1]) /
-        Math.hypot(o.matrix[2], o.matrix[3]),
+        Math.max(1e-12,textHeightScale(o.matrix)),
     };
     // A text show can mix two outlines for the same Unicode scalar. Keep
     // the run boundaries on the same logical offsets as the glyph anchors.
@@ -223,6 +232,19 @@ export function sourceStyles(model, objects) {
         return {text:" ",start:i,end:i+1,originX:x,baseline,x,y:baseline,w:0,h:0,
           style:{...first.style,fontKey:o.fontKey||first.style.fontKey}};
       });
+      // Explicit space shows have real text matrices. Include the same
+      // geometry in the editable runs and in the original anchors. Otherwise
+      // a value such as 99.999999% from an inverse rotation compares against
+      // the default 100% and forces the whole paragraph to wrap again.
+      if(runs[0]?.start===count) {
+        const prefix=[];
+        for(const g of leading) {
+          const prev=prefix.at(-1);
+          if(prev && prev.fontKey===g.style.fontKey)prev.end=g.end;
+          else prefix.push({...g.style,start:g.start,end:g.end});
+        }
+        model.runs=prefix.concat(runs);
+      }
       glyphs.unshift(...leading);
     }
   }
