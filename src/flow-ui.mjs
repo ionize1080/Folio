@@ -684,7 +684,8 @@ export function installFlowUI(ctx) {
         mount();
     });
     observer.observe(surface.host, { childList: true, subtree: true });
-    const resizeObserver = new ResizeObserver(() => {
+    const resizeObserver = new ResizeObserver((entries) => {
+      if (closed || !layer.isConnected) return;
       fitPanels();
       positionLayer();
       positionFrame();
@@ -697,12 +698,17 @@ export function installFlowUI(ctx) {
           scale(),
           model.allowOverflow ? null : model.frame,
         );
-      selection();
+      // Zoom keeps the pointer's PDF position anchored. Updating the caret
+      // must not pull the view away from that anchor.
+      selection(!entries.some(entry => entry.target === layer));
       clearTimeout(backgroundTimer);
       backgroundTimer = setTimeout(() => guarded(paintBackground), 100);
     });
     resizeObserver.observe(surface.host);
     resizeObserver.observe(bar);
+    // A zoom can replace the page shell without resizing the host or toolbar.
+    // The layer follows that replacement, including fit-width and wheel zoom.
+    resizeObserver.observe(layer);
     function fitPanels() {
       bar.style.setProperty(
         "--pe-panel-height",
@@ -2172,7 +2178,7 @@ export function installFlowUI(ctx) {
       });
       paintedSelection = { glyphs, start: a, end: b };
     }
-    function selection() {
+    function selection(reveal = true) {
       if (!model || closed) return;
       const glyphs = preview?.glyphs || [],
         a = input.selectionStart,
@@ -2261,7 +2267,7 @@ export function installFlowUI(ctx) {
       composition.style.left = c.x * z + "px";
       composition.style.top = c.y * z + "px";
       composition.style.fontSize = model.size * z + "px";
-      if (!caret.hidden && document.activeElement === input) revealCaret();
+      if (reveal && !caret.hidden && document.activeElement === input) revealCaret();
     }
     // Keep the caret in view. Measured in the next animation frame, so the
     // style writes of a keystroke cost one layout instead of a forced one.

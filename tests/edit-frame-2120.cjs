@@ -27,13 +27,39 @@ async function check(scale) {
     const frame=page.locator(".page-edit-frame");
     await frame.waitFor({state:"visible"});
     await page.waitForFunction(()=>!document.querySelector(".page-edit-input")?.disabled);
+    const input=page.locator(".page-edit-input");
+    await input.press("End");
     await page.mouse.move(20,300);
+    async function checkCaret() {
+      await page.waitForFunction(()=>{
+        const layer=document.querySelector(".page-edit-layer");
+        const base=layer?.querySelector(".page-edit-background");
+        return base && Math.abs(base.width-layer.getBoundingClientRect().width*devicePixelRatio)<1.1;
+      });
+      const state=await frame.evaluate(el=>{
+        const layer=el.parentElement;
+        const {x,y,width}=layer.getBoundingClientRect(), z=width/400;
+        const caret=layer.querySelector(".page-edit-caret").getBoundingClientRect();
+        const field=layer.querySelector(".page-edit-input");
+        return {z,dpr:devicePixelRatio,offset:field.selectionEnd,
+          x:(caret.x-x)/z,y:(caret.y-y)/z,h:caret.height/z,
+          inputX:parseFloat(field.style.left)/z,inputY:parseFloat(field.style.top)/z};
+      });
+      assert.equal(state.offset,10);
+      const tolerance=.54/(state.z*state.dpr)+.035;
+      for (const [key,value] of [["x",164.585],["y",95.875],["h",18.5]]) {
+        assert.ok(Math.abs(state[key]-value)<=tolerance,JSON.stringify(state));
+      }
+      assert.ok(Math.abs(state.x-state.inputX)<=tolerance && Math.abs(state.y-state.inputY)<=tolerance,
+        JSON.stringify(state));
+    }
     for (const zoom of ["1","0.75","1.25","2"]) {
       await page.locator("#zoom").selectOption(zoom);
       await frame.scrollIntoViewIfNeeded();
       await frames();
       await page.waitForTimeout(260);
       await frames();
+      await checkCaret();
       const geom=await frame.evaluate(el=>{
         const {x,y,width:w,height:h}=el.getBoundingClientRect(),css=getComputedStyle(el,"::before");
         return {x,y,w,h,dpr:devicePixelRatio,offset:parseFloat(css.left),rule:parseFloat(css.borderTopWidth),
@@ -66,11 +92,22 @@ async function check(scale) {
       console.log("PASS scale",scale,"zoom",zoom,"four crisp edges",ink[0][0].join(","));
     }
     if (scale===1) {
-      const input=page.locator(".page-edit-input");
       const read=()=>frame.boundingBox();
       await frame.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
       await frames();
       await page.waitForTimeout(240);
+      await frame.evaluate(el=>{
+        const b=el.getBoundingClientRect();
+        el.dispatchEvent(new WheelEvent("wheel",{ctrlKey:true,deltaY:-135,cancelable:true,bubbles:true,
+          clientX:b.x+b.width/2,clientY:b.y+b.height/2}));
+      });
+      await page.waitForFunction(()=>document.querySelector(".page-edit-layer").getBoundingClientRect().width>1010);
+      await checkCaret();
+      await page.locator("#zoom").selectOption("2");
+      await page.waitForFunction(()=>Math.abs(document.querySelector(".page-edit-layer").getBoundingClientRect().width-800)<1);
+      await checkCaret();
+      await frame.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
+      await frames();
       const before=await read();
       const drag=async (target,dx,dy,u=.5,v=.5)=>{
         const b=await target.boundingBox(), x=b.x+b.width*u, y=b.y+b.height*v;
