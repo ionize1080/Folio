@@ -2,6 +2,57 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft} from "../src/transcribed-text.mjs";
 
+import {paragraphSelection,paragraphRegion,reviewRange} from "../src/paragraph-ocr.mjs";
+
+import {visualRows} from "../src/flow-regions.mjs";
+
+test("same-size outline digits stay between their source words despite a small baseline shift",()=>{
+  const part=(index,base,u,size=10,review=true)=>({
+    base,u,end:u+5,o:{index,size,glyphs:[review?{reviewKey:key}:{}]},
+  });
+  const group=(...items)=>visualRows(items,{direction:"ltr",rotation:0})
+    .map(row=>row.parts.map(q=>q.o.index));
+  const a=part(0,40,10),b=part(2,40,22);
+  assert.deepEqual(group(a,part(1,41.52,16),b),[[0,1,2]]);
+  assert.deepEqual(group(a,part(1,38.4,16),b),[[0,1,2]]);
+  assert.equal(group(a,part(1,41.5,16,7),b).length,2);
+  assert.equal(group(a,part(1,41.5,16,10,false),b).length,2);
+  assert.equal(group(a,part(1,43,16),b).length,2);
+  assert.equal(group(a,part(1,41.5,95),b).length,2);
+  const heading=part(-1,38.6,3,18);
+  const digit=part(1,41,16);
+  assert.deepEqual(group(heading,a,digit,b),[[-1,0,1,2]]);
+  assert.equal(digit.base,41);
+  assert.deepEqual(group(a,part(1,42,16),b),[[0,1,2]]);
+  assert.equal(group(a,part(4,42,16),b).length,2);
+});
+
+test("paragraph OCR excludes only nearby visible objects outside the selection",()=>{
+  const objects=[
+    {index:0,type:"text",bounds:[10,32,40,44],renderMode:0},
+    {index:1,type:"text",bounds:[44,32,53,44],renderMode:0},
+    {index:2,type:"text",bounds:[57,32,82,44],renderMode:1},
+    {index:3,type:"text",bounds:[10,11,82,20],renderMode:2},
+    {index:4,type:"text",bounds:[44,33,50,42],renderMode:3},
+    {index:5,type:"path",bounds:[12,33,80,42]},
+    {index:6,type:"text",bounds:[83,32,90,44],renderMode:2},
+  ];
+  const model={size:12,sources:[{index:0},{index:2}]},result={objects,size:[100,100]};
+  const expected={count:7,selected:[[0,10,32,40,44],[2,57,32,82,44]],
+    exclude:[[1,44,32,53,44],[6,83,32,90,44]]};
+  for(const pageRotation of [0,90,180,270]){
+    const info={...result,pageRotation};
+    assert.deepEqual(paragraphSelection(model,info),expected);
+    const region=paragraphRegion(model,info);
+    assert.equal(region.length,4);
+    assert.ok(region.every(n=>n>=0&&n<=1));
+  }
+  assert.equal(paragraphSelection({sources:[{index:4}]},result),undefined);
+  assert.equal(paragraphSelection({sources:[{index:3}]},result),undefined);
+  assert.equal(paragraphSelection({sources:[{index:1},{index:99}]},result),undefined);
+  assert.equal(paragraphSelection({sources:[]},result),undefined);
+});
+
 const key="5".repeat(32),restored="b".repeat(32);
 const slot=(code,i,overrides={})=>({
   start:i,end:i+1,text:String.fromCodePoint(code),reviewCode:code,reviewKey:key,
@@ -16,6 +67,22 @@ const accept=async(cmd,payload)=>{
   assert.equal(payload.faces.length,1);
   return {keys:[restored]};
 };
+
+test("locate count and repeated-letter discrepancies without splitting surrogate pairs",()=>{
+  const glyphs=[slot(1,0),slot(2,1),{text:"\n",synthetic:true},slot(3,3),slot(1,4)];
+  const source=raw(glyphs);
+  const text="𠀀 乙\n𠀁丁";
+  const issue=transcriptionPlan(source,text);
+  assert.equal(issue.reason,"conflict");
+  assert.deepEqual(reviewRange(text,issue.current),[7,8]);
+  assert.deepEqual(reviewRange(text,issue.previous),[0,2]);
+  const short="𠀀乙\n字";
+  const count=transcriptionPlan(source,short);
+  assert.deepEqual(count,{reason:"count",line:1,expected:2,actual:1});
+  assert.deepEqual(reviewRange(short,count),[4,5]);
+  assert.deepEqual(transcriptionPlan(source,"甲乙丙"),{reason:"count",line:0,expectedRows:2,actualRows:1});
+  assert.deepEqual(transcriptionPlan(source,"甲乙\n丙甲\n"),{reason:"count",line:2,expectedRows:2,actualRows:3});
+});
 
 test("OCR review checks one-to-one assignments across lines and separately per face",()=>{
   const model=raw([slot(1,0),slot(2,1),{text:"\n",synthetic:true},slot(1,3)]);

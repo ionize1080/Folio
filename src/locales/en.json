@@ -4294,5 +4294,13 @@
   "清除位置条件": "Clear position",
   "用选中文字的样式生成书签": "Generate bookmarks from the selected text style",
   "未能定位文字样式，请选择同一行内的标题文字": "Could not locate the text style. Select heading text on one line.",
-  "标题取样": "Sample heading"
+  "标题取样": "Sample heading",
+  "已排除相邻文字": "Nearby text excluded",
+  "适合选区": "Fit selection",
+  "放大原图": "Enlarge preview",
+  "原图有 {0} 行，当前有 {1} 行，请核对换行。": "The source has {0} lines and the draft has {1}. Check the line breaks.",
+  "第 {0} 行有 {1} 个字形，当前有 {2} 个非空白字符。": "Line {0} has {1} source glyphs and {2} non-space characters in the draft.",
+  "定位第 {0} 行": "Go to line {0}",
+  "定位第 {0} 行第 {1} 字": "Go to line {0}, character {1}",
+  "对照第 {0} 行第 {1} 字": "Compare line {0}, character {1}"
 }

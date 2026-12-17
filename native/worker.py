@@ -284,7 +284,7 @@ def recognize(pdf,r,args):
   loaded=time.perf_counter()
   from ocr_raster import resolution,uses_jpx,jpx_image
   scale=resolution(page,number(args.get('dpi',180),72,300))
-  jpx=uses_jpx(page);recovered=False
+  jpx=uses_jpx(page);recovered=False;excluded=0
   if jpx and args.get('_readerBitmap'):
    from ocr_raster import verified_bitmap
    img=verified_bitmap(page,scale,args['_readerBitmap']);recovered=True
@@ -297,7 +297,10 @@ def recognize(pdf,r,args):
      return {'readerRequest':fallback_request(page,args,scale)}
     raise ValueError('此页的 JPEG 2000 图像无法解码，原件未更改。可单独重试此页。') from exc
   else:
-   bmp=page.render(scale=scale);img=bmp.to_pil().convert('RGB')
+   from ocr_raster import paragraph_bitmap
+   selection=args.get('paragraphSelection') if args.get('region') and args.get('paragraphPreview') is True else None
+   bmp,excluded=paragraph_bitmap(page,scale,selection)
+   img=bmp.to_pil().convert('RGB')
   w,h=img.size;rx=ry=0;region=args.get('region')
   if region:
    x,y,rw,rh=[number(v,0,1) for v in region];rx=int(x*w);ry=int(y*h)
@@ -319,8 +322,9 @@ def recognize(pdf,r,args):
   diagnostics.update(rasterizer=('PDF.js' if args.get('_readerBitmap') else 'Ghostscript') if jpx else 'PDFium',effectiveDpi=round(72*scale,2))
   if recovered:diagnostics['renderWarning']='原文件中的 JPEG 2000 图像有解码异常，请对照原页核对识别结果'
   if preview:
+   if excluded:diagnostics['excludedTextObjects']=excluded
    with img.copy() as small:
-    small.thumbnail((1350,510))
+    small.thumbnail((1800,1600))
     picture=io.BytesIO();small.save(picture,'PNG')
     diagnostics['paragraphPreview']=base64.b64encode(picture.getvalue()).decode('ascii')
   def native(pt):

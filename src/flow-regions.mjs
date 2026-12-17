@@ -101,11 +101,40 @@ function project(o, h, d) {
         : o.matrix[4] * vx + (h - o.matrix[5]) * vy,
   };
 }
+// A single unlabelled line can alternate between several embedded faces.
+// Group only consecutive, similarly sized slots in source order. The
+// representative baseline is used for row grouping, never to place ink.
+function outlineRows(items) {
+  let normalized, start = 0;
+  while(start < items.length) {
+    const first=items[start];
+    if(!first.o.glyphs?.[0]?.reviewKey) { start++; continue; }
+    const em=first.o.size;
+    let lo=first.base, hi=lo, end=start+1;
+    for(;end<items.length;end++) {
+      const p=items[end], prev=items[end-1], gap=p.u-prev.end;
+      if(!p.o.glyphs?.[0]?.reviewKey || p.o.index!==prev.o.index+1 ||
+         Math.abs(p.o.size-em)>em*.03 || gap < -em*.3 || gap>em*1.8 ||
+         Math.max(hi,p.base)-Math.min(lo,p.base)>em*.22) break;
+      lo=Math.min(lo,p.base);hi=Math.max(hi,p.base);
+    }
+    if(hi>lo && end-start>1) {
+      normalized ||= items.slice();
+      const bases=items.slice(start,end).map(p=>p.base).sort((a,b)=>a-b);
+      const base=bases[Math.floor(bases.length/2)];
+      for(let j=start;j<end;j++) normalized[j]={...items[j],base};
+    }
+    start=end;
+  }
+  return normalized||items;
+}
+
 // A style change creates another PDF text object, not another line or column.
 export function visualRows(items, d, gapEm = 2.1) {
   // Inline Latin and CJK fonts can use slightly different baselines on the
   // same printed line. Order these runs together before looking for gutters.
   // Scale down for tiny labels and cap the tolerance below a superscript.
+  if(!d.rotation&&d.direction==="ltr"&&d.writingMode!=="vertical-rl")items=outlineRows(items);
   const bands = [];
   for (const item of [...items].sort((a, b) => a.base - b.base)) {
     let band = bands.at(-1);

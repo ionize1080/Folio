@@ -8658,5 +8658,29 @@
   ],
   "标题取样": [
     "src/heading-controls.mjs"
+  ],
+  "已排除相邻文字": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "适合选区": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "放大原图": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原图有 {0} 行，当前有 {1} 行，请核对换行。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "第 {0} 行有 {1} 个字形，当前有 {2} 个非空白字符。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "定位第 {0} 行": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "定位第 {0} 行第 {1} 字": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "对照第 {0} 行第 {1} 字": [
+    "src/paragraph-ocr.mjs"
   ]
 }

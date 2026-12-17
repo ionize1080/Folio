@@ -70,6 +70,171 @@ def _preserved(model, old):
     return True
 
 
+def _replay(stream, mapped, desc, indices, cache):
+    """Keep the logical reading order of a line interrupted by other ink.
+
+    Paint the reviewed shows at one end with their exact original text
+    positions. Rewind the line matrix if needed. Removing any advance
+    is safe only when the following show resets its origin. This also keeps
+    the font, leading and every non-selected show at their original values.
+    """
+    from content import crossed_paints
+    ops = stream.operations
+    first, last = mapped[indices[0]], mapped[indices[-1]]
+    positions = {mapped[i]['at'] for i in indices}
+    if (len(indices) > 1024 or last['at'] - first['at'] > 8192 or not last.get('end')
+            or any(desc[i].get('renderMode') != 0 or mapped[i].get('complexGraphics')
+                   or mapped[i].get('invalidTransform') for i in indices)):
+        return None
+    # PDFium sorts neighbouring objects sharing a baseline by x. If a
+    # different column continues the first line, emit this paragraph first.
+    # For a preceding column on the new line emit it after that column.
+    first_gap = next(((i, j) for i, j in zip(indices, indices[1:]) if j > i + 1), None)
+    if not first_gap:
+        return None
+    before_gap, after_gap = first_gap
+    a = desc[before_gap].get('bounds')
+    b = desc[after_gap].get('bounds')
+    side = desc[before_gap + 1].get('bounds')
+    if not (a and b and side):
+        return None
+    def same_row(x, y):
+        return max(x[1], y[1]) < min(x[3], y[3])
+    anchor = first['at'] if same_row(a, side) else last['at']
+    if any(crossed_paints(mapped, desc, set(indices), set(), anchor, cache)):
+        return None
+    start = first['at']
+    while start > first['begin'] and last['at'] - start < 8192 and ops[start][1] != b'Tm':
+        start -= 1
+    if ops[start][1] != b'Tm':
+        return None
+
+    # An isolated inline image can interrupt a paragraph without changing
+    # its graphics state. Never cross a path, layer, clip or new gs.
+    boundary = None
+    if first['begin'] != last['begin']:
+        boundary = first['end']
+        if (not boundary or last['begin'] - boundary != 5
+                or boundary - first['begin'] > 8192
+                or first.get('clipBounds') != last.get('clipBounds')):
+            return None
+        gap = ops[boundary+1:last['begin']]
+        if ([op for _, op in gap] != [b'q', b'cm', b'INLINE IMAGE', b'Q']
+                or ops[first['begin']+1][1] != b'gs'
+                or ops[first['begin']+1] != ops[last['begin']+1]
+                or any(op not in (b'Tm', b'Td', b'TD', b'Tf', b'Tj', b'TJ')
+                       and not (op == b'Tr' and args == [0])
+                       for args, op in ops[first['begin']+2:start])):
+            return None
+        # A clipping text mode takes effect at ET, not when its glyphs draw.
+        if any(desc[j].get('renderMode', 7) >= 4
+               for j in range(indices[0], -1, -1)
+               if mapped[j].get('begin') == first['begin']):
+            return None
+
+    # Td is relative to the text *line* matrix, independent of Tj advance.
+    # On the additional pass TD must not change leading. Leave the original
+    # TD in the source stream to perform that state change at the right time.
+    recipe, pending = [], []
+    positioned = reset = False
+    for j in range(start, last['at'] + 1):
+        args, op = ops[j]
+        if boundary is not None and boundary <= j <= last['begin'] + 1:
+            positioned = reset = False
+            pending = []
+        elif op in (b'Tm', b'Td', b'TD'):
+            if op == b'Tm':
+                pending = []
+                positioned = True
+            if not positioned:
+                return None
+            pending.append((args, b'Td' if op == b'TD' else op))
+            reset = True
+        elif op in (b'Tj', b'TJ'):
+            if j in positions:
+                if not reset:
+                    return None
+                recipe.extend(pending)
+                pending = []
+                recipe.append(j)
+            elif recipe and not reset:
+                return None
+            reset = False
+        elif op == b'Tf' or (op == b'Tr' and args == [0]):
+            continue
+        else:
+            return None
+    if [v for v in recipe if isinstance(v, int)] != sorted(positions):
+        return None
+    for j in range(last['at'] + 1, min(last['end'] + 1, last['at'] + 8193)):
+        op = ops[j][1]
+        if op in (b'Tj', b'TJ'):
+            return None
+        if op in (b'Tm', b'Td', b'TD', b'T*', b"'", b'"', b'ET'):
+            return anchor, recipe
+    return None
+
+
+def _markers(model, parts):
+    """Mark each contiguous span without enclosing other page content."""
+    import secrets
+    from pypdf.generic import TextStringObject
+    if len(parts) == 1:
+        return [paragraph_operations([], model['text'], model.get('softBreaks', []))]
+    # Every span is valid on its own, including if an external editor later
+    # removes or duplicates one span. Newlines belong to the preceding run.
+    series = secrets.token_hex(16)
+    text = model['text']
+    breaks = set(model.get('softBreaks', []))
+    markers = []
+    cursor = 0
+    for i, (_, _, start) in enumerate(parts):
+        end = parts[i+1][2] if i+1 < len(parts) else len(text)
+        offsets, base = [], cursor
+        for ch in text[start:end]:
+            if cursor in breaks:
+                offsets.append(cursor-base)
+            cursor += 2 if ord(ch)>0xffff else 1
+        begin, finish = paragraph_operations([], text[start:end], offsets)
+        begin[0][1][NameObject('/FolioSeries')] = TextStringObject(f'{series}.{i}.{len(parts)}')
+        markers.append((begin,finish))
+    return markers
+
+
+def rejoin(parts):
+    """Join complete, ordered series only. Never infer ownership over gaps."""
+    import re
+    groups = {}
+    for token,mark in parts:
+        if (not isinstance(token,str) or len(token)>44 or
+                not re.fullmatch(r'[0-9a-f]{32}\.[0-9]{1,5}\.[0-9]{1,5}',token)):
+            continue
+        key, pos, total = token.split('.')
+        groups.setdefault(key,[]).append((int(pos),int(total),mark))
+    for items in groups.values():
+        if not 2<=len(items)<=4096 or any(i!=n or total!=len(items)
+                for n,(i,total,_) in enumerate(items)):
+            continue
+        if any(not m['objects'] or m['flowSoftBreaks'] is None or not m['flowText']
+                or m['mcid'] is not None or m['text'] is not None or m['insideOwned']
+                or any(o['type']!='text' or o.get('flowGroup')!=m['at'] or
+                       o.get('structureScopes') or o.get('semanticScopes')
+                       for o in m['objects']) for _,_,m in items):
+            continue
+        length = sum(len(m['flowText']) for _,_,m in items)
+        count = sum(len(m['objects']) for _,_,m in items)
+        if length>32768 or length*count>8*1024*1024:
+            continue
+        text = ''.join(m['flowText'] for _,_,m in items)
+        offset, breaks = 0, []
+        for _,_,m in items:
+            breaks.extend(offset+p for p in m['flowSoftBreaks'])
+            offset += len(m['flowText'].encode('utf-16-le'))//2
+        for _,_,m in items:
+            for obj in m['objects']:
+                obj.update(flowGroup=items[0][2]['at'], flowText=text, flowSoftBreaks=breaks)
+
+
 def patch(writer, page, stream, mapped, desc, flow, cache):
     """Return replacements only for an unchanged one-to-one transcription."""
     from content import raw_strings, _page_resources
@@ -78,32 +243,41 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
     if not model.get('reviewedShapes') or not _preserved(model, old):
         return None
     indices = [o['index'] for o in flow['sources']]
-    if not indices or indices != list(range(indices[0],indices[0]+len(indices))):
+    if not indices or any(x>=y for x,y in zip(indices,indices[1:])):
         return None
     if 'reviewTf' not in cache:
         cache['reviewTf'] = _font_states(stream)
     current = cache['reviewTf']
     resources = _page_resources(page)
     fonts = resources['/Font']
-    glyphs = [g for g in old['glyphs'] if not g.get('synthetic')]
+    slots = [(g,i) for i,g in enumerate(old['glyphs']) if not g.get('synthetic')]
+    glyphs = [g for g,_ in slots]
+    origins = [i for _,i in slots]
     if ''.join(g['text'] for g in old['glyphs']) != model['text']:
         return None
     at, names, codes, seen = 0, {}, {}, {}
-    first, last = mapped[indices[0]], mapped[indices[-1]]
-    if (first.get('begin') is None or first['begin'] != last.get('begin') or
-            first['at'] > last['at'] or last['at']-first['at'] > 200000):
-        return None
-    for _, op in stream.operations[first['at']:last['at']+1]:
-        if op in (b'BDC',b'BMC',b'EMC',b'BT',b'ET',b'q',b'Q',b'gs'):
-            return None
+    parts = []
+    previous = None
     for idx in indices:
         entry, obj = mapped[idx], desc[idx]
         position = entry['at']
-        if (not current.get(position) or entry.get('begin') != first['begin']
+        if (not current.get(position) or entry.get('begin') is None
                 or any(k in entry for k in ('flowGroup','keepAlternative','actualText'))
                 or entry.get('structureScopes') or entry.get('semanticScopes')
                 or 'formScope' in obj or not obj.get('glyphs')):
             return None
+        if at >= len(glyphs) or (previous is not None and position <= mapped[previous]['at']):
+            return None
+        if previous is None or previous+1 != idx or mapped[previous]['begin']!=entry['begin']:
+            parts.append([position,position,origins[at]])
+        else:
+            if position - parts[-1][1] > 200000:
+                return None
+            for _,op in stream.operations[parts[-1][1]+1:position]:
+                if op in (b'BDC',b'BMC',b'EMC',b'BT',b'ET',b'q',b'Q',b'gs'):
+                    return None
+            parts[-1][1]=position
+        previous=idx
         name, _ = current[position]
         if name not in fonts or '/ToUnicode' in fonts[name]:
             return None
@@ -139,7 +313,10 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
                 return None
         if verified[identity] != proposed:
             return None
-    begin, end = paragraph_operations([], model['text'], model.get('softBreaks', []))
+    if len(parts)>4096 or (len(parts)>1 and len(indices)*len(model['text'])>8*1024*1024):
+        return None
+    replay = _replay(stream, mapped, desc, indices, cache) if len(parts)>1 else None
+    markers = _markers(model, parts[:1] if replay else parts)
     used = cache.setdefault('reviewAliases', {})
     # Never add entries to an inherited/shared dictionary. Reuse our
     # private copy only while it is still this page's active font table.
@@ -171,6 +348,23 @@ def patch(writer, page, stream, mapped, desc, flow, cache):
             ([aliases[name], current[position][1]], b'Tf'),
             ([raw_strings(v) for v in args], op), (current[position], b'Tf'),
         ]
-    result[first['at']].insert(0, begin)
-    result[last['at']].append(end)
+    if replay:
+        anchor, replay = replay
+        begin, end = markers[0]
+        ordered = [begin]
+        for item in replay:
+            if isinstance(item,int):
+                ordered.extend(result[item])
+                result[item]=[]
+            else:
+                ordered.append(item)
+        first = parts[0][0]
+        result[anchor] = ordered + [end]
+        if anchor == first:
+            result[first].extend(replay[:replay.index(first)])
+            result[first].append((current[first], b'Tf'))
+        return result
+    for (start, stop, _), (begin, end) in zip(parts, markers):
+        result[start].insert(0, begin)
+        result[stop].append(end)
     return result

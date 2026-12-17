@@ -124,8 +124,12 @@ def attach(obj, entry, operation, evidence):
                    for item in parts if isinstance(item, (str, bytes)))
     key, codes = evidence
     glyphs = obj.get('glyphs', [])
+    # PDFium can append a virtual space when the next object shares this
+    # baseline. It has neither a source byte nor a painted glyph. Keep the
+    # full byte and glyph checks even when such a separator is reported.
+    expected = raw.decode('latin-1')
     if (len(raw) != len(glyphs) or not raw or not all(c in codes for c in raw)
-            or obj['text'] != raw.decode('latin-1')
+            or obj['text'] not in (expected, expected + ' ')
             or any(g.get('text') != chr(c) for g,c in zip(glyphs, raw))):
         return
     for g, code in zip(glyphs, raw):

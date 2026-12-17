@@ -14,21 +14,36 @@ function splitRows(glyphs){
   return lines;
 }
 
+const printedGlyphs=row=>row.filter(g=>!g.synthetic&&!(!g.reviewKey&&/^\s$/u.test(g.text)));
+
 // Never align by string length alone across rows. Require an unambiguous
 // one-to-one mapping in each face, including repeated occurrences. One bad
 // line must not shift every glyph on the page by a character.
 export function transcriptionPlan(model,text){
-  const failure=reason=>({reason});
-  if(!hasSourceShapes(model))return failure("no-face");
+  if(!hasSourceShapes(model))return {reason:"no-face"};
   const lines=splitRows(model.originalLayout.glyphs);
   const labels=text.split("\n");
-  if(lines.length!==labels.length)return failure("count");
+  let line=0;
+  const failure=(reason,details={})=>({
+    reason,
+    line:Math.min(line,labels.length-1),
+    ...details,
+  });
+  if(lines.length!==labels.length){
+    while(line<Math.min(lines.length,labels.length)){
+      const expected=printedGlyphs(lines[line]).length;
+      const actual=Array.from(labels[line]).filter(x=>!/\s/u.test(x)).length;
+      if(expected!==actual)break;
+      line++;
+    }
+    return failure("count",{expectedRows:lines.length,actualRows:labels.length});
+  }
   const faces=new Map(),rows=[];
   let count=0;
-  for(let i=0;i<lines.length;i++){
-    const original=lines[i],tokens=Array.from(labels[i]);
-    const printed=original.filter(g=>!g.synthetic&&!(!g.reviewKey&&/^\s$/u.test(g.text)));
-    if(printed.length!==tokens.filter(x=>!/^\s$/u.test(x)).length)return failure("count");
+  for(;line<lines.length;line++){
+    const tokens=Array.from(labels[line]),printed=printedGlyphs(lines[line]);
+    const actual=tokens.filter(x=>!/\s$/u.test(x)).length;
+    if(printed.length!==actual)return failure("count",{expected:printed.length,actual});
     let at=0;
     const row=[];
     for(let j=0;j<tokens.length;j++){
@@ -59,7 +74,23 @@ export function transcriptionPlan(model,text){
       if(!faces.has(key))faces.set(key,{index:faces.size,key,slots:new Map(),codes:new Map()});
       const face=faces.get(key);
       if((face.slots.has(code)&&face.slots.get(code)!==ch)||
-         (face.codes.has(ch)&&face.codes.get(ch)!==code))return failure("conflict");
+         (face.codes.has(ch)&&face.codes.get(ch)!==code)){
+        // Only scan for the first occurrence on a conflict. Input offsets
+        // are UTF-16 even when the conflicting glyph is supplementary.
+        const current={line,offset:tokens.slice(0,j).join("").length,length:ch.length};
+        let previous;
+        for(let i=0;i<=line&&!previous;i++){
+          let offset=0;
+          for(const item of rows[i]||row){
+            if(item.face===face.index&&(item.source.reviewCode===code||item.ch===ch)){
+              previous={line:i,offset,length:item.ch.length};
+              break;
+            }
+            offset+=item.ch.length;
+          }
+        }
+        return failure("conflict",{current,previous});
+      }
       face.slots.set(code,ch);face.codes.set(ch,code);
       row.push({ch,source:g,face:face.index});count++;
     }

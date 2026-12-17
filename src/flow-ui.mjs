@@ -18,7 +18,7 @@ import {
 import { analyzePage, inspectPage, nativeRequest, releaseSource, flowPageRequest } from "./native-source.mjs";
 import { fontLabel } from "./font-label.mjs";
 import {hasSourceShapes,needsTranscription} from "./transcribed-text.mjs";
-import {paragraphRegion, paragraphText, reviewParagraph, suspectEncoding} from "./paragraph-ocr.mjs";
+import {paragraphRegion, paragraphSelection, paragraphText, reviewParagraph, suspectEncoding} from "./paragraph-ocr.mjs";
 import {reviewedBitmapText} from "./bitmap-text.mjs";
 import { visualCaretMove } from "./text-navigation.mjs";
 import { mergeSelectionRects } from "./selection-geometry.mjs";
@@ -438,9 +438,10 @@ export function installFlowUI(ctx) {
       recognizing=readParagraph.disabled=true;
       readParagraph.textContent="正在识别…";
       try {
-        const recognized=await call("ocr",{page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true});
+        const recognized=await call("ocr",{page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true,
+          paragraphSelection:paragraphSelection(model,result)});
         if (!current()) return;
-        const review=needsTranscription(model)?{model,request:call}:null;
+        const review=needsTranscription(model)?{model,request:call,pageBox:result.pageBox}:null;
         reviewParagraph(ctx,recognized,(text,draft)=>{
           if (!current()) {toast("段落已更改，请重新识别");return;}
           if (text===model.text&&!draft) {input.focus({preventScroll:true});return;}
@@ -1087,14 +1088,15 @@ export function installFlowUI(ctx) {
       status("正在识别…");
       recognizing = readParagraph.disabled = true;
       try {
-        const recognized = await call("ocr", {page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true,maskBoxes:candidate.maskBoxes});
+        const recognized = await call("ocr", {page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true,
+          paragraphSelection:paragraphSelection(candidate,result),maskBoxes:candidate.maskBoxes});
         if (!current()) return;
         status("核对段落文字");
         reviewParagraph(ctx, recognized, (value,transcribed) => guarded(async () => {
           if (!current()) { toast("段落已更改，请重新识别"); return; }
           const draft = transcribed || reviewedBitmapText(candidate, value, recognized.diagnostics?.maskFont, paragraphText(recognized.blocks));
           await activate(draft, null, null, true);
-        }),review?{model:candidate,request:call}:null);
+        }),review?{model:candidate,request:call,pageBox:result.pageBox}:null);
       } finally {
         recognizing = false;
         readParagraph.disabled = activationRunning;

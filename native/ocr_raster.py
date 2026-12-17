@@ -32,6 +32,67 @@ def uses_jpx(page):
                for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]))
 
 
+def paragraph_bitmap(page, scale, selection):
+    """Render text in a verified selection without painting nearby labels.
+
+    Inspection can expand a Form while OCR works with the original page.
+    Fall back to the full crop whenever the two object lists disagree.
+    Only temporarily hide active text without a clipping effect. Restore
+    the complete state even when rendering raises on a malformed page.
+    """
+    import ctypes as c
+    import pypdfium2.raw as raw
+
+    def render():
+        return page.render(scale=scale), 0
+
+    if not isinstance(selection, dict) or not hasattr(raw, 'FPDFPageObj_SetIsActive'):
+        return render()
+    count = raw.FPDFPage_CountObjects(page)
+    if count != selection.get('count'):
+        return render()
+    left, bottom, _, _ = page.get_bbox()
+    offset = (left, bottom, left, bottom)
+    seen, targets = set(), []
+    for group in ('selected', 'exclude'):
+        entries = selection.get(group)
+        if not isinstance(entries, list) or not 0 < len(entries) <= 4096:
+            return render()
+        for entry in entries:
+            if not isinstance(entry, list) or len(entry) != 5:
+                return render()
+            i = entry[0]
+            if type(i) is not int or not 0 <= i < count or i in seen:
+                return render()
+            seen.add(i)
+            obj = raw.FPDFPage_GetObject(page, i)
+            if not obj or raw.FPDFPageObj_GetType(obj) != raw.FPDF_PAGEOBJ_TEXT:
+                return render()
+            active = c.c_int()
+            box = [c.c_float() for _ in offset]
+            if (raw.FPDFTextObj_GetTextRenderMode(obj) not in (0, 1, 2)
+                    or not raw.FPDFPageObj_GetIsActive(obj, c.byref(active)) or not active.value
+                    or not raw.FPDFPageObj_GetBounds(obj, *map(c.byref, box))):
+                return render()
+            if not all(type(v) in (int, float) and abs(v + d - a.value) <= .01
+                       for v, d, a in zip(entry[1:], offset, box)):
+                return render()
+            if group == 'exclude':
+                targets.append(obj)
+    hidden = []
+    try:
+        for obj in targets:
+            if not raw.FPDFPageObj_SetIsActive(obj, False):
+                break
+            hidden.append(obj)
+        else:
+            return page.render(scale=scale), len(hidden)
+    finally:
+        for obj in hidden:
+            raw.FPDFPageObj_SetIsActive(obj, True)
+    return render()
+
+
 def fallback_request(page, args, scale):
     """Export only the affected display page for the isolated PDF.js renderer."""
     import pikepdf

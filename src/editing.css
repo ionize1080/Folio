@@ -369,6 +369,34 @@
   gap: 6px;
   margin: 0;
 }
+.paragraph-ocr, .paragraph-ocr figure { grid-template-columns: minmax(0,1fr); min-width: 0; }
+.paragraph-ocr figure[hidden], .paragraph-ocr button[hidden] { display: none; }
+.paragraph-original .proof-mark {
+  position: absolute;
+  pointer-events: none;
+  border: 1px solid #1266d6;
+  background: #1266d619;
+  box-shadow: 0 0 0 1px #fffd;
+  box-sizing: border-box;
+}
+.paragraph-original { position: relative; max-height: min(230px,29vh); overflow: hidden; }
+.paragraph-original.expanded { overflow: auto; overscroll-behavior: contain; }
+.paragraph-original.expanded img { width: auto; min-width: 100%; max-width: none; max-height: none; }
+.paragraph-original:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.paragraph-ocr figcaption { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.paragraph-ocr button {
+  border: 0;
+  padding: 3px 7px;
+  min-height: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  background: transparent;
+  border-radius: var(--r-xs);
+  cursor: pointer;
+}
+.paragraph-ocr button:hover, .paragraph-ocr button[aria-pressed=true] { background: var(--accent-soft); }
+.transcription-choice button { margin-top: 5px; }
 .paragraph-ocr img {
   display: block;
   box-sizing: border-box;

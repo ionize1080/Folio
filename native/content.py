@@ -64,6 +64,7 @@ def map_objects(page):
     unresolved=set()
     clipping=clip_states(stream.operations,unresolved)
     objects=[]; start=None; shown=[];path_started=False;marks=[];graphics={};graphics_stack=[]
+    reviewed_parts=[]
     res=_page_resources(page)
     fonts=res.get('/XObject',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     for i,(args,op) in enumerate(stream.operations):
@@ -93,6 +94,8 @@ def map_objects(page):
             from text_semantics import soft_break_offsets
             flow_soft=soft_break_offsets(flow_text,properties.get('/FolioSoftBreaks')) if isinstance(properties,dict) else None
             marks.append({'flowText':flow_text,'flowSoftBreaks':flow_soft,'text':value,'mcid':properties.get('/MCID') if isinstance(properties,dict) else None,'owned':bool(args and args[0]=='/FolioOwnedContent'),'insideOwned':any(m.get('owned') for m in marks),'objects':[],'at':i})
+            if flow_text is not None and '/FolioSeries' in properties:
+                marks[-1]['series']=properties.get('/FolioSeries')
             if flow_text is not None and properties.get('/FolioDirection') in ('/R2L','/L2R'):
                 marks[-1]['flowDirection']='rtl' if properties['/FolioDirection']=='/R2L' else 'ltr'
                 from bidi_text import read_hint
@@ -121,6 +124,7 @@ def map_objects(page):
                 for obj in mark['objects']:
                     obj.setdefault('layers',[]).append((mark['layer'],mark['at'],i))
             if isinstance(mark.get('flowText'),str):
+                if 'series' in mark:reviewed_parts.append((mark['series'],mark))
                 from form_compat import balanced
                 scope={'at':mark['at'],'end':i,'count':len(mark['objects']),'clips':clipping.get(mark['at'],())}
                 reflowable=mark['insideOwned'] and balanced(stream.operations[mark['at']+1:i]) and clipping.get(i,())==scope['clips']
@@ -167,6 +171,9 @@ def map_objects(page):
     for mark in marks:
         if 'keepAlternative' in mark:
             for obj in mark['objects']:obj['keepAlternative']=True
+    if reviewed_parts:
+        from outline_transcription import rejoin
+        rejoin(reviewed_parts)
     for obj in objects:
         obj['clipBounds']=clipping.get(obj['at'],())
         if obj['at'] in unresolved:obj['invalidTransform']=True
