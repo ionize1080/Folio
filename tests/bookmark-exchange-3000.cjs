@@ -34,8 +34,12 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
       }
       const box=d.getBoundingClientRect();
       if(box.top<0 || box.bottom>innerHeight+.5 || box.left<0 || box.right>innerWidth+.5)out.push(box);
-      if(document.documentElement.lang.startsWith("en") &&
-         /[\u4e00-\u9fff]/.test([...d.querySelectorAll("label,button,th,.hint,.bx-format small")].map(n=>n.innerText).join("")))out.push("translation");
+      if(document.documentElement.lang.startsWith("en")) {
+        for (const el of d.querySelectorAll("label,button,th,.hint,.bx-format small")) {
+          if(!el.closest('[translate="no"]') && /[\u4e00-\u9fff]/.test(el.innerText))
+            out.push(["translation",el.id,el.innerText]);
+        }
+      }
       return out;
     });
     await q("#modal").screenshot({path:path.join(out,label+".png"),scale:"css"});
@@ -149,7 +153,42 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await q("#xchg-only").check();
     assert.equal(await q("#xchg-list tr").count(),1);
     assert.match(await q("#xchg-list").innerText(),/页码标签重复/);
-    await q("#xchg-only").uncheck();
+    // Excluding every warning must keep all clean rows, even on other pages.
+    await q("#xchg-all").click();
+    assert.equal(await q("#xchg-pick-162").isChecked(),false);
+    assert.match(await q("#xchg-report").textContent(),/163 \/ 164/);
+    await q("#xchg-all").click();
+    await q("#xchg-edit-162").click();
+    const editor=q("#xchg-editor");
+    await editor.waitFor();
+    assert.equal(await q("#xchg-candidates button").count(),1);
+    await q("#xchg-page").fill("8");
+    assert.equal(await q("#xchg-set").isDisabled(),true);
+    await page.keyboard.press("Escape");
+    await editor.waitFor({state:"hidden"});
+    await q("#xchg-edit-162").click();
+    await q("#xchg-candidates button").first().click();
+    assert.equal(await q("#xchg-page").inputValue(),"3");
+    await editor.screenshot({path:path.join(out,"target-repair.png"),scale:"css"});
+    await page.keyboard.press("Enter");
+    assert.equal(await q("#xchg-only").isChecked(),false);
+    assert.equal(await q("#xchg-only").isDisabled(),true);
+    await q("#xchg-method").selectOption("shift");
+    await q("#xchg-next").click();await q("#xchg-next").click();
+    assert.equal(await q("#xchg-edit-162").textContent(),"3");
+    await q("#xchg-edit-162").click();
+    await q("#xchg-unset").click();
+    assert.equal(await q("#xchg-edit-162").textContent(),"4");
+    await q("#xchg-method").selectOption("labels");
+    await q("#xchg-edit-2").click();await q("#xchg-same").check();
+    await q("#xchg-page").fill("6");await q("#xchg-set").click();
+    assert.equal(await q("#xchg-edit-77").textContent(),"6 (A-4)");
+    await q("#xchg-next").click();
+    assert.equal(await q("#xchg-edit-108").textContent(),"6 (A-4)");
+    await q("#xchg-edit-108").click();await q("#xchg-same").check();
+    await q("#xchg-unset").click();
+    assert.equal(await q("#xchg-edit-108").textContent(),"4 (A-2)");
+    await q("#xchg-prev").click();
     await q("#xchg-pick-0").click();
     await q("#xchg-next").click();await q("#xchg-next").click();
     assert.equal(await q("#xchg-pick-161").isChecked(),false);
@@ -208,6 +247,15 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await setOpen(file("csv"));await q("#import-csv").click();
     await q("#xchg-position").selectOption("replace");
     await check("en-preview");
+    await q("#xchg-edit-1").click();
+    await q("#xchg-page").fill("4");
+    await q("#xchg-set").click();
+    assert.equal(await q("#xchg-edit-1").textContent(),"4");
+    await q("#xchg-edit-1").click();
+    assert.equal(await q("#xchg-set").textContent(),"Apply");
+    assert.equal(await q("#xchg-unset").textContent(),"Use automatic match");
+    await q("#xchg-editor").screenshot({path:path.join(out,"target-en.png"),scale:"css"});
+    await q("#xchg-unset").click();
     await q("#xchg-apply").click();await waitForCount(4);
     const output=file("reopened.pdf");
     await setOutput(output);await page.keyboard.press("Control+Shift+s");

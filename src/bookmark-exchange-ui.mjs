@@ -1,6 +1,7 @@
 import { depths, portableBookmarks } from "./model.mjs";
 import { insertGenerated } from "./generation.mjs";
 import { transferPlan, exchangeBudget, bookmarkPageMap, importSelection, selectedBranches } from "./bookmark-transfer.mjs";
+import { pageEditor, pageEditorMarkup } from "./bookmark-page-editor.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 
 const formats = [
@@ -156,6 +157,7 @@ function preview(ctx,token,name,input,reserved) {
     '<th class="bx-check"><input type="checkbox" id="xchg-all" aria-label="'+t("选择全部书签")+'"></th>'+
     '<th>层级</th><th>标题</th><th>页码</th><th>跳转模式</th></tr></thead>'+
     '<tbody id="xchg-list" translate="no"></tbody></table></div>'+
+    pageEditorMarkup+
     '<div class="bx-pages"><span></span><button id="xchg-prev">上一组</button><button id="xchg-next">下一组</button></div></div>',
     [{text:"返回",run:()=>exchangeDialog(ctx)},{text:"取消",run:closeModal},
       {text:"导入",primary:true,id:"xchg-apply",run:apply}]);
@@ -166,11 +168,14 @@ function preview(ctx,token,name,input,reserved) {
   $(".bx-preview").style.setProperty("--bx-height",(34 + Math.min(input.nodes.length,11)*32)+"px");
   const levels = depths(input.nodes), skipped = new Set(input.skippedAt || []), size = 80;
   const pickedLevel=picked ? depths(S.nodes).get(picked) ?? 0 : 0;
-  const selection=importSelection(input.nodes);
+  const selection=importSelection(input.nodes), overrides=new Map();
+  const editPage=pageEditor({S,input,selection,overrides,refresh:update});
+  const editor=$("#xchg-editor");
+  ctx.cleanup(()=>{if (editor.matches(":popover-open")) editor.hidePopover();});
   let plan, chosen, previewLevels, indent, start = 0, issues = [], manual="0";
   function reason(i) {
     const t1 = input.nodes[i].target, t2 = plan.nodes[i].target;
-    if (skipped.has(i)) return "未复制动作";
+    if (skipped.has(i) && !overrides.has(i)) return "未复制动作";
     if (t1.page && !t2.page) {
       if (mode.value==="labels")
         return mapping[t1.page-1]===-1 ? "页码标签重复" : "未匹配页码标签";
@@ -186,8 +191,11 @@ function preview(ctx,token,name,input,reserved) {
     const n = only.checked ? issues.length : plan.nodes.length;
     start = Math.min(start,Math.max(0, Math.floor((n-1)/size)*size));
     const end = Math.min(start+size,n);
-    all.checked=selection.count===input.nodes.length;
-    all.indeterminate=selection.count>0 && !all.checked;
+    const selected=only.checked ? issues.reduce((count,i)=>count+selection.enabled[i],0) : selection.count;
+    all.checked=selected===n;
+    all.indeterminate=selected>0 && !all.checked;
+    all.ariaLabel=t(only.checked ? "选择全部问题项" : "选择全部书签");
+    $(".bx-options small").textContent=t(only.checked ? "勾选仅影响筛选结果" : "勾选父书签会同时选择其子项");
     for (let j=start;j<end;j++) {
       const i = only.checked ? issues[j] : j;
       const node = plan.nodes[i], problem = reason(i);
@@ -197,14 +205,18 @@ function preview(ctx,token,name,input,reserved) {
       check.type="checkbox";
       check.id="xchg-pick-"+i;
       check.checked=!!selection.enabled[i];
-      check.indeterminate=selection.state(i)==="some";
+      check.indeterminate=!only.checked && selection.state(i)==="some";
       check.ariaLabel=node.title || t("无标题");
-      if(selection.branch(i)>1) check.title=t("选择此分支，共 {0} 项",[selection.branch(i)]);
+      if(!only.checked && selection.branch(i)>1) check.title=t("选择此分支，共 {0} 项",[selection.branch(i)]);
       const cell=tr.insertCell();
       cell.className="bx-check";
       cell.append(check);
       tr.classList.toggle("bx-unselected",!check.checked);
-      check.onchange=()=>{selection.set(i,check.checked);update(true);};
+      check.onchange=()=>{
+        if(only.checked)selection.setRows([i],check.checked);
+        else selection.set(i,check.checked);
+        update(true);
+      };
       tr.onclick=e=>{if(e.target!==check && !window.getSelection()?.toString())check.click();};
       const rank=tr.insertCell();
       rank.textContent = check.checked ? level+1 : "—";
@@ -218,13 +230,23 @@ function preview(ctx,token,name,input,reserved) {
       title.style.setProperty("--bx-color",node.color);
       const target = node.target, original=input.nodes[i].target.page;
       const page=tr.insertCell();
-      page.textContent = target.page ?? "—";
+      const edit=document.createElement("button");
+      edit.className="bx-change-page";
+      edit.id="xchg-edit-"+i;
+      edit.disabled=!check.checked;
+      edit.setAttribute("aria-haspopup","dialog");
+      edit.ariaLabel=t("指定目标页");
+      edit.onclick=e=>{e.stopPropagation();editPage(i,edit,target.page);};
+      edit.textContent = target.page ?? "—";
+      page.append(edit);
+      edit.title=t("指定目标页");
+      if(overrides.has(i))edit.classList.add("bx-custom");
       if (original) {
         const sourceLabel=input.labels?.[original-1];
         const destLabel=S.labels?.[target.page-1];
         const asLabel=(v,l)=>l && l!==String(v) ? v+" ("+l+")" : String(v);
-        page.title=asLabel(original,sourceLabel)+" → "+asLabel(target.page??"—",destLabel);
-        if(mode.value==="labels")page.textContent=asLabel(target.page??"—",destLabel||sourceLabel);
+        edit.title+=" · "+asLabel(original,sourceLabel)+" → "+asLabel(target.page??"—",destLabel);
+        if(mode.value==="labels")edit.textContent=asLabel(target.page??"—",destLabel||(!target.page && sourceLabel));
       }
       const view = tr.insertCell();
       view.textContent = problem ? t(problem) : target.named || target.mode || t("无动作");
@@ -254,7 +276,7 @@ function preview(ctx,token,name,input,reserved) {
       return;
     }
     plan = transferPlan(input.nodes,S.info.pageCount,offset,reserved,{
-      mapping:byLabel ? mapping : null, enabled:selection.enabled
+      mapping:byLabel ? mapping : null, enabled:selection.enabled, overrides
     });
     $(".bx-preview").classList.toggle("bx-labels",byLabel);
     chosen=selection.count===input.nodes.length ? plan.nodes :
@@ -263,10 +285,13 @@ function preview(ctx,token,name,input,reserved) {
     indent=position.value==="child" ? pickedLevel+1 :
       ["before","after"].includes(position.value) ? pickedLevel : 0;
     issues = [];
-    let omitted=0;
+    let omitted=0, corrected=0;
     for (let i=0;i<plan.nodes.length;i++) {
       if (reason(i)) issues.push(i);
-      if (selection.enabled[i] && skipped.has(i)) omitted++;
+      if (selection.enabled[i]) {
+        if(overrides.has(i))corrected++;
+        else if(skipped.has(i))omitted++;
+      }
     }
     only.disabled = !issues.length;
     if (!issues.length) only.checked = false;
@@ -275,6 +300,7 @@ function preview(ctx,token,name,input,reserved) {
     report.textContent = [selection.count===plan.nodes.length ? total(plan.nodes.length) :
       t("已选 {0} / {1} 项",[selection.count,plan.nodes.length]),
       input.bad && t("无法识别的行数为 {0}",[input.bad]),
+      corrected && t("手动指定页码 {0} 项",[corrected]),
       input.labels===false && t("来源页码标签无效，可按页码偏移导入"),
       (plan.outside || omitted) && t("仅保留标题 {0} 项",[omitted+plan.outside]),
       plan.direct && t("重名目标转为直接跳转 {0} 项",[plan.direct]),
@@ -294,7 +320,11 @@ function preview(ctx,token,name,input,reserved) {
   $("#xchg-prev").onclick = ()=>{ start -= size; draw(); };
   $("#xchg-next").onclick = ()=>{ start += size; draw(); };
   only.onchange = ()=>{ start = 0; draw(); };
-  all.onchange = ()=>{selection.setAll(all.checked);update(true);};
+  all.onchange = ()=>{
+    if(only.checked)selection.setRows(issues,all.checked);
+    else selection.setAll(all.checked);
+    update(true);
+  };
   mode.onchange = ()=>{shift.value=manual;update();};
   shift.oninput = ()=>{manual=shift.value;update();};
   position.onchange = ()=>update();

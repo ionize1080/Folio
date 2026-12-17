@@ -8027,5 +8027,36 @@
   ],
   "来源层级 {0}": [
     "src/bookmark-exchange-ui.mjs"
+  ],
+  "同时调整同一来源页的 {0} 个已选书签": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "将创建本地跳转": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "来源第 {0} 页": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "请输入 1 到 {0} 之间的整数": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "指定目标页": [
+    "src/bookmark-page-editor.mjs",
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "实际页码": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "恢复自动匹配": [
+    "src/bookmark-page-editor.mjs"
+  ],
+  "手动指定页码 {0} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "选择全部问题项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "勾选仅影响筛选结果": [
+    "src/bookmark-exchange-ui.mjs"
   ]
 }

@@ -2,7 +2,6 @@ import { localTarget, validate } from "./model.mjs";
 
 export const exchangeBudget = 64 * 1024 * 1024;
 
-
 function uniqueLabels(labels, count) {
   const index=new Map();
   for (let i=0;i<count;i++) {
@@ -55,6 +54,7 @@ export function importSelection(nodes) {
       return !selected ? "none" : selected===ends[i]-i ? "all" : "some";
     },
     setAll(on){enabled.fill(+!!on);refresh();},
+    setRows(indices,on){for (const i of indices) enabled[i]=+!!on;refresh();},
     set(i,on){enabled.fill(+!!on,i,ends[i]);refresh();},
   };
 }
@@ -70,7 +70,7 @@ export function selectedBranches(nodes,enabled) {
   return keep;
 }
 
-export function transferPlan(nodes, pageCount, offset = 0, reserved = [], {mapping,enabled} = {}) {
+export function transferPlan(nodes, pageCount, offset = 0, reserved = [], {mapping,enabled,overrides} = {}) {
   if (!Number.isSafeInteger(offset)) throw Error("页码偏移必须为整数");
   const used = new Map();
   const viewKey = t => JSON.stringify([t.page,t.mode,...t.args]);
@@ -84,13 +84,19 @@ export function transferPlan(nodes, pageCount, offset = 0, reserved = [], {mappi
   const result = nodes.map((n,i) => {
     const include = !enabled || enabled[i];
     const t = n.target;
-    if (t.kind === "none") return n;
-    const page = mapping ? mapping[t.page-1] : t.page + offset;
+    const manual=overrides?.has(i);
+    if (t.kind === "none" && !manual) return n;
+    const page = manual ? overrides.get(i) : mapping ? mapping[t.page-1] : t.page + offset;
+    if (manual && (!Number.isSafeInteger(page) || page<1 || page>pageCount))
+      throw Error("目标页码无效");
     if (!Number.isSafeInteger(page) || page < 1 || page > pageCount) {
       if (include) outside++;
       return {...n, target:{kind:"none"}};
     }
-    const target = {...t, page};
+    // Assigning a page to a heading or an unsupported action creates a
+    // new local destination. Never copy an external action into the file.
+    const target = t.kind==="none" ?
+      {kind:"dest",page,mode:"XYZ",args:[null,null,null]} : {...t, page};
     if (target.named) {
       // Never overwrite an existing destination. Duplicates in this import
       // may share a name only when all view parameters match.

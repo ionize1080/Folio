@@ -86,6 +86,10 @@ test("a selected branch can cross preview pages and reattach its children at the
   assert.equal(subtree[1].parent,part.id);
   pick.setAll(true);
   assert.equal(pick.count,nodes.length);
+  pick.setRows([1,nodes.length-1],false);
+  assert.equal(pick.count,nodes.length-2);
+  assert.equal(pick.state(1),"some");
+  assert.equal(pick.enabled[81],1);
 });
 
 test("excluded bookmarks reserve no names and do not inflate the warning count",()=>{
@@ -95,6 +99,34 @@ test("excluded bookmarks reserve no names and do not inflate the warning count",
   assert.equal(plan.outside,0);
   assert.equal(plan.direct,0);
   assert.equal(plan.nodes[2].target.named,"Heading");
+});
+
+test("a manual destination keeps original view parameters and takes precedence over offsets and matching",async()=>{
+  const doc=await PDFDocument.create();
+  for(let j=0;j<5;j++)doc.addPage([400,500]);
+  const engine=new PdfEngine();
+  await engine.open(await doc.save());
+  const a=makeNode("First",1),b=makeNode("Fixed",2,a.id),c=makeNode("Manual",4);
+  b.target={kind:"dest",mode:"FitR",page:2,args:[10,30,350,313],named:"Existing"};
+  c.target={kind:"preserve",actionType:"URI",uri:"https://example.org/"};
+  const {nodes}=portableBookmarks([a,b,c]), reserved=[{name:"Existing",page:2,mode:"FitR",args:b.target.args}];
+  const overrides=new Map([[1,3],[2,5]]);
+  const p=transferPlan(nodes,5,2,reserved,{mapping:[4,-1],overrides});
+  assert.equal(p.outside,0);
+  assert.equal(p.direct,1);
+  assert.equal(p.nodes[1].target.named,undefined);
+  assert.deepEqual(p.nodes[1].target.args,b.target.args);
+  assert.deepEqual(p.nodes[2].target,{kind:"dest",mode:"XYZ",page:5,args:[null,null,null]});
+  assert.equal(nodes[2].target.kind,"none");
+  assert.deepEqual(transferPlan(nodes,5,1,reserved,{overrides}).nodes.map(n=>n.target.page),[2,3,5]);
+  const cold=await new PdfEngine().open(await engine.save({nodes:p.nodes}));
+  assert.deepEqual(cold.nodes.map(n=>n.target.page),[4,3,5]);
+  assert.deepEqual(cold.nodes[1].target.args,b.target.args);
+  assert.ok(!JSON.stringify(cold.nodes).includes("example.org"));
+  for(const v of [0,6,1.25,NaN,null]){
+    overrides.set(1,v);
+    assert.throws(()=>transferPlan(nodes,5,0,[],{overrides}),/目标页码无效/);
+  }
 });
 
 const save = d=>d.save({addDefaultPage:false,useObjectStreams:false});
