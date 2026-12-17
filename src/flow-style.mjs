@@ -323,6 +323,12 @@ export function sourceStyles(model, objects) {
         ].map((k) => [k, model[k]]),
       ),
     };
+  } else if (model.direction === "rtl" && !savedParagraph && src.length === sources.size &&
+             src.some(o => o.structureParagraph != null) &&
+             src.map(o => o.text).join("").replace(/\s/gu,"") === model.text.replace(/\s/gu,"")) {
+    // ActualText clusters can have a reliable string but no independent
+    // glyph anchors. Keep the source for tag checks without faking geometry.
+    model.taggedSourceText = model.text;
   }
   return model;
 }

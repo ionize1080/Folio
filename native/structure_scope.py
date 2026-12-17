@@ -269,6 +269,12 @@ def validate_scopes(page, stream, raw_objects, mapped, sources, model=None, desc
     if model and descriptions:
         compact=lambda text: ''.join(text.split())
         original=(model.get('originalLayout') or {}).get('text','')
+        if not model.get('originalLayout') and isinstance(model.get('taggedSourceText'), str):
+            from bidi_text import visual_order
+            if (visual_order(sources, descriptions, model)
+                    and all(descriptions[s['index']].get('structureParagraph') is not None
+                            for s in sources)):
+                original = model['taggedSourceText']
         captured=''.join(descriptions[s['index']].get('text','') for s in sources)
         matches = bool(compact(original) and compact(original) == compact(captured))
 

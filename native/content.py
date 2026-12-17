@@ -440,6 +440,7 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                     recover_repeated_runs(mapped, descriptions, decoded, codes)
         if not aligned:
             mapped=align_text_objects(page,stream,mapped,descriptions,decoded)
+        verified_marks = set()
         for position,(a,b) in enumerate(zip(mapped,descriptions)):
             if artwork_only and a['type']=='text':
                 b['flowEditable']=b['editable']=False
@@ -507,7 +508,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 # shape does not change ownership when all scalars agree.
                 semantic_text=lambda value:''.join(value.split())
                 if isinstance(actual,str) and SCRIPT.search(actual) and semantic_text(b.get('text',''))!=semantic_text(actual):
-                    verified_mark(b,actual,source_text)
+                    if verified_mark(b,actual,source_text):
+                        verified_marks.add(position)
                 if actual is not None and semantic_text(b.get('text',''))!=semantic_text(actual):
                     b['editable']=False;b['flowEditable']=False;b['reason']='替代文字与可见字形不一致，保留原语义';continue
                 if actual is not None and semantic_text(b.get('text',''))==semantic_text(actual):
@@ -544,7 +546,8 @@ def check_editable(page,descriptions,parsed=None,*,artwork_only=False,page_cache
                 b['editable']=False;b['reason']='此文字与其他片段共用文字组，暂不能安全单独替换；可新增文本框'
         from structure_scope import annotate_paragraphs
         annotate_paragraphs(page,mapped,descriptions)
-        attach_marks(descriptions)
+        if not artwork_only:
+            attach_marks(descriptions, mapped=mapped, decoded_runs=decoded, verified=verified_marks)
         return mapped
     except Exception as e:
         for b in descriptions:

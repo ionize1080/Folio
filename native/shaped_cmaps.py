@@ -105,9 +105,14 @@ def _corrections(doc, blob, text):
                     cursor += len(value)
                 elif value in ('-', '\xad') and text[cursor] in ('-', '\xad'):
                     cursor += 1
-                elif len(value) == 1 and 0xfb00 <= ord(value) <= 0xfb06:
+                elif len(value) == 1 and (0xfb00 <= ord(value) <= 0xfb06
+                                           or 0xfb1d <= ord(value) <= 0xfdff
+                                           or 0xfe70 <= ord(value) <= 0xfefc):
+                    # Contextual forms precede a combined Arabic accent.
+                    # Match their logical letters here, before logical_map
+                    # can verify the whole line including that accent.
                     expanded = unicodedata.normalize('NFKC', value)
-                    if not text.startswith(expanded, cursor):
+                    if not expanded or not text.startswith(expanded, cursor):
                         return {}
                     cursor += len(expanded)
                 else:

@@ -115,6 +115,47 @@ class Bidirectional(unittest.TestCase):
         self.assertTrue(visual_order(sources,[mark,base],model))
         self.assertFalse(visual_order(list(reversed(sources)),[mark,base],model))
 
+    def test_cluster_with_multiple_accents_and_lam_alef(self):
+        for letters, accents in [('\u0644', '\u0651\u064c'), ('\u0644\u0627', '\u064b')]:
+            actual = letters + accents
+            base = dict(index=1, flowEditable=True, textGroup=2, size=11, matrix=[1,0,0,1,10,60],
+                        bounds=[10,59,18,70], text=accents + letters,
+                        glyphs=[dict(text=c, originX=10, baseline=30) for c in accents + letters])
+            mark = dict(index=0, flowEditable=True, textGroup=2, size=11, matrix=[1,0,0,1,12,63],
+                        bounds=[12,70,16,73], text=accents[-1],
+                        glyphs=[dict(text=accents[-1], originX=12, baseline=27)])
+            self.assertFalse(verified_mark(base, actual, 'س'))
+            self.assertFalse(verified_mark(base, actual[:-1] + '\u064e', letters))
+            base['glyphs'][0]['originX'] += 2
+            self.assertFalse(verified_mark(base, actual, letters))
+            base['glyphs'][0]['originX'] -= 2
+            self.assertTrue(verified_mark(base, actual, letters))
+            attach_marks([mark, base])
+            self.assertNotIn('rtlBase', mark)
+            attach_marks([mark, base], verified={1})
+            self.assertEqual(mark['rtlBase'], 1)
+            self.assertEqual(base['text'] + mark['text'], actual)
+            self.assertNotIn('glyphs', base)
+
+    def test_combining_mark_at_an_identical_physical_origin(self):
+        accent, letter = '\u064b', '\u0627'
+        value = '\u0628' + accent + letter
+        mapped = [dict(at=2), dict(at=4)]
+        for decoded, offset, group, linked in [
+                (letter + accent, 0, 2, True), ('\u0628' + accent, 0, 2, False),
+                (letter + accent, .4, 2, False), (letter + accent, 0, 3, False)]:
+            base = dict(index=1, flowEditable=True, textGroup=group, size=11, matrix=[1,0,0,1,10,60],
+                        bounds=[10,59,25,70], text=value,
+                        glyphs=[dict(text=c, originX=x, baseline=30)
+                                for c,x in zip(value, [17,10+offset,10])])
+            mark = dict(index=0, flowEditable=True, textGroup=2, size=11, matrix=[1,0,0,1,12,63],
+                        bounds=[12,70,16,73], text=accent, glyphs=[
+                            dict(text=accent, originX=12, baseline=27)])
+            attach_marks([mark, base], mapped=mapped, decoded_runs={4:decoded + '\u0628'})
+            self.assertEqual('rtlBase' in mark, linked)
+            self.assertEqual(base['text'], '\u0628' + letter if linked else value)
+            self.assertEqual(''.join(g['text'] for g in base['glyphs']), base['text'])
+
     def test_verified_visual_order_and_paired_punctuation(self):
         physical=')גבא( ד'
         letters=dict(matrix=[1,0,0,1,10,50],text=physical,glyphs=[
@@ -137,7 +178,8 @@ class Bidirectional(unittest.TestCase):
         self.assertEqual(runs('שלום 123'),[[0,5,1,1],[5,8,2,0]])
 
     def test_shape_and_map_uses_logical_text_without_changing_advances(self):
-        for value in ('مرحبا بالعالم','لاعب اللغة العربية','كِيرِيبَاس','שלום עולם','غدًا!'):
+        for value in ('مرحبا بالعالم','لاعب اللغة العربية','كِيرِيبَاس','שלום עולם','غدًا!',
+                      'كل\u0651\u064c من', 'نتمت\u0651\u064eع بالقراءة'):
             with self.subTest(value=value):
                 res=layout(paragraph(value))
                 self.assertTrue(res['mappingComplete'])

@@ -380,9 +380,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     };
   });
   const objectByIndex = new Map(objects.map((o) => [o.index, o]));
+  const accents = new Map();
   for (const o of objects) {
     const base = o.rtlBase == null ? null : objectByIndex.get(o.rtlBase);
-    if (base && base.rtlMark === o.index) o.matrix[5] = base.matrix[5];
+    if (base?.flowEditable && base.rtlMark === o.index && o.flowEditable) {
+      o.matrix[5] = base.matrix[5];
+      accents.set(o.index, base);
+    }
   }
   markVerticalColumns(objects);
   const sortedObstacles = objects
@@ -391,10 +395,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
   let lineObstacles;
   // Establish gutters from reconstructed lines, never from style fragments.
   // Repeated full lines crossing a proposed cut disprove a page-wide column.
-  const lines = horizontalRows(objects, h);
+  // A raised accent overlapping the letter by more than the normal
+  // side bearing would otherwise supply a false, single-glyph column.
+  const lines = horizontalRows(accents.size ? objects.filter(o => !accents.has(o.index)) : objects, h);
   const rowByIndex = new Map(
     lines.flatMap((row) => row.parts.map((p) => [p.o.index, row])),
   );
+  for (const [index, base] of accents) rowByIndex.set(index, rowByIndex.get(base.index));
   // A gutter elsewhere on the page can begin halfway through a paragraph.
   // If every physical row in one contiguous tagged segment overlaps the
   // same x interval, keep one lane across that boundary. Real side-by-side
@@ -573,7 +580,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
   const smallestFirst = [...indexedRegions].sort((a, b) => area(a.bounds) - area(b.bounds));
   const allowedCells=new Set(cellList.map(c=>c.id));
   for (const o of objects.filter((o) => o.type === "text" && o.flowEditable)) {
-    const b = topBounds(o, h),
+    const b = topBounds(accents.get(o.index) ?? o, h),
       x = (b[0] + b[2]) / 2,
       y = (b[1] + b[3]) / 2;
     const cell = cellIndex.search([x,y,x,y])[0];

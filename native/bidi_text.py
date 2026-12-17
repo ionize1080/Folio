@@ -369,19 +369,25 @@ def read_hint(properties):
 
 
 def verified_mark(obj, actual, decoded):
-    """Verify a reversed ActualText sequence for *one* accented RTL letter.
+    """Verify a reversed ActualText sequence for one accented RTL cluster.
 
-    This does not accept a reordered word or an unrelated alternative. Both
-    the independent font decoder and every mark must agree. ActualText boxes
-    for multiple scalars are synthetic, so keep only the physical base origin.
+    PDFium can reverse the entire sequence or move a group of accents
+    together before the letter. For a lam-alef ligature, the decoded base
+    must keep the same two letters in order. Every box must share an origin.
     """
-    if (not isinstance(actual, str) or not 2 <= len(actual) <= 6 or decoded != actual[0]
-            or unicodedata.bidirectional(decoded) not in ('R', 'AL')
-            or not all(unicodedata.bidirectional(c) == 'NSM' for c in actual[1:])
-            or (obj.get('text') or '').strip()[::-1] != actual):
+    if (not isinstance(actual, str) or not 2 <= len(actual) <= 6
+            or not isinstance(decoded, str) or not actual.startswith(decoded)
+            or not ((len(decoded) == 1 and unicodedata.bidirectional(decoded) in ('R', 'AL'))
+                    or re.fullmatch('\u0644[\u0622\u0623\u0625\u0627]', decoded))):
+        return False
+    accents = actual[len(decoded):]
+    visible = (obj.get('text') or '').strip()
+    if (not accents or not all(unicodedata.bidirectional(c) == 'NSM' for c in accents)
+            or (visible != accents + decoded and (len(decoded) != 1 or visible[::-1] != actual))):
         return False
     gs = obj.get('glyphs') or []
-    if not gs or any(abs(g['baseline'] - gs[0]['baseline']) > .05 or
+    if ''.join(g['text'] for g in gs).strip() != visible or any(
+                     abs(g['baseline'] - gs[0]['baseline']) > .05 or
                      abs(g['originX'] - gs[0]['originX']) > .05 for g in gs):
         return False
     obj['text'] = actual
@@ -389,7 +395,7 @@ def verified_mark(obj, actual, decoded):
     return True
 
 
-def attach_marks(objects):
+def attach_marks(objects, *, mapped=None, decoded_runs=None, verified=None):
     """Prevent duplicate accents across adjacent shows in tagged originals.
 
     Some publishers emit an accent as its own raised glyph and repeat it in
@@ -411,11 +417,6 @@ def attach_marks(objects):
                                                             'structureParagraph', 'structureRange'))):
             continue
         letters = (base.get('text') or '').rstrip()
-        if not letters.endswith(value) or len(letters) <= len(value):
-            continue
-        bare = letters[:-len(value)]
-        if unicodedata.bidirectional(bare[-1]) not in ('R','AL'):
-            continue
         x, y, right, top = base['bounds']
         mx, my, mr, mt = mark['bounds']
         size = abs(base['matrix'][3] * base['size'])
@@ -424,10 +425,27 @@ def attach_marks(objects):
                 or max(my-top, y-mt) > size*.6):
             continue
         gs = base.get('glyphs', [])
+        # Some fonts map a CID to a letter followed by an accent. PDFium
+        # can emit them in the opposite order at the exact same origin.
+        # Require both that decoded pair and its separately painted accent.
+        decoded = decoded_runs.get(mapped[i+1]['at']) if mapped and decoded_runs else None
+        twin = (len(value) == 1 and len(letters) > 1 and letters[-2] == value
+                and unicodedata.bidirectional(letters[-1]) == 'AL'
+                and isinstance(decoded, str) and decoded.startswith(letters[-1] + value)
+                and len(gs) == len(letters) and gs[-2]['text'] == value
+                and gs[-1]['text'] == letters[-1]
+                and abs(gs[-2]['originX'] - gs[-1]['originX']) < .01
+                and abs(gs[-2]['baseline'] - gs[-1]['baseline']) < .01)
+        if not twin and (not letters.endswith(value) or len(letters) <= len(value)):
+            continue
+        bare = letters[:-2] + letters[-1] if twin else letters[:-len(value)]
+        checked = verified and i+1 in verified
+        if not checked and unicodedata.bidirectional(bare[-1]) not in ('R','AL'):
+            continue
         if gs:
             if ''.join(g['text'] for g in gs).rstrip() != letters:
                 continue
-            body = gs[:len(bare)]
+            body = gs[:-2] + gs[-1:] if twin else gs[:len(bare)]
             if (not body or ''.join(g['text'] for g in body) != bare or
                     abs(body[-1]['originX']-mark['glyphs'][0]['originX']) > size*.8):
                 continue
@@ -437,7 +455,7 @@ def attach_marks(objects):
             baseline = mark['glyphs'][0]['baseline'] + mark['matrix'][5] - base['matrix'][5]
             base['glyphs'] = [dict(text=bare, originX=base['matrix'][4], baseline=baseline,
                                    x=x, y=baseline+base['matrix'][5]-top, w=right-x, h=top-y)]
-        else:
+        elif not checked:
             continue
         mark['text'] = value + base['text'][len(letters):]
         base['text'] = bare
