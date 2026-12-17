@@ -367,7 +367,7 @@ export function installFlowUI(ctx) {
         el.addEventListener(type, fn, { ...opts, signal: signal.signal });
     const zoomPicker = document.querySelector("#zoom");
     const frameTools=installFrameTools({
-      bar,frame,layer,listen,current:()=>model,point,scale,userUnit:S.info.pages[page-1].userUnit,
+      bar,frame,layer,viewport:surface.host,listen,current:()=>model,point,scale,userUnit:S.info.pages[page-1].userUnit,
       enabled:()=>!closed && !busy && !composing && !!model,
       toggle:togglePanel,close:closePanel,undo:restoreDraftHistory,
       commit(pose,record,fields,original) {

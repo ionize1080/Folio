@@ -6,7 +6,7 @@ const pinLabels=["左上","上中","右上","左中","中心","右中","左下",
 const n=value=>Number(value.toFixed(3));
 const ready=m=>!!m && !m.frames && !m.cell;
 
-export function installFrameTools({bar,frame,layer,listen,current,point,scale,userUnit=1,enabled,commit,close,toggle,undo}) {
+export function installFrameTools({bar,frame,layer,viewport,listen,current,point,scale,userUnit=1,enabled,commit,close,toggle,undo}) {
   const button=document.createElement("button");
   button.id="pe-transform";
   button.disabled=true;
@@ -85,6 +85,27 @@ export function installFrameTools({bar,frame,layer,listen,current,point,scale,us
   link.innerHTML='<i data-icon="unlink"></i><i data-icon="link"></i>';
   frame.append(rotate,link);
   icons(link);
+  // The page and scrollport can each cut off an external handle. Reflect
+  // the current button through the frame centre. This also works for
+  // rotated pages and skewed frames without moving the PDF zoom anchor.
+  let placement=0;
+  function placeRotation() {
+    if (placement || rotate.hidden || rotate.onpointermove) return;
+    placement=requestAnimationFrame(()=>{
+      placement=0;
+      if (!frame.isConnected || frame.hidden || rotate.hidden || rotate.onpointermove) return;
+      const r=rotate.getBoundingClientRect(),f=frame.getBoundingClientRect();
+      const v=viewport.getBoundingClientRect(),page=layer.getBoundingClientRect();
+      const inside=b=>b.left>=Math.max(v.left,page.left) && b.right<=Math.min(v.right,page.right) &&
+        b.top>=Math.max(v.top,page.top) && b.bottom<=Math.min(v.bottom,page.bottom);
+      const x=f.left+f.right,y=f.top+f.bottom;
+      const opposite={left:x-r.right,right:x-r.left,top:y-r.bottom,bottom:y-r.top};
+      const below=rotate.classList.contains("below");
+      const upper=below?opposite:r,lower=below?r:opposite;
+      rotate.classList.toggle("below",!inside(upper)&&inside(lower));
+    });
+  }
+  listen(viewport,"scroll",placeRotation,{passive:true});
   const readout=document.createElement("output");
   readout.className="page-edit-readout";
   readout.hidden=true;
@@ -156,6 +177,7 @@ export function installFrameTools({bar,frame,layer,listen,current,point,scale,us
       if (!panel.hidden) close();
       return;
     }
+    placeRotation();
     const transform=m.frameTransform||unitTransform;
     const {width,height}=frameBox(m),{x,y}=referencePoint(m,pin);
     const values={x,y,width,height,angle:transform.angle,skew:transform.skew,
@@ -318,6 +340,7 @@ export function installFrameTools({bar,frame,layer,listen,current,point,scale,us
     rotate.onpointerup=rotate.onpointercancel=rotate.onlostpointercapture=()=>{
       rotate.onpointerup=rotate.onpointercancel=rotate.onpointermove=rotate.onlostpointercapture=null;
       done();
+      placeRotation();
       if (changed && ready(current())) refresh();
     };
   });

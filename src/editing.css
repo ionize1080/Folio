@@ -49,6 +49,10 @@
 }
 .page-edit-frame .page-edit-rotate:hover::before { background: #36e6a2; }
 .page-edit-frame .page-edit-rotate:active { cursor: grabbing; }
+.page-edit-frame .page-edit-rotate.below {
+  top: calc(100% + 14px);
+  transform: rotate(180deg);
+}
 .page-edit-frame .page-edit-bind {
   top: -2px;
   right: -29px;

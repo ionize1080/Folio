@@ -106,6 +106,20 @@ async function check(scale) {
       await page.locator("#zoom").selectOption("2");
       await page.waitForFunction(()=>Math.abs(document.querySelector(".page-edit-layer").getBoundingClientRect().width-800)<1);
       await checkCaret();
+      // Keep the zoom/scroll anchor intact. The handle, rather than the
+      // whole page, should move when the toolbar would cover it.
+      const placement=async block=>{
+        await frame.evaluate((el,block)=>el.scrollIntoView({block,behavior:"instant"}),block);
+        await frames();
+        return frame.evaluate(el=>{
+          const button=el.querySelector(".page-edit-rotate");
+          const r=button.getBoundingClientRect(),f=el.getBoundingClientRect();
+          return {above:r.bottom<f.top,below:r.top>f.bottom,
+            hit:document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)===button};
+        });
+      };
+      assert.deepEqual(await placement("start"),{above:false,below:true,hit:true});
+      assert.deepEqual(await placement("center"),{above:true,below:false,hit:true});
       await frame.evaluate(el=>el.scrollIntoView({block:"center",behavior:"instant"}));
       await frames();
       const before=await read();
