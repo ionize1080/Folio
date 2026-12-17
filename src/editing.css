@@ -389,6 +389,11 @@
   resize: vertical;
 }
 .paragraph-ocr .hint { margin: 0; }
+.transcription-choice {padding:12px 14px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--panel2);}
+#modal-body .transcription-choice label {display:flex;align-items:center;gap:9px;margin:0 0 8px;cursor:pointer;font-size:13px;font-weight:600;color:var(--text);}
+#modal-body .transcription-choice label[hidden] {display:none;}
+#modal-body .transcription-choice input[type=checkbox] {margin:0;min-height:0;width:16px;height:16px;accent-color:var(--accent);}
+.transcription-choice p {font-size:12px;color:var(--muted);line-height:1.65;margin:0;}
 .page-edit-bar #pe-font-source:not(:empty) {
   padding: 2px 7px;
   margin: 0;

@@ -231,7 +231,7 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
     fonts=page['/Resources'].get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     available={};CACHE.mkdir(parents=True,exist_ok=True)
     type3_groups={};restored_type3={};inferred={};delimiters={};cid_labels={}
-    variants={};variant_budget=[32*1024*1024, 32]
+    review_faces={};variants={};variant_budget=[32*1024*1024, 32]
     def type3_identity(f):
         descriptor=f.get('/FontDescriptor',{});descriptor=descriptor.get_object() if hasattr(descriptor,'get_object') else descriptor
         if not descriptor.get('/FontName'):return ('anonymous',id(f))
@@ -274,6 +274,11 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                         if hints:
                             coverage=mapping.keys()
                             delimiters[str(resource)]=hints
+                    elif (ext=='cff' and f.get('/Subtype')=='/Type1' and
+                            f.get('/ToUnicode') and f.get('/Encoding')):
+                        from indexed_outlines import declared
+                        mapping=declared(f,blob,parse_unicode)
+                        if mapping:coverage=mapping.keys()
                     elif ext in ('pfa','pfb'):
                         from type1_restore import restore_type1
                         cmap,_=parse_unicode(f) if f.get('/ToUnicode') else (None,None)
@@ -394,6 +399,17 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
                 # Recovery is per font. A malformed Type1/CFF must not hide every
                 # editable object on an otherwise readable page.
                 key=None;reason=type(e).__name__+': '+(str(e) or reason)
+                if embedded and f.get('/Subtype')=='/Type1' and '/ToUnicode' not in f:
+                    # Numbered Type 1 glyphs have shapes but no semantics.
+                    # Carry only verified source slots into OCR review.
+                    try:
+                        from indexed_outlines import capture
+                        face=capture(f,embedded,ext,name)
+                        if face:review_faces[str(resource)]=face
+                    except Exception:
+                        # A failed optional conversion must not mask the
+                        # existing missing-font warning or block inspection.
+                        pass
                 if isinstance(e,BitmapGlyphError) and not f.get('/ToUnicode'):
                     # Numbered masks (/a0, /a1, …) are glyph IDs, not Latin text.
                     procs=f.get('/CharProcs',{}).get_object()
@@ -452,6 +468,9 @@ def inspect_fonts(data,page_number,objects,mapped,stream,*,source_page=None,page
         if meta.get('writingMode')=='vertical-rl':
             from vertical_text import inspect_column
             inspect_column(fonts[st['font']],o,m,stream,st,page_height,vertical_cache)
+        if st.get('font') in review_faces:
+            from indexed_outlines import attach
+            attach(o,m,stream.operations[m['at']],review_faces[st['font']])
         if st.get('font') in delimiters:
             from type1_restore import suggest_delimiter
             suggest_delimiter(o,m,stream.operations[m['at']],delimiters[st['font']])

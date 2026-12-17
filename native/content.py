@@ -901,6 +901,13 @@ def compose(data,edits,blocks,inspect,fragment,progress=None,*,preview=False,tag
                     styles=model.get('runs') or [model]
                     if any(style.get('fontResolution',model.get('fontResolution'))=='metric-substitute' for style in styles):
                         raise ValueError('原字体未嵌入，本次修改需要重绘；请在字体栏明确选择并确认替代字体后再应用。草稿已保留')
+                if sources and model.get('reviewedShapes') and model.get('text'):
+                    from outline_transcription import patch as transcribe
+                    changes=transcribe(writer,page,source_stream()[0],mapped,desc,flow,page_cache)
+                    if changes:
+                        original_patches.update(changes)
+                        flow_indices.update(indices)
+                        continue
                 for source in sources:replace.append({**source,'delete':True,'_flowDelete':True})
                 flow_indices.update(indices)
                 if (flow.get('model') or {}).get('text') == '':continue

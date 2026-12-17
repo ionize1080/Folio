@@ -17,6 +17,7 @@ import {
 } from "./fast-layout.mjs";
 import { analyzePage, inspectPage, nativeRequest, releaseSource, flowPageRequest } from "./native-source.mjs";
 import { fontLabel } from "./font-label.mjs";
+import {hasSourceShapes,needsTranscription} from "./transcribed-text.mjs";
 import {paragraphRegion, paragraphText, reviewParagraph, suspectEncoding} from "./paragraph-ocr.mjs";
 import {reviewedBitmapText} from "./bitmap-text.mjs";
 import { visualCaretMove } from "./text-navigation.mjs";
@@ -439,20 +440,22 @@ export function installFlowUI(ctx) {
       try {
         const recognized=await call("ocr",{page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true});
         if (!current()) return;
-        reviewParagraph(ctx,recognized,text=>{
+        const review=needsTranscription(model)?{model,request:call}:null;
+        reviewParagraph(ctx,recognized,(text,draft)=>{
           if (!current()) {toast("段落已更改，请重新识别");return;}
-          if (text===model.text) {input.focus({preventScroll:true});return;}
+          if (text===model.text&&!draft) {input.focus({preventScroll:true});return;}
           remember();
           pendingEdit=null;
           const range={start:0,end:model.text.length};
           input.value=text;
           input.setSelectionRange(text.length,text.length);
-          applyTextChange(range);
+          if(draft)model=draft;
+          else applyTextChange(range);
           delete model.fastLayout;
           showFields();
           queue();
           input.focus({preventScroll:true});
-        });
+        },review);
       } finally {
         recognizing=false;
         readParagraph.disabled=activationRunning;
@@ -956,10 +959,11 @@ export function installFlowUI(ctx) {
         .forEach((candidate) => {
           const c = movedRubyCandidate(candidate, edits);
           const m = positioned(c.model, rows);
+          const review=hasSourceShapes(m)&&needsTranscription(m);
           add(
             c.original,
-            m.requiresOCR ? "位图文字，点击识别并核对" : m.text,
-            (e) => m.requiresOCR ? readBitmapLine(m) : activate(m, null, e),
+            m.requiresOCR ? "位图文字，点击识别并核对" : review ? "原字体缺少文字映射，点击核对原字形" : m.text,
+            (e) => m.requiresOCR||review ? readEncodedLine(m,review) : activate(m, null, e),
             c.reason,
             m.cell,
             m,
@@ -1073,7 +1077,7 @@ export function installFlowUI(ctx) {
       positionFrame();
     }
     let firstBackground = null, committedInk = null;
-    async function readBitmapLine(candidate) {
+    async function readEncodedLine(candidate,review) {
       if (recognizing || busy || composing || activationRunning) return;
       const region = paragraphRegion(candidate, result);
       if (!region) return;
@@ -1086,11 +1090,11 @@ export function installFlowUI(ctx) {
         const recognized = await call("ocr", {page,region,dpi:260,threads:3,skipText:false,paragraphPreview:true,maskBoxes:candidate.maskBoxes});
         if (!current()) return;
         status("核对段落文字");
-        reviewParagraph(ctx, recognized, (value) => guarded(async () => {
+        reviewParagraph(ctx, recognized, (value,transcribed) => guarded(async () => {
           if (!current()) { toast("段落已更改，请重新识别"); return; }
-          const draft = reviewedBitmapText(candidate, value, recognized.diagnostics?.maskFont, paragraphText(recognized.blocks));
+          const draft = transcribed || reviewedBitmapText(candidate, value, recognized.diagnostics?.maskFont, paragraphText(recognized.blocks));
           await activate(draft, null, null, true);
-        }));
+        }),review?{model:candidate,request:call}:null);
       } finally {
         recognizing = false;
         readParagraph.disabled = activationRunning;

@@ -8535,5 +8535,62 @@
   ],
   "间隔号（·）": [
     "src/bookmark-panel.mjs"
+  ],
+  "沿用核对后的原字形": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原字形没有文字映射，可识别并核对本段": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原字体缺少文字映射，点击核对原字形": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "文字无法逐字对应原字形，请核对或改用内置字体": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "无法读取原字形，请改用内置字体": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "请核对识别文字中的异常字符": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "使用内置字体": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "使用原字形": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原字体缺少可用的文字映射。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原字形无法重建，可取消勾选并使用内置字体。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "将使用内置替代字体，可继续调整。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "已对齐 {0} 个原字形。仅校对识别结果时勾选，修改原文请在下一步编辑。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "相同字形与识别文字无法一一对应，请核对重复字。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "行数或字数与原形不符，请核对漏字和多字。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "字形对应关系无效": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "缺少原字形": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "原字形数据已更改": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "字形数量无效": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "字体数量无效": [
+    "src/paragraph-ocr.mjs"
   ]
 }

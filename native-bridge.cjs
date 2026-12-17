@@ -178,6 +178,7 @@ class NativeBridge {
     return p;
   }
   async run({ command, bytes, sourceHandle, ...options }, onProgress, savePDF) {
+    if (command === "font-label-outlines") return this.request({command, faces:options.faces});
     if (command === "bookmark-spelling") return this.request({
       command, operation: options.operation, language: options.language, words: options.words,
     });

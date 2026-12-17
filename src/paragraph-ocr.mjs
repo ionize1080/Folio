@@ -1,3 +1,4 @@
+import { transcriptionPlan, transcribedDraft } from "./transcribed-text.mjs";
 import {turn} from "./page-coordinates.mjs";
 import {t} from "./i18n.mjs";
 
@@ -29,7 +30,7 @@ export function paragraphRegion(model, result) {
 }
 
 export function suspectEncoding(value) {
-  return /[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]/u.test(value||"");
+  return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u.test(value||"");
 }
 
 export function paragraphText(blocks) {
@@ -54,7 +55,7 @@ export function paragraphText(blocks) {
     },"")).join("\n");
 }
 
-export function reviewParagraph({modal,closeModal}, result, apply) {
+export function reviewParagraph({modal,closeModal}, result, apply, review=null) {
   const lines=result.blocks.filter(b=>b.text?.trim());
   const uncertain=lines.filter(b=>b.needsReview || b.confidence<.85).length;
   const value=paragraphText(lines);
@@ -62,13 +63,29 @@ export function reviewParagraph({modal,closeModal}, result, apply) {
     '<div class="paragraph-ocr"><figure><figcaption>原页选区</figcaption>'+
     '<img alt="原页选区" hidden></figure>'+
     '<label>识别文字<textarea id="paragraph-text" rows="5" maxlength="32768" dir="auto"></textarea></label>'+
-    '<p class="hint" role="status"></p></div>',[
+    '<p class="hint" role="status"></p>'+
+    (review?'<div class="transcription-choice"><label hidden><input type="checkbox" id="paragraph-shapes">沿用核对后的原字形</label><p aria-live="polite"></p></div>':'')+
+    '</div>',[
       {text:"取消",run:closeModal},
-      {text:"替换段落",id:"paragraph-apply",primary:true,run:()=>{
+      {text:"替换段落",id:"paragraph-apply",primary:true,run:async()=>{
         const text=input.value;
-        if (!text.trim()) return;
+        if (!text.trim()||button.disabled) return;
+        let draft;
+        if(review){
+          input.disabled=button.disabled=shapes.disabled=true;
+          try{
+            draft=await transcribedDraft(review.model,text,shapes.checked,review.request);
+          }catch(e){
+            if(!area.isConnected||!area.closest("dialog")?.open)return;
+            info.textContent=t("原字形无法重建，可取消勾选并使用内置字体。")+" "+e.message;
+            return;
+          }finally{
+            input.disabled=button.disabled=shapes.disabled=false;
+          }
+          if(!area.isConnected||!area.closest("dialog")?.open)return;
+        }
         closeModal();
-        apply(text);
+        return apply(text,draft);
       }},
     ]);
   const area=document.querySelector("#modal .paragraph-ocr");
@@ -82,7 +99,27 @@ export function reviewParagraph({modal,closeModal}, result, apply) {
     : uncertain ? t("有 {0} 处建议核对。",[uncertain]) : t("请核对识别结果。"))+
     " "+t("替换后可继续编辑或撤销。");
   const button=document.querySelector("#paragraph-apply");
-  const update=()=>{button.disabled=!input.value.trim() || input.value.length>32768;};
+  const shapes=area.querySelector("#paragraph-shapes");
+  const info=area.querySelector(".transcription-choice p");
+  const update=()=>{
+    button.disabled=!input.value.trim()||input.value.length>32768;
+    if(!review)return;
+    const plan=transcriptionPlan(review.model,input.value);
+    shapes.parentElement.hidden=!plan.count;
+    // Typing different words is an edit by default. Reusing the source
+    // shapes after a manual OCR correction requires a fresh, explicit choice.
+    shapes.checked=!!plan.count&&input.value===value;
+    const message=plan.count?t("已对齐 {0} 个原字形。仅校对识别结果时勾选，修改原文请在下一步编辑。",[plan.count]):
+      plan.reason==="count"?t("行数或字数与原形不符，请核对漏字和多字。"):
+      plan.reason==="conflict"?t("相同字形与识别文字无法一一对应，请核对重复字。"):
+      t("原字体缺少可用的文字映射。");
+    const explain=()=>{
+      info.textContent=message+(shapes.checked?"":" "+t("将使用内置替代字体，可继续调整。"));
+      button.textContent=t(shapes.checked?"使用原字形":"使用内置字体");
+    };
+    shapes.onchange=explain;
+    explain();
+  };
   input.addEventListener("input",update);
   update();
   input.focus();
