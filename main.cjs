@@ -506,6 +506,13 @@ else app.whenReady().then(async () => {
         active:()=>!owner.isDestroyed() && sources.get(owner)===lifetime,
         store:fileStore,
         request:payload=>fontWarmup.foregroundTask(()=>worker.request(payload)),
+        progress:info=>owner.send("bookmark-binding-progress",info),
+        pickFolder:async(output,label)=>{
+          const choice=await dialog.showOpenDialog(win,{
+            properties:output?["openDirectory","createDirectory"]:["openDirectory"],
+            ...(output&&typeof label==="string"?{buttonLabel:label.slice(0,60)}:{})});
+          return choice.canceled?null:choice.filePaths[0];
+        },
         pick:async()=>{
           const choice=await dialog.showOpenDialog(win,{properties:["openFile","multiSelections"],
             filters:[{name:"PDF",extensions:["pdf"]}]});

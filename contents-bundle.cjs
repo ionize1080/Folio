@@ -2,6 +2,7 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const { randomUUID }=require("node:crypto");
 const { makeTemp }=require("./temp-store.cjs");
+const { inspectBinding, publishBinding }=require("./bookmark-binding.cjs");
 
 const key=file=>process.platform==="win32"?file.toLowerCase():file;
 const limit="请选择 1 至 100 份 PDF";
@@ -20,14 +21,16 @@ async function state(files) {
     catch {throw Error("无法读取源文件，请重新选择 PDF");}
   }));
 }
-async function unchanged(files,versions) {
+async function unchanged(files,versions,message=stale) {
   const now=await state(files);
-  if(now.some(({stamp},i)=>stamp!==versions[i].stamp))throw Error(stale);
+  if(now.some(({stamp},i)=>stamp!==versions[i].stamp))throw Error(message);
 }
 
 class ContentsBundle {
-  constructor({pick,request,store,active}) {
+  constructor({pick,request,store,active,pickFolder,progress=()=>{}}) {
     this.pick=pick;
+    this.pickFolder=pickFolder;
+    this.progress=progress;
     this.request=request;
     this.store=store;
     this.active=active;
@@ -40,9 +43,18 @@ class ContentsBundle {
     this.previews.clear();
     for(const token of tokens)this.files.delete(token);
   }
-  async add() {
+  async add(folder=false) {
     const epoch=this.epoch;
-    const paths=await this.pick();
+    let paths;
+    if(folder){
+      const dir=await this.pickFolder(false);
+      if(!dir)return [];
+      paths=(await fs.readdir(dir,{withFileTypes:true}))
+        .filter(entry=>entry.isFile()&&/\.pdf$/i.test(entry.name))
+        .map(entry=>path.join(dir,entry.name))
+        .sort(new Intl.Collator(undefined,{numeric:true}).compare);
+      if(!paths.length)throw Error("所选文件夹中没有 PDF");
+    }else paths=await this.pick();
     if(!paths?.length||!this.active()||epoch!==this.epoch)return [];
     if(paths.length>100)throw Error(limit);
     const known=new Set(Array.from(this.files.values(),f=>key(f.path)));
@@ -60,16 +72,20 @@ class ContentsBundle {
     for(const item of fresh)this.files.set(item.token,item);
     return fresh.map(({name,token})=>({name,token}));
   }
-  async preview({files,options,page}) {
+  selection(files) {
     if(!Array.isArray(files)||!files.length||files.length>100)throw Error(limit);
     const used=new Set();
-    const selected=files.map(({token,title})=>{
+    return files.map(({token,title})=>{
       const source=this.files.get(token);
       if(!source||used.has(token))throw Error(invalid);
       used.add(token);
       return {path:source.path,file:source.name,
-        title:typeof title==="string"&&title.trim()?title.trim().slice(0,256):source.name.replace(/\.pdf$/i,"")};
+        title:typeof title==="string"&&title.trim()?title.trim().slice(0,256).replace(/[\ud800-\udbff]$/,""):
+          source.name.replace(/\.pdf$/i,"").trim()||source.name};
     });
+  }
+  async preview({files,options,page}) {
+    const selected=this.selection(files);
     const opts={...options,preview:false};
     if(opts.nameOnly && new Set(selected.map(f=>key(f.file))).size!==files.length)
       throw Error("文件名重复，请改用相对路径或重命名文件");
@@ -87,7 +103,7 @@ class ContentsBundle {
   }
   async save({previewId,copyTitle,name,handle}) {
     const cached=this.previews.get(previewId);
-    if(!cached||!this.active())throw Error(invalid);
+    if(!cached||cached.binding||!this.active())throw Error(invalid);
     const active=()=>this.active() && cached===this.previews.get(previewId);
     const {selected,versions,opts}=cached;
     const dir=await makeTemp("folio-native-");
@@ -121,10 +137,53 @@ class ContentsBundle {
       await fs.rm(dir,{recursive:true,force:true,maxRetries:3}).catch(()=>{});
     }
   }
+  async prepareBinding({files,options}) {
+    const selected=this.selection(files);
+    if(selected.length<2)throw Error("请至少添加两份 PDF，其中一份可编辑");
+    const title=typeof options?.title==="string"?options.title.trim().slice(0,128).replace(/[\ud800-\udbff]$/,""):"";
+    if(!title)throw Error("请输入导航标题");
+    const opts={title,newWindow:options.newWindow===true,show:options.show===true,
+      last:options.last===true,update:options.update===true};
+    const epoch=this.epoch;
+    const active=()=>this.active()&&epoch===this.epoch;
+    const versions=await state(selected);
+    const result=await inspectBinding(selected,opts,this.request,active);
+    await unchanged(selected,versions,"源文件已更改，请重新预览");
+    if(!active())throw Error(invalid);
+    const previewId=randomUUID();
+    if(this.previews.size>=4)this.previews.delete(this.previews.keys().next().value);
+    this.previews.set(previewId,{binding:true,selected,versions,opts,result});
+    return {...result,previewId};
+  }
+  async bind({previewId,buttonLabel}) {
+    const cache=this.previews.get(previewId);
+    if(!cache?.binding||this.binding||!this.active())throw Error(invalid);
+    const job=this.binding={previewId,cancelled:false};
+    const active=()=>this.active() && !job.cancelled && cache===this.previews.get(previewId);
+    const checkVersions=()=>unchanged(cache.selected,cache.versions,"源文件已更改，请重新预览");
+    try{
+      await checkVersions();
+      if(!active())throw Error(invalid);
+      const parent=await this.pickFolder(true,buttonLabel);
+      if(!parent||!active())return {saved:false};
+      await checkVersions();
+      return await publishBinding({cache,parent,active,checkVersions,request:this.request,
+        progress:(current,total)=>{if(active())this.progress({previewId,current,total});}});
+    }catch(error){
+      if(job.cancelled)return {saved:false};
+      throw error;
+    }finally{this.binding=null;}
+  }
   async run(payload) {
     if(!this.active())throw Error(invalid);
     switch(payload?.op){
       case "add":return this.add();
+      case "folder":return this.add(true);
+      case "inspect-binding":return this.prepareBinding(payload);
+      case "bind":return this.bind(payload);
+      case "cancel-binding":
+        if(this.binding && this.binding.previewId===payload.previewId)this.binding.cancelled=true;
+        return;
       case "release":return this.release(Array.isArray(payload.tokens)?payload.tokens:[]);
       case "preview":return this.preview(payload);
       case "save":return this.save(payload);

@@ -116,8 +116,12 @@ def format_page_label(style, value, prefix=""):
     return prefix + num
 
 
-def _save_pikepdf(pdf, password="", *, min_version="", output=None, **info):
+def _save_pikepdf(pdf, password="", *, min_version="", output=None, keep_streams=False, **info):
     options = {"encryption": bool(pdf.is_encrypted)}
+    if keep_streams:
+        # Outline-only operations must not repair or reserialize a source
+        # XMP packet, or decode page streams just to add navigation.
+        options.update(fix_metadata_version=False, stream_decode_level=pikepdf.StreamDecodeLevel.none)
     if min_version:
         options["min_version"] = min_version
     if output:

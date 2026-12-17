@@ -102,6 +102,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
       ["tools","从标记生成","bookmark from highlights comments links 书签工具 高亮 批注 标题 检索词"],
       ["toc","创建目录页","contents bookmark table of contents"],
       ["master","跨文件总目录","master table of contents bookmark portfolio 多文档"],
+      ["binding","跨文件导航","bind link PDF collection common bookmarks 共同书签 批量 关联 文件夹"],
       ["targets","转换跳转目标","named destinations 命名目标"],
       ["number","分级编号","bookmark number"],
       ["organize","整理层级","bookmark reverse index invert swap levels sort merge adjacent 反向索引 层级互换 同级排序 合并同名"],
@@ -140,6 +141,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
 
     const desktopOnly = new Set(["print", "office-import", "web-pdf", "font-tools", "ai", "document-assembly", "photo-studio", "vector-studio", "save-project", "export-word", "export-excel", "document-utilities", "page-organizer", "insert-blank-page", "redact", "attachments", "page-labels", "viewer-preferences", "annotations-report", "signatures", "flatten"]);
     return items.filter(item => (!item.doc || S.pdf) && (!desktopOnly.has(item.id) || window.desktop?.aiOpen)
+      && (!["bookmark-binding","bookmark-master"].includes(item.id) || window.desktop?.contentsBundle)
       && (item.id !== "focus-reading" || !document.querySelector('[data-action="focus-reading"]').hidden));
   }
 

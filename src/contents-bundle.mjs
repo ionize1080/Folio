@@ -3,18 +3,21 @@
 import { icon } from "./icons.mjs";
 import { t } from "./i18n.mjs";
 
-export function bundleFields({check}) {
-  return '<div class="bp-long bp-subgrid bp-bundle" hidden>'+
+export function bundleFields({check,binding=false}) {
+  return '<div class="bp-long bp-subgrid bp-bundle"'+(binding?'':' hidden')+'>'+
     '<div class="bp-files-head bp-long"><button type="button" data-bundle-add>'+
-    icon("plus")+'添加 PDF…</button><span></span><button type="button" data-bundle-clear>清空</button></div>'+
+    icon("plus")+'添加 PDF…</button><button type="button" data-bundle-folder>'+
+    icon("folder")+'添加文件夹…</button><span></span><button type="button" data-bundle-clear>清空</button></div>'+
     '<ol class="bp-long" aria-label="源文件"></ol>'+
+    (binding?check("showPanel","打开时显示书签栏")+check("newWindow","在新窗口打开目标")+
+    check("updateGroup","更新已有的导航组"):
     check("fileHeadings","按文件分组")+check("masterOutline","同步生成书签树")+
     check("newWindow","在新窗口打开目标")+check("nameOnly","仅使用文件名")+
-    '<p class="bp-caption bp-long" data-bundle-info></p></div>';
+    '<p class="bp-caption bp-long" data-bundle-info></p>')+'</div>';
 }
 
 export function fileSelection({context,yes,value,fieldsBox,status,write}) {
-  let files=[],box,items,head,add,clear;
+  let files=[],box,items,head,add,clear,folder;
   const api=data=>window.desktop.contentsBundle(data);
   const release=selected=>api({op:"release",tokens:selected.map(f=>f.token)}).catch(()=>{});
   const notify=()=>fieldsBox.dispatchEvent(new Event("input",{bubbles:true}));
@@ -40,6 +43,7 @@ export function fileSelection({context,yes,value,fieldsBox,status,write}) {
       title.oninput=()=>{f.title=title.value;};
       const caption=document.createElement("small");
       caption.textContent=caption.title=f.name;
+      caption.dataset.sourceName=f.name;
       caption.translate=false;
       detail.append(title,caption);li.append(n,detail);
       for(const [op,symbol,label,step] of [
@@ -66,25 +70,70 @@ export function fileSelection({context,yes,value,fieldsBox,status,write}) {
       items=box.querySelector("ol");
       head=box.querySelector(".bp-files-head span");
       add=box.querySelector("[data-bundle-add]");
+      folder=box.querySelector("[data-bundle-folder]");
       clear=box.querySelector("[data-bundle-clear]");
       const target=box;
-      add.onclick=async()=>{
-        const button=add;
-        button.disabled=true;
+      const controls=[add,folder];
+      for (const button of controls) button.onclick=async()=>{
+        controls.forEach(b=>b.disabled=true);
         try{
-          const selected=await api({op:"add"});
+          const selected=await api({op:button===controls[0]?"add":"folder"});
           if(!target.isConnected){void release(selected);return;}
           if(!selected.length)return;
           const start=files.length;
           files.push(...selected.map(f=>({...f,title:f.name.replace(/\.pdf$/i,"")})));
           draw();notify();focusRow(start);
         }catch(e){if(target.isConnected)status(e.message);}
-        finally{button.disabled=false;}
+        finally{controls.forEach(b=>b.disabled=false);}
       };
       clear.onclick=()=>{
         void release(files);files=[];draw();notify();add.focus();
       };
       draw();
+    },
+    resetDetails(){
+      if(!box?.isConnected)return;
+      for(const label of items.querySelectorAll("[data-source-name]")){
+        label.textContent=label.title=label.dataset.sourceName;
+        delete label.dataset.result;
+      }
+    },
+    inspectBinding(){
+      if(files.length<2)throw Error(t("请至少添加两份 PDF，其中一份可编辑"));
+      return api({op:"inspect-binding",files:files.map(({token,title})=>({token,title})),options:{
+        title:value("bindingTitle"),newWindow:yes("newWindow"),show:yes("showPanel"),
+        update:yes("updateGroup"),last:value("navPosition")==="last",
+      }});
+    },
+    describeBinding(result){
+      const labels={locked:"加密，按原样复制",signed:"含签名，按原样复制",
+        invalid:"无法读取，将跳过",outline:"书签树异常，按原样复制"};
+      result.files.forEach((stats,i)=>{
+        const label=items.children[i]?.querySelector("small");
+        if(!label)return;
+        label.dataset.result=stats.status;
+        const state=stats.status==="ready"?t(stats.update?"更新导航":"添加导航"):t(labels[stats.status]);
+        const name=stats.renamed?files[i].name+" → "+stats.file:stats.file;
+        label.textContent=label.title=state+" · "+name;
+      });
+    },
+    async publish(previewId,footer,success){
+      const cancel=document.createElement("button");
+      cancel.type="button";cancel.textContent=t("取消");cancel.dataset.stopBinding="";
+      cancel.onclick=()=>{
+        cancel.disabled=true;
+        status(t("正在取消…"));
+        void api({op:"cancel-binding",previewId}).catch(e=>status(e.message));
+      };
+      footer.append(cancel);
+      const off=window.desktop.onBindingProgress?.(p=>{
+        if(p.previewId===previewId&&!cancel.disabled)status(t("正在创建副本 {0} / {1}",[p.current,p.total]));
+      });
+      try{
+        const result=await api({op:"bind",previewId,buttonLabel:t("在此创建文件夹")});
+        if(result.saved)success(t("已在「{0}」中创建 {1} 份副本",[result.folder,result.count]));
+        return result.saved;
+      }finally{off?.();cancel.remove();}
     },
     sync(on) {
       box.hidden=!on;

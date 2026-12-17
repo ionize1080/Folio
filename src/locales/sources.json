@@ -8163,5 +8163,101 @@
   ],
   "主题索引": [
     "src/bookmark-panel.mjs"
+  ],
+  "跨文件导航": [
+    "src/bookmark-panel.mjs"
+  ],
+  "在每份 PDF 副本中加入共同书签，点击文件标题即可跳转。按下方顺序保存到新文件夹，原文件不变。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "导航组及文件夹名称": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签树开头": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签树末尾": [
+    "src/bookmark-panel.mjs"
+  ],
+  "相关文档": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 份文件仅作为跳转目标，保留原始字节。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "部分文件已调整副本名称，请核对列表。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "原有相对链接保持不变，请核对跨目录引用。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "请至少添加两份 PDF，其中一份可编辑": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 份副本 · {1} 个跨文件链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "添加文件夹…": [
+    "src/contents-bundle.mjs"
+  ],
+  "打开时显示书签栏": [
+    "src/contents-bundle.mjs"
+  ],
+  "更新已有的导航组": [
+    "src/contents-bundle.mjs"
+  ],
+  "加密，按原样复制": [
+    "src/contents-bundle.mjs"
+  ],
+  "含签名，按原样复制": [
+    "src/contents-bundle.mjs"
+  ],
+  "无法读取，将跳过": [
+    "src/contents-bundle.mjs"
+  ],
+  "书签树异常，按原样复制": [
+    "src/contents-bundle.mjs"
+  ],
+  "更新导航": [
+    "src/contents-bundle.mjs"
+  ],
+  "添加导航": [
+    "src/contents-bundle.mjs"
+  ],
+  "正在取消…": [
+    "src/contents-bundle.mjs"
+  ],
+  "正在创建副本 {0} / {1}": [
+    "src/contents-bundle.mjs"
+  ],
+  "在此创建文件夹": [
+    "src/contents-bundle.mjs"
+  ],
+  "已在「{0}」中创建 {1} 份副本": [
+    "src/contents-bundle.mjs"
+  ],
+  "所选文件夹中没有 PDF": [
+    "src/contents-bundle.mjs"
+  ],
+  "源文件已更改，请重新预览": [
+    "src/contents-bundle.mjs"
+  ],
+  "请输入导航标题": [
+    "src/contents-bundle.mjs"
+  ],
+  "跨文件书签校验失败": [
+    "src/contents-bundle.mjs"
+  ],
+  "输出文件夹已更改": [
+    "src/contents-bundle.mjs"
+  ],
+  "文件名无效": [
+    "src/contents-bundle.mjs"
+  ],
+  "书签树结构异常": [
+    "src/contents-bundle.mjs"
+  ],
+  "跨文件导航参数无效": [
+    "src/contents-bundle.mjs"
   ]
 }
