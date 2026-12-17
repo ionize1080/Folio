@@ -339,6 +339,7 @@ export function bookmarkPanel(ctx,initial="collect") {
           if(!current(id))return;
           previewSheet(result);
           const warnings=[];
+          if (result.replaced)warnings.push(t("将更新原有的 {0} 页目录",[result.replaced]));
           if (result.missing)warnings.push(t("有 {0} 种字符缺少字形，请检查目录预览。",[result.missing]));
           if (skipped)warnings.push(t("已跳过 {0} 项",[skipped]));
           if (result.untargeted)warnings.push(t("{0} 项仅保留标题",[result.untargeted]));
@@ -414,7 +415,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       for (const v of depths(startNodes).values())depth=Math.max(depth,v+1);
       contents=contentsEditor({fieldsBox,field,value,yes,
         show:(key,on)=>field(key).parentElement.hidden=!on,depth,
-        stored:contentsState,page:S.page,total});
+        stored:contentsState,page:S.page,total,writeFile,loadGroups:()=>native({operation:"contents-list"})});
     }
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;

@@ -1,6 +1,7 @@
 // Contents settings are independent of the document. Only explicit export
 // adds pages or links, and it always targets a new copy.
 import { nativeRequest } from "./native-source.mjs";
+import { presetFields, setupPresets } from "./contents-templates.mjs";
 import { t } from "./i18n.mjs";
 
 const units={mm:72/25.4,cm:72/2.54,in:72,pt:1};
@@ -22,10 +23,12 @@ export function contentsFields(scope,total,{input,select,check}) {
   return '<div class="bp-long bp-subgrid">'+
     input("title","目录标题","text",'maxlength="160"')+scope+
     measure("minLevel","起始层级",1,1,10000,1)+measure("depth","结束层级（0 为全部）",0,0,10000,1)+
-    select("position","插入位置",[["before","指定页之前"],["current","当前页之前"],["end","文档末尾"]])+
+    select("position","插入位置",[["before","指定页之前"],["current","当前页之前"],["end","文档末尾"],["update","更新已有目录"]])+
+    select("updateGroup","要更新的目录",[["auto","自动识别已有目录"]])+
     measure("insertAt","插入到此页之前",1,1,total+1,1)+
     select("invalid","无本地跳转的书签",[["skip","跳过"],["heading","仅保留标题"]])+
-    check("includeBookmark","添加目录书签")+'</div>'+
+    check("includeBookmark","添加目录书签")+
+    '<p class="bp-caption bp-long" data-toc-update hidden></p></div>'+
     section("paper","纸张与页边距",
       select("paper","纸张",[["a4","A4"],["source","与原文首页相同"],["a3","A3"],["a5","A5"],["b5","B5"],
         ["letter","Letter"],["legal","Legal"],["custom","自定义"]])+
@@ -53,11 +56,11 @@ export function contentsFields(scope,total,{input,select,check}) {
       '<p class="bp-long bp-caption">以下设置用于目录页本身的页码标签。</p>'+
       input("labelPrefix","标签前缀","text",'maxlength="48" value="TOC-"')+
       select("numberStyle","标签编号",[["D","1, 2, 3"],["r","i, ii, iii"],["R","I, II, III"],["a","a, b, c"],["A","A, B, C"]])+
-      measure("numberStart","起始编号",1,1,99999,1)+check("footer","显示目录页脚"));
+      measure("numberStart","起始编号",1,1,99999,1)+check("footer","显示目录页脚"))+presetFields();
 }
 
 let catalog;
-export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page,total}) {
+export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page,total,writeFile,loadGroups}) {
   const styles=structuredClone(stored?.styles||{});
   let factor=units[value("units")] || 1;
   const lengthValues={};
@@ -75,10 +78,8 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
   }
   partSelect.value=stored?.part||"title";
   const fontSelect=field("styleFont");
-  let loaded=false;
-  const populate=async()=>{
-    if (loaded) return;
-    loaded=true;
+  let loading;
+  const populate=()=>loading??=(async()=>{
     try {
       catalog??=nativeRequest({command:"font-catalog"}).catch(error=>{catalog=null;throw error;});
       const {fonts}=await catalog;
@@ -92,8 +93,8 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
       }
       fontSelect.append(group);
       drawStyle();
-    } catch { loaded=false; }
-  };
+    } catch { loading=null; }
+  })();
   const textGroup=fieldsBox.querySelector('[data-section="text"]');
   textGroup.addEventListener("toggle",()=>{if(textGroup.open)populate();});
   const styleFields={styleFont:"font",styleSize:"size",styleBold:"bold",styleItalic:"italic",styleColor:"color"};
@@ -126,8 +127,41 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
     }
   }
   drawStyle();
+  const updateNote=fieldsBox.querySelector("[data-toc-update]");
+  let groups;
+  async function inventory(){
+    if(groups)return;
+    groups=loadGroups();
+    updateNote.textContent=t("正在查找已有目录…");
+    try{
+      const {groups:items}=await groups;
+      if(!updateNote.isConnected)return;
+      const list=field("updateGroup");
+      if (items.length){
+        list.replaceChildren();
+        for(const g of items){
+          const opt=new Option(t("第 {0} 页 · {1}",[g.start,g.title]),g.id);
+          opt.translate=false;
+          list.add(opt);
+        }
+        if(items.some(g=>g.id===stored?.group))list.value=stored.group;
+        else if(items.length>1){
+          list.add(new Option(t("请选择目录"),"auto"),0);
+          list.value="auto";
+        }
+      }
+      updateNote.textContent=t(items.length?"只更新 Folio 生成的目录及其链接，正文和原件保留。":"未找到可更新的 Folio 目录，请选择其他插入位置");
+    }catch(e){
+      groups=null;
+      updateNote.textContent=e.message;
+    }
+  }
   function visibility() {
+    const update=value("position")==="update";
     show("insertAt",value("position")==="before");
+    show("updateGroup",update);
+    updateNote.hidden=!update;
+    if(update)inventory();
     show("leaderStyle",value("labelMode")!=="none");
     for (const key of ["width","height"]) show(key,value("paper")==="custom");
     const sync=yes("equalMargins");
@@ -159,8 +193,34 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
     if (key==="stylePart" || key==="theme" || key==="size")drawStyle();
     visibility();
   }
+  const setStyle=async item=>{
+    const incoming=structuredClone(item.styles);
+    let substituted=false;
+    if (Object.values(incoming).some(s=>s.font?.startsWith("system:"))) {
+      await populate();
+      if(!fontSelect.isConnected)return false;
+      const available=new Set([...fontSelect.options].map(o=>o.value));
+      for(const style of Object.values(incoming))if(style.font && !available.has(style.font)){
+        style.font="noto";
+        substituted=true;
+      }
+    }
+    for(const [key,v] of Object.entries(item.values)){
+      if (typeof v==="boolean")field(key).checked=v;
+      else field(key).value=v;
+    }
+    for(const k of Object.keys(styles))delete styles[k];
+    Object.assign(styles,incoming);
+    Object.assign(lengthValues,item.lengths);
+    factor=units[value("units")];
+    for (const k of lengths)updateLength(k);
+    drawStyle();
+    visibility();
+    return substituted;
+  };
+  setupPresets({fieldsBox,field,styles,lengthValues,setStyle,writeFile});
   return {change,visibility,
-    store:()=>({styles,part:partSelect.value,lengths:lengthValues}),
+    store:()=>({styles,part:partSelect.value,lengths:lengthValues,group:value("updateGroup")}),
     read() {
       const resolved={};
       const keys=new Set(["title","level1","numbers",...Object.keys(styles)]);
@@ -169,6 +229,7 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
       for(const k of keys)resolved[k]={...preset(k),...styles[k]};
       const insertAt=({end:total+1,current:page})[value("position")]||Number(value("insertAt"));
       return {operation:"contents",title:value("title"),insertAt,styles:resolved,
+        ...(value("position")==="update"?{updateGroup:value("updateGroup")||"auto"}:{}),
         ...lengthValues,size:Number(value("size")),leading:Number(value("leading")),
         paper:value("paper"),orientation:value("orientation"),titleAlign:value("titleAlign"),
         labelMode:value("labelMode"),leaderStyle:value("leaderStyle"),numberStyle:value("numberStyle"),

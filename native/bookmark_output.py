@@ -109,19 +109,26 @@ def _prepend_outline(pdf, title, page):
     else:
         root.Last=new
     root.First=new
-    root.Count=max(0,int(root.get("/Count",0)))+1
+    count=root.get("/Count",0)
+    root.Count=max(0,count if type(count) is int else 0)+1
+    return new
 
 
 def contents(pdf,entries,opts,password,output=None):
     from contents_layout import Contents
     from contents_bidi import finish_maps
+    from contents_refresh import locate, check_shrink, insert_pages, stamp, refresh_outline
+    previous=locate(pdf,opts["updateGroup"]) if "updateGroup" in opts else None
+    removed=previous["count"] if previous else 0
+    start=previous["start"] if previous else opts.get("insertAt",1)
+    if previous:
+        entries=[row for row in entries if not row["page"] or not start<=row["page"]<start+removed]
     if not entries:
         raise ValueError("当前范围没有可用的本地跳转书签")
     n=len(pdf.pages)
-    start=opts.get("insertAt",1)
     if not n or type(start) is not int or not 1<=start<=n+1:
         raise ValueError("目录插入页码超出范围")
-    layout=Contents(opts,pdf.pages[0])
+    layout=Contents(opts,pdf.pages[removed if start==1 else 0])
     if layout.label_mode in ("logical","named"):
         labels=_preview_page_labels(_read_page_label_ranges(pdf),n,limit=n)
     else:
@@ -132,16 +139,17 @@ def contents(pdf,entries,opts,password,output=None):
         # drawing, with a fixed point check at each pagination boundary.
         for _ in range(8):
             size=len(plan[0])
-            labels=[str(i if i<start else i+size) for i in range(1,n+1)]
+            labels=[str(i if i<start else i+size-removed) for i in range(1,n+1)]
             plan=layout.plan(entries,labels)
             if size==len(plan[0]):
                 break
         else:
             raise ValueError("无法稳定计算目录页码，请改用逻辑页码")
     count=len(plan[0])
+    check_shrink(pdf,previous,count)
     which=opts.get("previewPage",1)
     which=max(1,min(which if type(which) is int else 1,count))
-    summary=dict(count=count,items=len(entries),untargeted=layout.untargeted,
+    summary=dict(count=count,replaced=removed,items=len(entries),untargeted=layout.untargeted,
                  shortened=layout.short_labels,width=layout.width,height=layout.height)
     links=[]
     with fitz.open() as result:
@@ -160,18 +168,19 @@ def contents(pdf,entries,opts,password,output=None):
     existing=[pg.obj for pg in pdf.pages]
     if (layout.label_mode in ("logical","named") or "/PageLabels" in pdf.Root
             or any(k in opts for k in ("labelPrefix","numberStyle","numberStart"))):
-        _labels(pdf,[*range(1,start),*([None]*count),*range(start,n+1)],
+        _labels(pdf,[*range(1,start),*([None]*count),*range(start+removed,n+1)],
                 layout.prefix,layout.number_style,layout.start)
     with p.open(io.BytesIO(data)) as extra:
         # Import pages together to preserve sharing of the subset fonts.
-        for i,pg in enumerate(extra.pages):
-            pdf.pages.insert(start+i-1,pg)
+        insert_pages(pdf,extra,start,removed)
     for i,targets in enumerate(links):
         page=pdf.pages[start+i-1].obj
         for rect,row in targets:
             _add_link(pdf,page,rect,_destination(existing,row),row["title"])
-    if opts.get("includeBookmark",True):
-        _prepend_outline(pdf,layout.title,pdf.pages[start-1].obj)
+    group=stamp(pdf,start,count,layout.title,previous["id"] if previous else None)
+    if opts.get("includeBookmark",True) and not refresh_outline(pdf,previous,layout.title):
+        mark=_prepend_outline(pdf,layout.title,pdf.pages[start-1].obj)
+        mark.FolioTOC=p.String(group)
     return _save_pikepdf(pdf,password=password,output=output,missing=len(layout.missing),**summary)
 
 
@@ -345,6 +354,9 @@ def process(args):
                 if operation=="collect":
                     return collect(pdf,doc,opts)
                 return link_titles(pdf,doc,list(_entries(opts,len(pdf.pages))),opts,password,output)
+        if operation=="contents-list":
+            from contents_refresh import inventory
+            return dict(groups=inventory(pdf))
         if operation=="contents":
             return contents(pdf,list(_entries(opts,len(pdf.pages))),opts,password,output)
         if operation=="reorder":

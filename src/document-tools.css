@@ -493,6 +493,10 @@
 .bookmark-panel .bp-subgrid label:has(.bp-unit) input {padding-inline-end:35px;}
 .bp-subgrid input[type=number]::-webkit-inner-spin-button {appearance:none;}
 .bookmark-panel .bp-caption {margin:1px 0 0;line-height:1.45;color:var(--muted);font-size:12px;}
+.bp-toc .bp-template-actions {display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.bp-toc .bp-template-actions button {min-height:30px;padding:4px 10px;font-size:12px;}
+.bp-toc .bp-template-actions button[data-preset="save"] {color:var(--accent);font-weight:600;}
+.bp-toc [data-preset-list] {text-overflow:ellipsis;}
 .bp-toc .bp-preview .bp-sheet {
   padding:0;
   border-radius:var(--r-sm);

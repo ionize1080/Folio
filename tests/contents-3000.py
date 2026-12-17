@@ -158,6 +158,77 @@ class Contents(unittest.TestCase):
             process(request)
         self.assertEqual(file.read_bytes(),before)
 
+    def test_update_changes_length_without_breaking_page_identities(self):
+        src=self.path.with_name("body.pdf")
+        with p.open(self.path) as pdf:
+            first=pdf.pages[0].obj
+            first.Annots=A([pdf.make_indirect(D(Type=N.Annot,Subtype=N.Link,Rect=[0,0,20,20],
+                Dest=[pdf.pages[7].obj,N.XYZ,9,11,None]))])
+            pdf.Root.Outlines=pdf.make_indirect(D(Type=N.Outlines,Count=1))
+            mark=pdf.make_indirect(D(Title=p.String("Body"),Parent=pdf.Root.Outlines,
+                                    Dest=[pdf.pages[5].obj,N.Fit]))
+            pdf.Root.Outlines.First=pdf.Root.Outlines.Last=mark
+            pdf.save(src)
+        def generate(entries,**opts):
+            r=process(dict(input=str(src),action="bookmark-tools",
+                           options=dict(operation="contents",entries=entries,paper="a5",**opts)))
+            src.write_bytes(base64.b64decode(r["bytes"]))
+            return r
+        rows=[entry(f"Section {j}",8,2) for j in range(43)]
+        initial=generate(rows,insertAt=3,title="Contents")
+        count=initial["count"]
+        self.assertGreater(count,1)
+        with p.open(src) as doc:
+            doc.Root.Dests=D(Index=A([doc.pages[2].obj,N.Fit]))
+            buf=io.BytesIO()
+            doc.save(buf)
+        src.write_bytes(buf.getvalue())
+        g=process(dict(input=str(src),action="bookmark-tools",options=dict(operation="contents-list")))["groups"]
+        self.assertEqual(len(g),1)
+        self.assertEqual((g[0]["start"],g[0]["title"]),(3,"Contents"))
+        for num in (74,2,37):
+            r=generate([entry("Contents",3)]+[entry(f"Section {j}",8+count) for j in range(num)],
+                       title="Revised "+str(num),updateGroup=g[0]["id"],labelMode="physical")
+            self.assertEqual(r["replaced"],count)
+            count=r["count"]
+            self.assertEqual(r["items"],num)
+            with p.open(src) as pdf:
+                self.assertEqual(len(pdf.pages),12+count)
+                self.assertEqual(pdf.Root.Dests.Index[0].objgen,pdf.pages[2].obj.objgen)
+                self.assertEqual(pdf.Root.Outlines.First.Dest[0].objgen,pdf.pages[2].obj.objgen)
+                self.assertEqual(str(pdf.Root.Outlines.First.Title),"Revised "+str(num))
+                self.assertEqual(str(pdf.Root.Outlines.First.Next.Title),"Body")
+                self.assertEqual(pdf.Root.Outlines.Count,2)
+                self.assertEqual(pdf.Root.Outlines.First.Next.Dest[0].objgen,pdf.pages[5+count].obj.objgen)
+                self.assertEqual(pdf.pages[0].Annots[0].Dest[0].objgen,pdf.pages[7+count].obj.objgen)
+                self.assertEqual(pdf.pages[2].Annots[0].Dest[0].objgen,pdf.pages[7+count].obj.objgen)
+            with fitz.open(src) as doc:
+                self.assertEqual(doc[2+count].get_label(),"Sec-4")
+                self.assertIn(str(8+count),doc[2].get_text())
+                self.assertEqual(rendered(self.before,7),rendered(src.read_bytes(),7+count))
+
+    def test_update_protects_new_comments_edited_pages_and_incoming_links(self):
+        result=self.run_toc([entry(f"Entry {i}") for i in range(50)],paper="a5")
+        data=base64.b64decode(result["bytes"])
+        self.assertGreater(result["count"],1)
+        dest=self.path.with_name("review.pdf")
+        for mode in ("annotation","edited","reference","removed"):
+            with p.open(io.BytesIO(data)) as pdf:
+                if mode=="annotation":
+                    pdf.pages[0].obj.Annots.append(pdf.make_indirect(D(Type=N.Annot,Subtype=N.Text,Rect=[1,1,25,25])))
+                elif mode=="edited":
+                    pdf.pages[0].obj.Contents=pdf.make_stream(b"q 1 0 0 rg 0 0 20 20 re f Q")
+                elif mode=="reference":
+                    pdf.Root.OpenAction=A([pdf.pages[1].obj,N.Fit])
+                else:
+                    del pdf.pages[1]
+                pdf.save(dest)
+            before=dest.read_bytes()
+            with self.subTest(mode=mode), self.assertRaisesRegex(ValueError,"目录"):
+                process(dict(input=str(dest),action="bookmark-tools",
+                           options=dict(operation="contents",entries=[entry("Intro",9)],updateGroup="auto")))
+            self.assertEqual(before,dest.read_bytes())
+
     def test_margin_limits_and_deep_outline(self):
         rows=[entry("Level one"),entry("Deep node",8,9000,named="P"*500)]
         x=self.run_toc(rows,paper="a5",labelMode="named",preview=True)
