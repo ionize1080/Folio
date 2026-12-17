@@ -135,6 +135,7 @@ export class PageSurface {
         for (const el of [e.shell, ...e.shell.querySelectorAll("[id]")])
           el.removeAttribute("id");
         e.text.hidden = true;
+        e.shell.querySelector(".pdf-navigation")?.remove();
         e.marks.hidden = true;
         e.draw.hidden = true;
         e.shell.querySelector(".target-marker")?.remove();
@@ -643,6 +644,7 @@ export class PageSurface {
         shell.style.background = "transparent";
       }
       this.scheduleTiles();
+      void this.mountLinks?.(e,b.page).catch(()=>{});
       const content = await readingContent(p);
       if (e.cancelled) return;
       e.content = content;

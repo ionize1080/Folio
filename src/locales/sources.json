@@ -7844,5 +7844,14 @@
   ],
   "添加 PDF…": [
     "src/contents-bundle.mjs"
+  ],
+  "打开 PDF · {0}": [
+    "src/reading-links.mjs"
+  ],
+  "文档已打开，当前无法自动跳转": [
+    "src/reading-links.mjs"
+  ],
+  "关联文件中找不到该跳转目标": [
+    "src/reading-links.mjs"
   ]
 }

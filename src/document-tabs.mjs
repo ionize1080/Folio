@@ -2,7 +2,7 @@ import { icon } from "./icons.mjs";
 import { showContextMenu } from "./context-menu.mjs";
 import { getLanguage, onLanguageChange } from "./i18n.mjs";
 
-export function installDocumentTabs({open, confirmClose, toast}) {
+export function installDocumentTabs({open, confirmClose, toast, destination}) {
   const api = window.desktop;
   if (!api?.tabsState) return;
   const strip = document.createElement("div");
@@ -107,7 +107,9 @@ export function installDocumentTabs({open, confirmClose, toast}) {
   api.onTabError(toast);
   api.onTabRequest(async ({id,action,file}) => {
     try {
-      const result = action === "load" ? await open(file) : await confirmClose();
+      const result = action === "load" ? await open(file)
+        : action === "destination" ? await destination?.(file)
+        : action === "confirm-close" ? await confirmClose() : false;
       await api.tabReply({id,result});
     } catch (e) { await api.tabReply({id,error:e.message}); }
   });

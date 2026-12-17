@@ -94,6 +94,7 @@ for (const item of [
   "printing.cjs",
   "bookmark-links.cjs",
   "contents-bundle.cjs",
+  "follow-pdf.cjs",
   "portable-update.py",
   "file-store.cjs",
   "source-store.cjs",

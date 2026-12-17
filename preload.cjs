@@ -105,6 +105,7 @@ contextBridge.exposeInMainWorld("desktop", {
   save: (data) => ipcRenderer.invoke("save", data),
   checkBookmarkLinks: items=>ipcRenderer.invoke('bookmark-links',items),
   contentsBundle: payload=>ipcRenderer.invoke('contents-bundle',payload),
+  followPdf: payload=>ipcRenderer.invoke('follow-pdf',payload),
   setDirty: (value) => ipcRenderer.invoke("dirty", value),
   close: () => ipcRenderer.invoke("close"),
   // Returns an unsubscribe function like the other listeners. Previously this

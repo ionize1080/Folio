@@ -81,6 +81,37 @@ const path=require("node:path"),fs=require("node:fs");
     const reader=new PdfEngine(), loaded=await reader.open(raw);
     assert.deepEqual(loaded.nodes.map(n=>n.title),["城区图","交通与出行","Transit map","地铁与公交"]);
     assert.ok(loaded.nodes.every(n=>n.target.actionType==="GoToR"));
+    assert.deepEqual(reader.pageLinks({page:1}).map(row=>row.target.remote.destination.page),[1,1,1,3]);
+    // Follow the fourth row of the actual saved index.
+    await app.evaluate(({dialog})=>{
+      dialog.showMessageBox=async()=>({response:0});
+      dialog.showOpenDialog=async()=>({canceled:true});
+    });
+    const created=app.context().waitForEvent("page",{predicate:p=>p!==page});
+    await page.evaluate(file=>window.desktop.openDocumentPaths([file]),target);
+    const index=await created;
+    const item=index.locator(".pdf-navigation a").nth(3);
+    await index.waitForFunction(()=>!document.body.classList.contains("inactive-document-view"));
+    await index.locator("#busy").waitFor({state:"hidden"});
+    await index.evaluate(async()=>{
+      const {surface}=await import("./app.mjs");
+      await surface.update();
+      await Promise.all([...surface.entries.values()].map(e=>e.promise));
+    });
+    await item.waitFor();
+    await item.evaluate(el=>el.scrollIntoView({block:"nearest"}));
+    const box=await item.evaluate(el=>el.getBoundingClientRect().toJSON());
+    assert.ok(box.width>0&&box.height>0);
+    const opened=app.context().waitForEvent("page",{predicate:p=>p!==page&&p!==index});
+    opened.catch(()=>{});
+    await index.mouse.click(box.x+box.width*.4,box.y+box.height/2);
+    const volume=await opened;
+    await volume.waitForURL("folio://app/index.html");
+    await volume.locator("#page-shell").waitFor();
+    await volume.waitForFunction(async()=>{
+      const {S}=await import("./app.mjs");
+      return S.name==="交通指南.pdf"&&S.page===3&&String(S.zoom)==="1.75";
+    });
     assert.deepEqual(errors,[]);
     console.log("PASS standalone master TOC, reorder, remove, rename, relaunch, save cancellation, Unicode paths");
   }catch(e){

@@ -1062,6 +1062,24 @@ body[data-right="hidden"] .inspector {
   pointer-events: auto;
   cursor: crosshair;
 }
+.pdf-page .pdf-navigation {
+  position:absolute;
+  inset:0;
+  z-index:2;
+  pointer-events:none;
+}
+.pdf-page .pdf-navigation a {position:absolute;pointer-events:none;outline:0;}
+.pdf-page .pdf-navigation a.hit,
+.pdf-page .pdf-navigation a:focus-visible {
+  outline:1px solid var(--accent);
+  background:rgba(56,121,233,.08);
+  border-radius:2px;
+}
+.pdf-page .pdf-navigation a:focus-visible {outline-width:2px;}
+.pdf-page.has-link-hover .textLayer,
+.pdf-page.has-link-hover .textLayer * {cursor:pointer!important;}
+.page-edit-mode .pdf-navigation,.image-edit-mode .pdf-navigation,
+.object-select-mode .pdf-navigation,.drawing-annotation .pdf-navigation {display:none;}
 #properties {
   min-height: 0;
   scroll-padding: 16px 0 65px;

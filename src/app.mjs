@@ -61,6 +61,7 @@ import { smartTocDialog } from "./smart-toc-ui.mjs";
 import { installNativeUI } from "./native-ui.mjs";
 import { describeChanges } from "./changes.mjs";
 import { PageSurface } from "./viewer.mjs";
+import {installReadingLinks} from "./reading-links.mjs";
 import {
   pageRange,
   defaultRules,
@@ -1670,6 +1671,9 @@ function visiblePdfPoint() {
 }
 async function jump(n) {
   if (n?.target.kind==="none")return;
+  if(n?.target.remote && !n.target.page && window.desktop?.followPdf) {
+    return window.desktop.followPdf({handle:S.handle,remote:n.target.remote});
+  }
   if (!n?.target.page) {
     toast("此书签包含外部或特殊动作，本软件仅保留、不执行该动作");
     return;
@@ -3117,6 +3121,8 @@ const surface = new PageSurface(
   error,
 );
 surface.onScroll = () => markReadingPage();
+installReadingLinks(surface,{read:page=>rpc("pageLinks",{page}),
+  navigate:target=>guarded(()=>jump({target}))});
 function showTargetMarker() {
   const m = surface.marker,
     e = surface.entries.get(S.page);
@@ -5516,6 +5522,16 @@ installDropOpen({
 import {installDocumentTabs} from "./document-tabs.mjs";
 installDocumentTabs({
   open: openIncoming, toast,
+  destination:async request=>{
+    if(S.busy||!S.pdf||largeWorkspace){
+      toast("文档已打开，当前无法自动跳转");return false;
+    }
+    const pdf=S.pdf;
+    const target=await rpc("remoteDestination",request);
+    if(S.pdf!==pdf)return false;
+    if(!target){toast("关联文件中找不到该跳转目标");return false;}
+    await jump({target});return true;
+  },
   confirmClose: async () => {
     if (S.busy || largeWorkspace?.isBusy()) { toast("正在处理文档，请完成后关闭"); return false; }
     if (largeWorkspace && !await largeWorkspace.close()) return false;

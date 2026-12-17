@@ -278,6 +278,11 @@ else app.whenReady().then(async () => {
   ipc("tabs-select", id => tabs.select(tabs.byId(id)));
   ipc("tabs-close", id => tabs.enqueue(() => tabs.closeOne(id)));
   ipc("tabs-reply", value => tabs.reply(sender(), value));
+  ipc("follow-pdf",({handle,remote})=>{
+    const owner=sender(),lifetime=sources.get(owner);
+    return require("./follow-pdf.cjs").followPdf({owner,handle,remote,tabs,store:fileStore,
+      dialog,win,language:uiLanguage,lifetime,current:()=>!owner.isDestroyed()&&sources.get(owner)===lifetime});
+  });
   ipc("tabs-open", async paths => {
     if (paths === undefined) {
       const pick = await dialog.showOpenDialog(win, {properties:["openFile","multiSelections"], filters:[{name:"PDF / Folio", extensions:["pdf","folio"]}]});

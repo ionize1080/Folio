@@ -4030,5 +4030,8 @@
   "PDF 没有页面": "The PDF has no pages.",
   "无法读取第 {0} 份 PDF，请检查文件": "Cannot read PDF {0}. Check the file.",
   "第 {0} 份 PDF 需要密码，请先解密后再添加": "PDF {0} requires a password. Decrypt it before adding it.",
-  "添加 PDF…": "Add PDFs…"
+  "添加 PDF…": "Add PDFs…",
+  "打开 PDF · {0}": "Open PDF · {0}",
+  "文档已打开，当前无法自动跳转": "The document is open. The destination is unavailable right now.",
+  "关联文件中找不到该跳转目标": "The destination was not found in the linked PDF."
 }
