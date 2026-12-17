@@ -140,3 +140,79 @@ export function joinAdjacent(nodes, chosen, {
   }
   return {rows, conflicts, skipped, apply: () => validate(result)};
 }
+
+// Limit each selected branch relative to its own root. Ancestors outside
+// those branches stay where they were. The original preorder is unchanged.
+export function flattenOutline(nodes, {roots=null, levels=1}={}){
+  if(!Number.isInteger(levels)||levels<1)throw Error("书签层级无效");
+  const path=[],rows=[],result=[];
+  let start=-1;
+  for(const node of nodes){
+    while(path.length&&path.at(-1).id!==node.parent)path.pop();
+    if(path.length<=start)start=-1;
+    if(start<0&&(!roots||roots.has(node.id)))start=path.length;
+    if(start>=0&&path.length>=start+levels){
+      const depth=start+levels;
+      const parent=path[depth-1].parent;
+      result.push({...node,parent});
+      rows.push({node,from:path.length+1,to:depth});
+    }else result.push(node);
+    path.push(node);
+  }
+  return {rows,apply:()=>validate(result)};
+}
+
+// In branch mode each title contributes to just one ancestor. Direct mode
+// uses the original child titles even if those children are also edited.
+// Retain branches that would otherwise orphan a protected action.
+export function appendChildTitles(nodes,chosen,{
+  level=0,deeper=false,separator=" ",branch=false,remove=false,
+}={}){
+  if(typeof separator!=="string"||separator.length>256||/[\0\r\n]/.test(separator))
+    throw Error("分隔符无效");
+  const include=eligible(nodes,chosen,level,deeper);
+  const owner=new Map(),groups=new Map(),rows=[],titles=new Map(),removed=new Map();
+  let skipped=0,protectedCount=0,links=0;
+  for(const node of nodes){
+    const group=owner.get(node.parent);
+    if(group&&node.title.trim())group.children.push(node);
+    if(branch&&group)owner.set(node.id,group);
+    else if(include(node)){
+      const next={node,children:[]};
+      groups.set(node.id,next);owner.set(node.id,next);
+    }
+  }
+  for(const {node,children} of groups.values()){
+    if(!children.length)continue;
+    let length=node.title.length;
+    for(const child of children)length+=child.title.length+(length?separator.length:0);
+    if(length>32768){skipped++;continue;}
+    const after=[node,...children].map(n=>n.title).filter(Boolean).join(separator);
+    rows.push({node,after,count:children.length});
+    titles.set(node.id,after);
+    if(remove)for(const child of children)removed.set(child.id,node.id);
+  }
+  if(remove){
+    // Keep complex actions, their ancestor chains and any descendant we
+    // did not include. A parent modified in direct mode remains visible.
+    const retained=new Set();
+    for(let i=nodes.length-1;i>=0;i--){
+      const n=nodes[i];
+      if(removed.has(n.id)){
+        if(destinationKey(n)!==null&&!retained.has(n.id)&&!titles.has(n.id)){
+          if(n.target.kind!=="none")links++;
+          continue;
+        }
+        removed.delete(n.id);protectedCount++;
+      }
+      retained.add(n.parent);
+    }
+  }
+  return {rows,skipped,removed,links,protectedCount,apply:()=>{
+    const result=[];
+    for(const n of nodes)if(!removed.has(n.id)){
+      result.push(titles.has(n.id)?{...n,title:titles.get(n.id)}:n);
+    }
+    return validate(result);
+  }};
+}

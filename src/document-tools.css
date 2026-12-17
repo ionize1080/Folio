@@ -590,7 +590,7 @@
 .bookmark-panel.bp-binding .bp-bundle li {padding:8px;grid-template-columns:30px minmax(0,1fr) repeat(3,32px);}
 .bp-binding .bp-bundle small[data-result="ready"] {color:var(--accent-strong);}
 .bp-binding .bp-bundle small[data-result="invalid"] {color:var(--danger);}
-.bookmark-panel.bp-binding>.bp-note {
+.bookmark-panel>.bp-note {
   flex:none;margin:0;padding:9px 20px;max-height:16vh;overflow:auto;
   border-top:1px solid var(--line);color:var(--text);text-wrap:pretty;
 }

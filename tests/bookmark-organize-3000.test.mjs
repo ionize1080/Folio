@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { makeNode, validate } from "../src/model.mjs";
 import { scopedBookmarks } from "../src/bookmark-navigation.mjs";
-import { topicIndex, joinAdjacent, sortOutline } from "../src/bookmark-organize.mjs";
+import { topicIndex, joinAdjacent, sortOutline, flattenOutline, appendChildTitles } from "../src/bookmark-organize.mjs";
 import { PdfEngine } from "../src/pdf-core.mjs";
 import { PDFDocument } from "../src/vendor/pdf-lib.js";
 
@@ -126,4 +126,62 @@ test("deep reverse indexes are iterative and keep distinct jump slots even for m
   const [p] = nodes;
   const both = [p,sub(p,"Topic",2),sub(p,"Topic",7)];
   assert.deepEqual(topicIndex(both,both).added.map(n=>n.target.page),[undefined,2,7]);
+});
+
+test("flatten all or selected branches in preorder, retaining external actions and unselected branches",()=>{
+  const a=heading("Root"),b=sub(a,"B",1),c=sub(b,"C",2),d=sub(c,"D",6);
+  const e=sub(a,"E",4),f=sub(e,"F",3),g=heading("More"),h=sub(g,"H",4);
+  d.target={kind:"preserve",external:true,actionType:"URI",hasNext:true};
+  d.sourceRef="source-8";
+  const nodes=[a,b,c,d,e,f,g,h],original=structuredClone(nodes);
+  const plan=flattenOutline(nodes);
+  assert.equal(plan.rows.length,6);
+  const flat=plan.apply();
+  assert.deepEqual(flat,nodes.map(n=>({...n,parent:null})));
+  assert.deepEqual(flattenOutline(nodes,{levels:2}).apply().map(n=>n.parent),
+    [null,a.id,a.id,a.id,a.id,a.id,null,g.id]);
+  assert.deepEqual(flattenOutline(nodes,{roots:new Set([b.id,c.id])}).apply().map(n=>n.parent),
+    [null,a.id,a.id,a.id,a.id,e.id,null,g.id]);
+  assert.deepEqual(flattenOutline(nodes,{roots:new Set([e.id])}).apply().map(n=>n.parent),
+    [null,a.id,b.id,c.id,a.id,a.id,null,g.id]);
+  assert.equal(flattenOutline(nodes,{roots:new Set()}).rows.length,0);
+  assert.throws(()=>flattenOutline(nodes,{levels:0}));
+  assert.deepEqual(nodes,original);
+});
+
+test("append child titles in tree order, distinguish direct and branch scopes, and protect action chains",()=>{
+  const a=heading("A"),b=sub(a,"B",1),c=sub(b,"C",2),d=sub(c,"D",6),e=sub(a,"E",3);
+  const g=heading("Another"),h=sub(g,"H",4);
+  const nodes=[a,b,c,d,e,g,h];
+  const direct=appendChildTitles(nodes,nodes,{separator:" · "});
+  assert.deepEqual(titles(direct.apply()),["A · B · E","B · C","C · D","D","E","Another · H","H"]);
+  const branch=appendChildTitles(nodes,[b],{branch:true,separator:"",remove:true});
+  assert.deepEqual(titles(branch.apply()),["A","BCD","E","Another","H"]);
+  assert.equal(branch.removed.get(d.id),b.id);
+  const level=appendChildTitles(nodes,nodes,{level:1,branch:true,remove:true});
+  assert.deepEqual(titles(level.apply()),["A B C D E","Another H"]);
+  assert.equal(level.links,5);
+  d.target={kind:"preserve",hasNext:true,page:6,mode:"Fit",args:[]};
+  d.sourceRef="ref-chain";
+  h.target={kind:"preserve",external:true,actionType:"URI"};
+  const before=structuredClone(nodes);
+  const protectedPlan=appendChildTitles(nodes,nodes,{branch:true,remove:true});
+  assert.equal(protectedPlan.protectedCount,4);
+  assert.deepEqual(titles(protectedPlan.apply()),["A B C D E","B","C","D","Another H","H"]);
+  assert.deepEqual(protectedPlan.apply()[3],d);
+  assert.deepEqual(nodes,before);
+  assert.throws(()=>appendChildTitles(nodes,nodes,{separator:"\0"}));
+});
+
+test("append plans skip long titles atomically and flatten deep branches without recursion",()=>{
+  const a=heading("A".repeat(32767)),b=sub(a,"B",2);
+  const p=appendChildTitles([a,b],[a],{remove:true});
+  assert.equal(p.skipped,1);
+  assert.deepEqual(p.apply(),[a,b]);
+  const nodes=[heading("Root")];
+  for(let i=0;i<12000;i++)nodes.push(sub(nodes.at(-1),"X",1));
+  const merged=appendChildTitles(nodes,nodes,{branch:true,remove:true});
+  assert.equal(merged.apply().length,1);
+  assert.equal(merged.apply()[0].title.length,24004);
+  assert.ok(flattenOutline(nodes).apply().every(n=>n.parent===null));
 });

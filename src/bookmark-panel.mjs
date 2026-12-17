@@ -4,7 +4,7 @@ import { bundleFields, fileSelection } from "./contents-bundle.mjs";
 import { icon } from "./icons.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
-import { topicIndex, joinAdjacent, sortOutline } from "./bookmark-organize.mjs";
+import { topicIndex, joinAdjacent, sortOutline, appendChildTitles, flattenOutline } from "./bookmark-organize.mjs";
 import { proofLanguages, reviewTitles } from "./bookmark-proof-ui.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
@@ -65,7 +65,12 @@ function fields(tool,total,hasSelection) {
   if(tool==="number")return scope+level+select("numbering","编号方式",[["number","分级编号"],["strip","清除开头编号"]])+
     select("separator","编号后缀",[["space","空格"],["dot","句点和空格"],["wide","顿号"],["dash","短横线"]])+check("strip","先移除已有编号");
   if(tool==="organize")return select("arrange","整理方式",[
-    ["index","创建反向索引"],["order","同级书签排序"],["join","合并相邻同名项"]])+scope+
+    ["index","创建反向索引"],["order","同级书签排序"],["join","合并相邻同名项"],
+    ["append","追加子标题"],["flat","展平书签层级"]])+scope+
+    select("flatScope","处理范围",[["all","全部书签"],...(hasSelection?[["branch","所选书签及子项"]]:[])])+
+    input("levels","保留层数","number",'min="1" step="1" required value="1"')+
+    select("children","追加范围",[["direct","仅直接子项"],["branch","整个分支"]])+
+    select("delimiter","标题分隔符",[["space","空格"],["dot","间隔号（·）"],["slash","斜线（/）"],["dash","破折号（—）"],["none","无分隔符"],["custom","自定义"]])+
     input("indexTitle","索引标题（可留空）","text",'maxlength="256"')+
     input("indexLevel","索引层级（0 为末级）","number",'min="0" step="1" value="0"')+
     select("ancestors","索引下显示",[["all","全部上级标题"],["parent","仅直接上级"]])+
@@ -75,7 +80,9 @@ function fields(tool,total,hasSelection) {
     select("sortDirection","排列顺序",[["asc","升序"],["desc","降序"]])+
     check("deeper","包含更深层级")+check("ignoreCase","忽略大小写")+
     check("loose","忽略空白和全半角差异")+
-    check("keepFirst","目标不同时沿用第一项");
+    check("keepFirst","目标不同时沿用第一项")+
+    input("glue","自定义分隔符","text",'maxlength="256" placeholder="无分隔符"')+
+    check("removeAppended","移除已追加的子书签");
   if(tool==="proof")return scope+select("dictionary","拼写词典",[["","仅检查排版"]])+
     check("punctuation","同时检查标点与空格")+check("capitals","检查全大写单词");
   if(tool==="toc")return contentsFields(scope,total,{input,check,select});
@@ -174,18 +181,25 @@ export function bookmarkPanel(ctx,initial="collect") {
       field("punctuation").disabled=!value("dictionary");
     }
     if (tool==="organize") {
-      const index=value("arrange")==="index", order=value("arrange")==="order";
+      const mode=value("arrange");
+      const index=mode==="index",order=mode==="order",flat=mode==="flat",append=mode==="append";
+      show("scope",!flat);show("flatScope",flat);show("levels",flat);
+      for(const key of ["children","delimiter","removeAppended"])show(key,append);
+      show("glue",append&&value("delimiter")==="custom");
       for (const key of ["indexTitle","indexLevel","ancestors","indexOrder","combine"])show(key,index);
-      show("level",!index);show("deeper",!index);
+      show("level",!index&&!flat);show("deeper",!index&&!flat);
       field("deeper").disabled=!Number(value("level"));
       show("sortKey",order);show("sortDirection",order);show("ignoreCase",order);
       field("ignoreCase").disabled=value("sortKey")!=="title";
-      show("loose",!order);field("loose").disabled=index&&!yes("combine");
-      show("keepFirst",!index&&!order);
-      q(".hint").textContent=t(index?tools.find(row=>row[0]==="organize")[3]:order?
+      show("loose",index||mode==="join");field("loose").disabled=index&&!yes("combine");
+      show("keepFirst",mode==="join");
+      q(".hint").textContent=t(flat?
+        "保留一层时，所有子项按原顺序移到上级书签之后。选择分支时，从所选书签开始计层。":
+        append?"按书签树顺序把子标题加到上级末尾。分隔符默认为一个空格，可自定义或留空。":
+        index?tools.find(row=>row[0]==="organize")[3]:order?
         "书签连同子项一起移动，未选中的同级项保持原位。文档页序不变。":
         "合并连续的同名书签，保留第一项的外观和全部子项。外部链接和动作链会保留为单独的书签。");
-      apply.textContent=t(index?"添加索引":order?"应用排序":"合并书签");
+      apply.textContent=t(flat?"展平层级":append?"追加子标题":index?"添加索引":order?"应用排序":"合并书签");
     }
     for(const k of ["bookmarkColor","bookmarkBold","bookmarkItalic"])if(field(k))field(k).disabled=!yes("bookmarkStyle");
   }
@@ -303,6 +317,35 @@ export function bookmarkPanel(ctx,initial="collect") {
         toast(t("已添加 {0} 个索引链接",[plan.links]));
       });
       status(t("{0} 个主题 · {1} 个链接",[plan.groups,plan.links]));
+      return;
+    }
+    if(operation==="flat"||operation==="append"){
+      const flat=operation==="flat";
+      const plan=flat?flattenOutline(startNodes,{
+        roots:value("flatScope")==="branch"?chosen:null,levels:Number(value("levels")),
+      }):appendChildTitles(startNodes,chosenNodes,{...options,
+        separator:({space:" ",dot:" · ",slash:" / ",dash:" — ",none:""})[value("delimiter")]??value("glue"),
+        branch:value("children")==="branch",remove:yes("removeAppended")});
+      const warnings=[];
+      if(plan.skipped)warnings.push(t("{0} 个标题会过长，已跳过。",[plan.skipped]));
+      if(plan.removed?.size)warnings.push(t("将移除 {0} 条子书签，包含 {1} 个跳转。",[plan.removed.size,plan.links]));
+      if(plan.protectedCount)warnings.push(t("已保留 {0} 条带有特殊动作或仍有子项的书签。",[plan.protectedCount]));
+      if(warnings.length)note(warnings.join(" "));
+      if(!plan.rows.length){
+        status(t(flat?"当前层级已符合设置":"没有可追加的子标题"));return;
+      }
+      const depth=depths(startNodes);
+      rows(plan.rows,row=>[
+        flat?row.node.title:row.after,
+        flat?t("层级 {0} → {1}",[row.from,row.to]):t("原题为「{0}」，追加 {1} 项",[row.node.title,row.count]),
+        row.node.target.page,flat?row.to-1:depth.get(row.node.id),row.node.color,
+      ]);
+      ready(plan.rows.length,()=>{
+        const next=plan.apply();
+        if(plan.removed?.size)S.selected=new Set([...S.selected].map(id=>plan.removed.get(id)??id));
+        commit(next);
+        toast(t("已更新 {0} 条书签",[plan.rows.length]));
+      },plan.skipped);
       return;
     }
     const order=operation==="order";
@@ -560,7 +603,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     dialog.classList.toggle("bp-auto",tool==="auto");
     dialog.classList.toggle("bp-proof",tool==="proof");
     // Keep skipped files and name collisions visible when the list scrolls.
-    (tool==="binding"?q("footer"):out).before(q(".bp-note"));
+    (["binding","organize"].includes(tool)?q("footer"):out).before(q(".bp-note"));
     for(const button of all("nav button")) button.setAttribute("aria-pressed",String(button.dataset.tool===tool));
     q("h3").textContent=entry[1];q(".hint").textContent=entry[3];
     fieldsBox.innerHTML=fields(tool,total,chosen.size>0);

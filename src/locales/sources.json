@@ -8463,5 +8463,77 @@
   ],
   "默认跳过同页同名标题": [
     "src/auto-heading-ui.mjs"
+  ],
+  "{0} 个标题会过长，已跳过。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅直接子项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留一层时，所有子项按原顺序移到上级书签之后。选择分支时，从所选书签开始计层。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留层数": [
+    "src/bookmark-panel.mjs"
+  ],
+  "原题为「{0}」，追加 {1} 项": [
+    "src/bookmark-panel.mjs"
+  ],
+  "将移除 {0} 条子书签，包含 {1} 个跳转。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "层级 {0} → {1}": [
+    "src/bookmark-panel.mjs"
+  ],
+  "展平书签层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "展平层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已保留 {0} 条带有特殊动作或仍有子项的书签。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "当前层级已符合设置": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按书签树顺序把子标题加到上级末尾。分隔符默认为一个空格，可自定义或留空。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "整个分支": [
+    "src/bookmark-panel.mjs"
+  ],
+  "无分隔符": [
+    "src/bookmark-panel.mjs"
+  ],
+  "标题分隔符": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有可追加的子标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "移除已追加的子书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "追加子标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "追加范围": [
+    "src/bookmark-panel.mjs"
+  ],
+  "分隔符无效": [
+    "src/bookmark-panel.mjs"
+  ],
+  "斜线（/）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "破折号（—）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "自定义分隔符": [
+    "src/bookmark-panel.mjs"
+  ],
+  "间隔号（·）": [
+    "src/bookmark-panel.mjs"
   ]
 }
