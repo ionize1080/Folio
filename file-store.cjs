@@ -305,7 +305,7 @@ class FileStore {
       };
     } catch (err) {
       await this.abortStream(id);
-      throw Error("保存 " + path.basename(e.file) + " 失败：" + err.message);
+      throw Object.assign(Error("保存 " + path.basename(e.file) + " 失败：" + err.message),{code:err.code});
     }
   }
   async abortStream(id) {
@@ -320,6 +320,43 @@ class FileStore {
   }
   async close() {
     for (const id of [...this.streams.keys()]) await this.abortStream(id);
+  }
+  async saveGeneratedPDF(file,size,{ name,handle,copyTitle },active=()=>true) {
+    // A completed, validated tool result stays on disk through save-as,
+    // cancellation and destination conflicts. Never return its path to IPC.
+    if (!Number.isSafeInteger(size) || size<5 || size>1024**3 ||
+        (await fs.stat(file)).size!==size) throw Error("保存文件大小无效");
+    let retry=false;
+    while (active()) {
+      const ticket=await this.prepare({
+        name,kind:"pdf",handle,copyOnly:true,retryCopy:true,
+        copyTitle:retry ? copyTitle : undefined,
+      });
+      if (!ticket) return null;
+      if (ticket.offerCopy) {retry=true;continue;}
+      if (!active()) {
+        this.tickets.delete(ticket.ticket);
+        return null;
+      }
+      let id;
+      try {
+        id=await this.beginStream({ticket,kind:"pdf",total:size});
+        let offset=0;
+        for await (const bytes of syncFS.createReadStream(file,{highWaterMark:2*1024**2})) {
+          if (!active()) {await this.abortStream(id);return null;}
+          offset=await this.appendStream({id,offset,bytes});
+        }
+        if (!active()) {await this.abortStream(id);return null;}
+        return await this.finishStream(id);
+      } catch (err) {
+        if (id) await this.abortStream(id);
+        // Keep the generated PDF available for a second location when the
+        // first is locked, changed since selection, or out of disk space.
+        if (!copyErrors.has(err.code)) throw err;
+        retry=true;
+      }
+    }
+    return null;
   }
   async saveFromEditor(options,onProgress) {
     try {

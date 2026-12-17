@@ -590,11 +590,20 @@ else app.whenReady().then(async () => {
       delete options.ocr;
     }
     delete options.ocrReference;
+    const copy=options.saveCopy;
+    delete options.saveCopy;
+    if (options.sourceHandle && !sources.get(owner)?.has(options.sourceHandle))
+      throw Error("原文句柄无效");
+    const lifetime=sources.get(owner);
+    const savePDF=copy && typeof copy.name==="string"
+      ? (file,size) => fileStore.saveGeneratedPDF(file,size,copy,
+          ()=>!owner.isDestroyed() && lifetime===sources.get(owner))
+      : undefined;
     return fontWarmup.foregroundTask(() => (
       editorWorker(options.command === "flow-background" ? "background" : "native")
     ).run(options, (progress) => {
       if (!owner.isDestroyed()) owner.send("native-progress", progress);
-    }));
+    },savePDF));
   });
   const { FlowLayout } = require("./flow-layout.cjs");
   const flowLayout = new FlowLayout(native.root, native.python);

@@ -3,7 +3,6 @@ from collections import defaultdict, deque
 import base64
 import io
 import math
-from pathlib import Path
 import unicodedata
 
 import fitz
@@ -21,22 +20,31 @@ def _entries(opts, count):
     for entry in rows:
         if not isinstance(entry,dict):
             raise ValueError("跳转目标无效")
+        title=compact(entry.get("title"))
+        if opts.get("operation")=="contents" and opts.get("compactSpaces") is False:
+            title="".join(ch if ch.isprintable() else " " for ch in str(entry.get("title") or "")[:4096]).strip()
+        depth=entry.get("level",1)
+        fields=dict(title=title,level=depth if type(depth) is int and depth>0 else 1,
+                    named=compact(entry.get("named")),color=entry.get("color") or "#192639",
+                    bold=entry.get("bold") is True,italic=entry.get("italic") is True)
+        if entry.get("headingOnly") is True and opts.get("operation")=="contents":
+            if title:
+                yield dict(fields,page=None)
+            continue
         page=entry.get("page")
         mode=entry.get("mode")
         args=entry.get("args")
-        if (type(page) is not int or page<1 or page>count or mode not in MODES
+        if (type(page) is not int or page<1 or page>count or not isinstance(mode,str) or mode not in MODES
                 or not isinstance(args,list) or len(args)!=MODES[mode]
                 or any(v is not None and (type(v) not in (float,int) or not math.isfinite(v)) for v in args)
                 or mode=="FitR" and (None in args or args[0]>=args[2] or args[1]>=args[3])
                 or mode=="XYZ" and (args[2] or 0)<0):
             raise ValueError("跳转目标无效")
-        title=compact(entry.get("title"))
         if title:
-            depth=entry.get("level",1)
-            yield dict(title=title,page=page,mode=mode,args=args,level=depth if type(depth) is int and depth>0 else 1)
+            yield dict(fields,page=page,mode=mode,args=args)
 
 
-def _labels(pdf, order, toc_prefix="TOC-"):
+def _labels(pdf, order, toc_prefix="TOC-", toc_style="D", toc_start=1):
     # Retain the existing label of every logical page, including unlabelled
     # cover sheets, discontinuous starts and a run split by new TOC pages.
     ranges=_read_page_label_ranges(pdf)
@@ -54,7 +62,7 @@ def _labels(pdf, order, toc_prefix="TOC-"):
     for i,number in enumerate(order):
         if number is None:
             toc_number+=1
-            style,prefix,seq="D",toc_prefix,toc_number
+            style,prefix,seq=toc_style,toc_prefix,toc_start+toc_number-1
         else:
             style,prefix,seq=lookup[number]
         if not previous or previous[:2]!=(style,prefix) or (style and previous[2]+1!=seq):
@@ -104,143 +112,24 @@ def _prepend_outline(pdf, title, page):
     root.Count=max(0,int(root.get("/Count",0)))+1
 
 
-class Contents:
-    """Measure text with the exact font that is painted. Rows wrap before the page label."""
-    def __init__(self,opts):
-        self.opts=opts
-        self.width,self.height=(612,792) if opts.get("paper")=="letter" else (595,842)
-        self.size=max(9,min(int(opts.get("size",11)),18))
-        self.title=compact(opts.get("title"))[:160] or "Contents"
-        self.base=fitz.Font(fontfile=str(Path(__file__).parent/"fonts"/"NotoSansSC.ttf"))
-        self.alt=fitz.Font(fontfile=str(Path(__file__).parent/"fonts"/"DejaVuSans.ttf"))
-        self.cache={}
-        self.missing=set()
-        self.left=48
-        self.right=self.width-48
-        self.bottom=self.height-54
-
-    def metric(self,ch):
-        if ch not in self.cache:
-            font=self.base
-            if not font.has_glyph(ord(ch)):
-                if self.alt.has_glyph(ord(ch)):
-                    font=self.alt
-                else:
-                    self.missing.add(ch)
-            self.cache[ch]=(font,font.text_length(ch,fontsize=1))
-        return self.cache[ch]
-
-    def width_of(self,text,size):
-        return sum(self.metric(c)[1] for c in text)*size
-
-    def wrap(self,text,width,size):
-        current=""
-        length=0
-        for ch in text:
-            advance=self.metric(ch)[1]*size
-            if current and length+advance>width and not unicodedata.combining(ch):
-                at=current.rfind(" ")
-                if at>0 and at>len(current)*.6 and ch!=" ":
-                    yield current[:at]
-                    current=current[at+1:]
-                    length=self.width_of(current,size)
-                else:
-                    yield current.rstrip()
-                    current=""
-                    length=0
-            if current or ch!=" ":
-                current+=ch
-                length+=advance
-        if current:
-            yield current
-
-    def plan(self,entries,labels):
-        pages=[[]]
-        heading_size=max(14,min(25,25*(self.right-self.left)/max(1,self.width_of(self.title,25))))
-        title_lines=list(self.wrap(self.title,self.right-self.left,heading_size))
-        top=41+len(title_lines)*heading_size*1.3+37
-        if top>self.height*.45:
-            raise ValueError("目录标题过长，请缩短标题")
-        y=top
-        minimum=min(e["level"] for e in entries)
-        for row in entries:
-            indent=min(9,row["level"]-minimum)
-            left=self.left+16*indent
-            size=self.size+(1 if not indent else 0)
-            label=labels[row["page"]-1]
-            if self.width_of(label,self.size)>150:
-                label=str(row["page"])
-            right=self.right-self.width_of(label,self.size)
-            lines=list(self.wrap(row["title"],right-left-24,size))
-            step=size*1.48
-            gap=8 if not indent else 4
-            if y+step*len(lines)+gap>self.bottom and pages[-1]:
-                pages.append([])
-                y=top
-            for i,line in enumerate(lines):
-                if y+step>self.bottom:
-                    pages.append([])
-                    y=top
-                last=i==len(lines)-1
-                pages[-1].append((row,left,y,line,size,indent,label if last else "",right))
-                y+=step
-            y+=gap
-        return pages,heading_size,title_lines
-
-    def put(self,writer,x,y,text,size):
-        start=0
-        while start<len(text):
-            font=self.metric(text[start])[0]
-            end=start+1
-            while end<len(text) and self.metric(text[end])[0] is font:
-                end+=1
-            segment=text[start:end]
-            writer.append((x,y),segment,font=font,fontsize=size)
-            x+=self.width_of(segment,size)
-            start=end
-
-    def paint(self,doc,plan,index):
-        pages,heading_size,title_lines=plan
-        page=doc.new_page(width=self.width,height=self.height)
-        header,body,numbers=[fitz.TextWriter(page.rect) for _ in range(3)]
-        accent=(.10,.29,.60)
-        muted=(.27,.34,.43)
-        y=41
-        for line in title_lines:
-            y+=heading_size*1.3
-            self.put(header,self.left,y,line,heading_size)
-        page.draw_line((self.left,y+12),(self.right,y+12),width=1.1,color=accent)
-        links=[]
-        for row,left,baseline,line,size,indent,label,right in pages[index]:
-            self.put(body if indent else header,left,baseline,line,size)
-            if label:
-                self.put(numbers,right,baseline,label,self.size)
-                start=left+self.width_of(line,size)+7
-                if start<right-9 and self.opts.get("leaders",True):
-                    page.draw_line((start,baseline-1),(right-6,baseline-1),width=.7,dashes="[1 2] 0",color=(.52,.60,.7))
-            links.append(([left-2,self.height-baseline-size*.35,self.right+2,self.height-baseline+size],row))
-        page.draw_line((self.left,self.height-43),(self.right,self.height-43),width=.5,color=(.8,.84,.89))
-        footer=f"{index+1} / {len(pages)}"
-        self.put(numbers,self.right-self.width_of(footer,9),self.height-27,footer,9)
-        for writer,color in [(header,accent),(body,(.10,.15,.22)),(numbers,muted)]:
-            if writer.last_point is not None:
-                writer.write_text(page,color=color)
-        return page,links
-
-
-def contents(pdf,entries,opts,password):
+def contents(pdf,entries,opts,password,output=None):
+    from contents_layout import Contents
+    from contents_bidi import finish_maps
     if not entries:
         raise ValueError("当前范围没有可用的本地跳转书签")
-    layout=Contents(opts)
     n=len(pdf.pages)
     start=opts.get("insertAt",1)
-    if type(start) is not int or not 1<=start<=n+1:
+    if not n or type(start) is not int or not 1<=start<=n+1:
         raise ValueError("目录插入页码超出范围")
-    labels=_preview_page_labels(_read_page_label_ranges(pdf),n,limit=n)
+    layout=Contents(opts,pdf.pages[0])
+    if layout.label_mode in ("logical","named"):
+        labels=_preview_page_labels(_read_page_label_ranges(pdf),n,limit=n)
+    else:
+        labels=list(map(str,range(1,n+1)))
     plan=layout.plan(entries,labels)
-    if not opts.get("logical",True):
-        # Physical body numbers include the newly inserted pages. Resolve
-        # digit-width changes before painting the leaders.
+    if layout.label_mode=="physical":
+        # The inserted page count affects digit widths. Resolve it before
+        # drawing, with a fixed point check at each pagination boundary.
         for _ in range(8):
             size=len(plan[0])
             labels=[str(i if i<start else i+size) for i in range(1,n+1)]
@@ -250,23 +139,29 @@ def contents(pdf,entries,opts,password):
         else:
             raise ValueError("无法稳定计算目录页码，请改用逻辑页码")
     count=len(plan[0])
-    preview=opts.get("preview",False)
-    which=max(1,min(int(opts.get("previewPage",1)),count))
+    which=opts.get("previewPage",1)
+    which=max(1,min(which if type(which) is int else 1,count))
+    summary=dict(count=count,items=len(entries),untargeted=layout.untargeted,
+                 shortened=layout.short_labels,width=layout.width,height=layout.height)
     links=[]
     with fitz.open() as result:
-        if preview:
+        if opts.get("preview",False):
             page,_=layout.paint(result,plan,which-1)
-            png=page.get_pixmap(matrix=fitz.Matrix(1.4,1.4),alpha=False).tobytes("png")
-            return dict(preview=base64.b64encode(png).decode(),count=count,page=which,
-                        items=len(entries),missing=len(layout.missing))
+            z=min(2,1760/max(layout.width,layout.height))
+            png=page.get_pixmap(matrix=fitz.Matrix(z,z),alpha=False).tobytes("png")
+            return dict(preview=base64.b64encode(png).decode(),page=which,
+                        missing=len(layout.missing),**summary)
         for i in range(count):
             _,targets=layout.paint(result,plan,i)
             links.append(targets)
+        finish_maps(result,layout.bidi)
         result.subset_fonts()
         data=result.tobytes(deflate=True,garbage=4)
     existing=[pg.obj for pg in pdf.pages]
-    if opts.get("logical",True) or "/PageLabels" in pdf.Root:
-        _labels(pdf,[*range(1,start),*([None]*count),*range(start,n+1)],compact(opts.get("labelPrefix")) or "TOC-")
+    if (layout.label_mode in ("logical","named") or "/PageLabels" in pdf.Root
+            or any(k in opts for k in ("labelPrefix","numberStyle","numberStart"))):
+        _labels(pdf,[*range(1,start),*([None]*count),*range(start,n+1)],
+                layout.prefix,layout.number_style,layout.start)
     with p.open(io.BytesIO(data)) as extra:
         # Import pages together to preserve sharing of the subset fonts.
         for i,pg in enumerate(extra.pages):
@@ -277,8 +172,7 @@ def contents(pdf,entries,opts,password):
             _add_link(pdf,page,rect,_destination(existing,row),row["title"])
     if opts.get("includeBookmark",True):
         _prepend_outline(pdf,layout.title,pdf.pages[start-1].obj)
-    return _save_pikepdf(pdf,password=password,items=len(entries),count=count,missing=len(layout.missing))
-
+    return _save_pikepdf(pdf,password=password,output=output,missing=len(layout.missing),**summary)
 
 
 def _normalize(ch, strict):
@@ -365,7 +259,7 @@ class Titles:
                 yield row,rect
 
 
-def link_titles(pdf,doc,entries,opts,password):
+def link_titles(pdf,doc,entries,opts,password,output=None):
     titles=Titles(entries,opts.get("case",False))
     pages=[pg.obj for pg in pdf.pages]
     count=skipped=0
@@ -410,10 +304,10 @@ def link_titles(pdf,doc,entries,opts,password):
     stats=dict(count=count,items=examples,skipped=skipped,ambiguous=len(titles.ambiguous))
     if opts.get("preview") or count==0:
         return stats
-    return _save_pikepdf(pdf,password=password,**stats)
+    return _save_pikepdf(pdf,password=password,output=output,**stats)
 
 
-def reorder(pdf,order,password):
+def reorder(pdf,order,password,output=None):
     # Preserve references instead of importing copies. Old links, comments,
     # destination arrays, form field widgets and tagged /Pg entries use them.
     n=len(pdf.pages)
@@ -432,27 +326,27 @@ def reorder(pdf,order,password):
         node.Parent=root
     root.Kids=A(kids)
     root.Count=n
-    result=_save_pikepdf(pdf,password=password,count=n)
-    with p.open(io.BytesIO(base64.b64decode(result["bytes"])),password=password) as check:
-        if len(check.pages)!=n:
-            raise ValueError("页数校验失败")
-    return result
+    return _save_pikepdf(pdf,password=password,output=output,count=n)
 
 
 def process(args):
     opts=args.get("options") or {}
     password=opts.get("password","")
     operation=opts.get("operation")
-    with p.open(args["input"],password=password) as pdf:
+    output=args.get("output")
+    # Desktop outputs use a private, immutable source lease. Avoid a Python
+    # file callback for every random read on large object tables.
+    access=p.AccessMode.mmap if output else p.AccessMode.default
+    with p.open(args["input"],password=password,access_mode=access) as pdf:
         if operation in ("collect","links"):
             with fitz.open(args["input"]) as doc:
                 if doc.needs_pass and not doc.authenticate(password):
                     raise ValueError("PDF 密码错误")
                 if operation=="collect":
                     return collect(pdf,doc,opts)
-                return link_titles(pdf,doc,list(_entries(opts,len(pdf.pages))),opts,password)
+                return link_titles(pdf,doc,list(_entries(opts,len(pdf.pages))),opts,password,output)
         if operation=="contents":
-            return contents(pdf,list(_entries(opts,len(pdf.pages))),opts,password)
+            return contents(pdf,list(_entries(opts,len(pdf.pages))),opts,password,output)
         if operation=="reorder":
-            return reorder(pdf,opts.get("order"),password)
+            return reorder(pdf,opts.get("order"),password,output)
     raise ValueError("未知书签操作")

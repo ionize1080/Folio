@@ -2,7 +2,7 @@ import { icon } from "./icons.mjs";
 import { t, translate } from "./i18n.mjs";
 import { pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
-import { nativeRequest } from "./native-source.mjs";
+import { nativeRequest, releaseSource } from "./native-source.mjs";
 
 export function textOutlines({S,session,exportPDF,writeFile,toast}) {
   if(!S.pdf||S.busy||document.querySelector(".outline-text-dialog"))return;
@@ -40,6 +40,7 @@ export function textOutlines({S,session,exportPDF,writeFile,toast}) {
   function close(){
     if(writing)return;
     closed=true;revision++;clearTimeout(timer);
+    snapshot?.then(bytes=>{if(bytes!==S.bytes)void releaseSource(bytes);},()=>{});
     resize.disconnect();
     dialog.close();dialog.remove();previous?.focus({preventScroll:true});
   }
@@ -109,7 +110,10 @@ export function textOutlines({S,session,exportPDF,writeFile,toast}) {
     if(!snapshot)snapshot=Promise.resolve(exportPDF()).catch(e=>{snapshot=null;throw e;});
     const bytes=await snapshot;
     session.assert(token);
-    return nativeRequest({command:"document-utilities",action:"text-outlines",bytes,options});
+    if(closed)throw Error("文档已变化，本次结果未应用");
+    const saveCopy=preview?undefined:{name:S.name.replace(/\.pdf$/i,"")+"-outlines.pdf",
+      handle:S.handle,copyTitle:t("无法写入原位置，请另存副本")};
+    return nativeRequest({command:"document-utilities",action:"text-outlines",bytes,options,saveCopy});
   }
   async function preview(){
     if(closed||writing||!selection.length)return;
@@ -184,8 +188,8 @@ export function textOutlines({S,session,exportPDF,writeFile,toast}) {
       const data=await request(false);
       session.assert(token);
       report(data,false);
-      if(!data.bytes){message("没有可写入副本的转曲结果");return;}
-      const dest=await writeFile(S.name.replace(/\.pdf$/i,"")+"-outlines.pdf",fromBase64(data.bytes),"pdf");
+      if(!data.pdfCopy && !data.bytes){message("没有可写入副本的转曲结果");return;}
+      const dest=data.pdfCopy?data.saved:await writeFile(S.name.replace(/\.pdf$/i,"")+"-outlines.pdf",fromBase64(data.bytes),"pdf");
       if(!dest){message("已取消保存");return;}
       const s=data.summary;
       const summary=t("已转换 {0} 页，共 {1} 个字形",[s.converted,s.glyphs]);

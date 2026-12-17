@@ -38,6 +38,7 @@ export async function nativeRequest(data) {
   if (
     !data.bytes || data.bytes.length < 5 ||
     !window.desktop.registerSource ||
+    !(data.command==="document-utilities" && ["bookmark-tools","text-outlines"].includes(data.action)) &&
     ![
       "inspect",
       "font-warm-document",

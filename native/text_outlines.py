@@ -622,4 +622,4 @@ def process(args):
                     tagged="/StructTreeRoot" in pdf.Root, **images)
         if preview or not totals["converted"]:
             return info
-        return _save_pikepdf(pdf,password=password,**info)
+        return _save_pikepdf(pdf,password=password,output=args.get("output"),**info)

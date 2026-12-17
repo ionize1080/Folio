@@ -1708,7 +1708,8 @@
     "src/bookmark-split-ui.mjs"
   ],
   "第 {0} 级": [
-    "src/bookmark-split-ui.mjs"
+    "src/bookmark-split-ui.mjs",
+    "src/bookmark-contents.mjs"
   ],
   "同级": [
     "src/bookmark-split-ui.mjs"
@@ -7446,5 +7447,206 @@
   ],
   "智能对齐": [
     "src/frame-panel.mjs"
+  ],
+  "下边距": [
+    "src/bookmark-contents.mjs"
+  ],
+  "不显示页码": [
+    "src/bookmark-contents.mjs"
+  ],
+  "与原文首页相同": [
+    "src/bookmark-contents.mjs"
+  ],
+  "仅保留标题": [
+    "src/bookmark-contents.mjs"
+  ],
+  "保持纸张方向": [
+    "src/bookmark-contents.mjs"
+  ],
+  "原始页序": [
+    "src/bookmark-contents.mjs"
+  ],
+  "右边距": [
+    "src/bookmark-contents.mjs"
+  ],
+  "合并连续空格": [
+    "src/bookmark-contents.mjs"
+  ],
+  "命名目标或逻辑页码": [
+    "src/bookmark-contents.mjs"
+  ],
+  "四边等距": [
+    "src/bookmark-contents.mjs"
+  ],
+  "基础字号（pt）": [
+    "src/bookmark-contents.mjs"
+  ],
+  "字体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "尺寸单位": [
+    "src/bookmark-contents.mjs"
+  ],
+  "引导线": [
+    "src/bookmark-contents.mjs"
+  ],
+  "当前页之前": [
+    "src/bookmark-contents.mjs"
+  ],
+  "思源黑体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "指定页之前": [
+    "src/bookmark-contents.mjs"
+  ],
+  "插入后的页序": [
+    "src/bookmark-contents.mjs"
+  ],
+  "文字与层级样式": [
+    "src/bookmark-contents.mjs"
+  ],
+  "文档末尾": [
+    "src/bookmark-contents.mjs"
+  ],
+  "无本地跳转的书签": [
+    "src/bookmark-contents.mjs"
+  ],
+  "无衬线体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "显示目录页脚": [
+    "src/bookmark-contents.mjs"
+  ],
+  "暖棕": [
+    "src/bookmark-contents.mjs"
+  ],
+  "本机字体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "条目显示": [
+    "src/bookmark-contents.mjs"
+  ],
+  "松石绿": [
+    "src/bookmark-contents.mjs"
+  ],
+  "标签编号": [
+    "src/bookmark-contents.mjs"
+  ],
+  "标题对齐": [
+    "src/bookmark-contents.mjs"
+  ],
+  "样式对象": [
+    "src/bookmark-contents.mjs"
+  ],
+  "每级缩进": [
+    "src/bookmark-contents.mjs"
+  ],
+  "沿用书签颜色和字形": [
+    "src/bookmark-contents.mjs"
+  ],
+  "第 1 级": [
+    "src/bookmark-contents.mjs"
+  ],
+  "第 2 级": [
+    "src/bookmark-contents.mjs"
+  ],
+  "第 3 级": [
+    "src/bookmark-contents.mjs"
+  ],
+  "等宽字体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "纸张与页边距": [
+    "src/bookmark-contents.mjs"
+  ],
+  "经典蓝": [
+    "src/bookmark-contents.mjs"
+  ],
+  "结束层级（0 为全部）": [
+    "src/bookmark-contents.mjs"
+  ],
+  "行距倍数": [
+    "src/bookmark-contents.mjs"
+  ],
+  "衬线体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "起始层级": [
+    "src/bookmark-contents.mjs"
+  ],
+  "逻辑页码": [
+    "src/bookmark-contents.mjs"
+  ],
+  "配色与字体": [
+    "src/bookmark-contents.mjs"
+  ],
+  "重复目录标题": [
+    "src/bookmark-contents.mjs"
+  ],
+  "页码与引导线": [
+    "src/bookmark-contents.mjs"
+  ],
+  "以下设置用于目录页本身的页码标签。": [
+    "src/bookmark-contents.mjs"
+  ],
+  "{0} 个过长标签已改用页序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 项仅保留标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "放大预览": [
+    "src/bookmark-panel.mjs"
+  ],
+  "起始层级不能大于结束层级": [
+    "src/bookmark-panel.mjs"
+  ],
+  "预览后可翻页检查排版和页码": [
+    "src/bookmark-panel.mjs"
+  ],
+  "原页面尺寸不适合目录，请选择其他纸张": [
+    "native/contents_layout.py"
+  ],
+  "目录列太窄，请减小缩进、字号或页边距": [
+    "native/contents_layout.py"
+  ],
+  "目录字体不可用，请重新选择": [
+    "native/contents_layout.py"
+  ],
+  "目录字体无效": [
+    "native/contents_layout.py"
+  ],
+  "目录尺寸或间距超出范围": [
+    "native/contents_layout.py"
+  ],
+  "目录引导线样式无效": [
+    "native/contents_layout.py"
+  ],
+  "目录文字无法放入纸张，请减小字号或页边距": [
+    "native/contents_layout.py"
+  ],
+  "目录文字样式无效": [
+    "native/contents_layout.py"
+  ],
+  "目录标题或页边距占用过多空间，请调整排版": [
+    "native/contents_layout.py"
+  ],
+  "目录纸张方向无效": [
+    "native/contents_layout.py"
+  ],
+  "目录纸张类型无效": [
+    "native/contents_layout.py"
+  ],
+  "目录页码类型无效": [
+    "native/contents_layout.py"
+  ],
+  "目录页码设置无效": [
+    "native/contents_layout.py"
+  ],
+  "目录颜色无效": [
+    "native/contents_layout.py"
+  ],
+  "页边距过大，请减小边距或增大纸张": [
+    "native/contents_layout.py"
   ]
 }

@@ -1,9 +1,10 @@
+import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
 import { icon } from "./icons.mjs";
 import { t } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
-import { nativeRequest } from "./native-source.mjs";
+import { nativeRequest, releaseSource } from "./native-source.mjs";
 import {
   bookmarkPageOrder, fromDestinations, groupedEntries, headingPlan, localTarget,
   scopedBookmarks, sectionRanges, structureHeadings, targetPlan,
@@ -47,10 +48,7 @@ function fields(tool,total,hasSelection) {
     ["name","转为命名目标"],["direct","转为直接跳转"],["clear","移除跳转动作"]])+input("prefix","名称前缀（可选）","text",'maxlength="80"');
   if(tool==="number")return scope+level+select("numbering","编号方式",[["number","分级编号"],["strip","清除开头编号"]])+
     select("separator","编号后缀",[["space","空格"],["dot","句点和空格"],["wide","顿号"],["dash","短横线"]])+check("strip","先移除已有编号");
-  if(tool==="toc")return scope+input("depth","最多显示层级（0 为全部）","number",'min="0" step="1" value="0"')+
-    input("title","目录标题","text",'maxlength="160"')+input("insertAt","插入到此页之前","number",'min="1" max="'+(total+1)+'" value="1"')+
-    select("paper","纸张",[["a4","A4"],["letter","Letter"]])+input("size","正文字号（pt）","number",'min="9" max="18" value="11"')+
-    check("logical","保留并显示逻辑页码")+check("leaders","显示引导点线")+check("includeBookmark","添加目录书签");
+  if(tool==="toc")return contentsFields(scope,total,{input,check,select});
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
   if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"');
@@ -85,34 +83,39 @@ export function bookmarkPanel(ctx,initial="collect") {
   q("header p").textContent=S.name;
   const history=new Map();
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
+  let contents,contentsState,livePreview=false,debounce,zoomed=false;
   const inventory=()=>names??=rpc("destinations",{includeAliases:true});
   const current=id=>!closed && rev===id;
   const status=s=>{message.textContent=s;message.title=s;};
   const note=s=>{q(".bp-note").hidden=!s;q(".bp-note").textContent=s;};
   const close=()=>{
     if(writing)return;
-    closed=true;rev++;
+    closed=true;rev++;clearTimeout(debounce);
+    snapshot?.then(bytes=>{if(bytes!==S.bytes)void releaseSource(bytes);},()=>{});
     dialog.close();dialog.remove();previous?.focus({preventScroll:true});
   };
   function checkSession(){
     session.assert(capture);
     if(startNodes!==S.nodes)throw Error("书签已更改，请重新打开工具");
   }
-  async function native(options) {
+  async function native(options,saveCopy) {
     checkSession();
     if(!snapshot)snapshot=Promise.resolve(exportPDF()).catch(e=>{snapshot=null;throw e;});
     const bytes=await snapshot;
     checkSession();
-    return nativeRequest({command:"document-utilities",action:"bookmark-tools",bytes,options});
+    if(closed)throw Error("文档已变化，本次结果未应用");
+    return nativeRequest({command:"document-utilities",action:"bookmark-tools",bytes,options,saveCopy});
   }
   function storeFields() {
     if(!tool)return;
+    if(contents)contentsState=contents.store();
     history.set(tool,Object.fromEntries(all("[data-field]").map(el=>[el.dataset.field,el.type==="checkbox"?el.checked:el.value])));
   }
   const scope=()=>scopedBookmarks(startNodes,value("scope"),chosen,Number(value("level")||0));
   const pages=()=>pageRange(value("pages"),total,value("parity"));
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
+    contents?.visibility();
     const src=value("source"), marks=src==="comments"||src==="highlights";
     show("markup",src==="highlights");show("group",marks);show("replies",src==="comments");
     show("terms",src==="text");show("every",src==="text");
@@ -149,18 +152,31 @@ export function bookmarkPanel(ctx,initial="collect") {
     execute=fn;apply.disabled=false;
   }
   const saveCopy=async(options,suffix)=>{
-    const r=await native(options);
-    if(!r.bytes)throw Error("当前范围没有可写入的结果");
+    const name=S.name.replace(/\.pdf$/i,"")+"-"+suffix+".pdf";
+    const r=await native(options,{name,handle:S.handle,copyTitle:t("无法写入原位置，请另存副本")});
+    if(!r.pdfCopy && !r.bytes)throw Error("当前范围没有可写入的结果");
     checkSession();
-    const dest=await writeFile(S.name.replace(/\.pdf$/i,"")+"-"+suffix+".pdf",fromBase64(r.bytes),"pdf");
+    const dest=r.pdfCopy?r.saved:await writeFile(name,fromBase64(r.bytes),"pdf");
     if(dest){toast("已另存副本");return true;}
     return false;
   };
   function selectedEntries(){
-    const d=depths(startNodes),max=Number(value("depth")||0);
-    return scope().filter(n=>localTarget(n.target,total) && (!max||d.get(n.id)<max)).map(n=>({
-      title:n.title,level:d.get(n.id)+1,page:n.target.page,mode:n.target.mode,args:n.target.args,
-    }));
+    const d=depths(startNodes),max=Number(value("depth")||0),min=Number(value("minLevel")||1);
+    if(max && min>max)throw Error("起始层级不能大于结束层级");
+    const entries=[];
+    let skipped=0;
+    for (const n of scope()) {
+      const level=d.get(n.id)+1;
+      if (level<min || (max && level>max)) continue;
+      const title=n.title,head={title,level,color:n.color,bold:n.bold,italic:n.italic};
+      if (!title?.trim()) {skipped++;continue;}
+      if (localTarget(n.target,total)) {
+        const {page,mode,args,named}=n.target;
+        entries.push({...head,page,mode,args,named});
+      } else if (value("invalid")==="heading") entries.push({...head,headingOnly:true});
+      else skipped++;
+    }
+    return {entries,skipped};
   }
   async function collect(id) {
     const selection=pages(),source=value("source");
@@ -219,14 +235,46 @@ export function bookmarkPanel(ctx,initial="collect") {
     controls.append(setPage(-1),indicator,setPage(1));
     const image=new Image();
     image.alt=t("目录预览");image.src="data:image/png;base64,"+result.preview;
-    box.append(controls,image);out.replaceChildren(box);
+    const zoom=document.createElement("button");
+    const area=document.createElement("div");
+    area.className="bp-paper";
+    function updateZoom(){
+      image.classList.toggle("enlarged",zoomed);
+      zoom.innerHTML=icon(zoomed?"zoom-out":"zoom");
+      zoom.title=zoom.ariaLabel=t(zoomed?"适合宽度":"放大预览");
+    }
+    zoom.onclick=image.onclick=()=>{zoomed=!zoomed;updateZoom();};
+    updateZoom();
+    controls.append(zoom);
+    const dimensions=document.createElement("small");
+    dimensions.textContent=[result.width,result.height].map(v=>Number((v*25.4/72).toFixed(1))).join(" × ")+" mm";
+    controls.append(dimensions);
+    area.append(image);box.append(controls,area);out.replaceChildren(box);
+    out.classList.remove("bp-stale");
+    if (!livePreview && window.innerWidth<1000)
+      out.scrollIntoView({block:"nearest",behavior:"instant"});
+    livePreview=true;
   }
   const needsPreview=()=>["collect","toc","links"].includes(tool);
   function invalidate() {
     rev++;
     execute=null;
     apply.disabled=true;preview.disabled=false;
-    note("");out.replaceChildren();status("");
+    clearTimeout(debounce);
+    note("");status("");
+    if (contents && livePreview) out.classList.add("bp-stale");
+    else {
+      out.classList.remove("bp-stale");
+      out.replaceChildren();
+      if (contents) {
+        const empty=document.createElement("div");
+        empty.className="bp-no-sheet";
+        empty.innerHTML=icon("contents");
+        const text=document.createElement("span");
+        text.textContent=t("预览后可翻页检查排版和页码");
+        empty.append(text);out.append(empty);
+      }
+    }
     visibility();
     if(needsPreview())status("请预览后应用");
   }
@@ -237,7 +285,13 @@ export function bookmarkPanel(ctx,initial="collect") {
     try{
       checkSession();
       const invalid=all("[data-field]").find(el=>!el.parentElement.hidden && !el.checkValidity());
-      if(invalid){status(invalid.validationMessage);return;}
+      if(invalid){
+        const group=invalid.closest("details");
+        if (group) group.open=true;
+        invalid.focus({preventScroll:true});
+        invalid.scrollIntoView({block:"nearest"});
+        status(invalid.validationMessage);return;
+      }
       preview.disabled=true;
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
@@ -277,16 +331,19 @@ export function bookmarkPanel(ctx,initial="collect") {
         return;
       }
       if(tool==="toc" || tool==="links") {
-        const entries=selectedEntries();
+        const {entries,skipped}=selectedEntries();
         if(!entries.length){status("当前范围没有可用的本地跳转书签");return;}
         if(tool==="toc") {
-          const options={operation:"contents",entries,title:value("title"),insertAt:Number(value("insertAt")),
-            logical:yes("logical"),leaders:yes("leaders"),includeBookmark:yes("includeBookmark"),
-            paper:value("paper"),size:Number(value("size"))};
+          const options={...contents.read(),entries};
           const result=await native({...options,preview:true,previewPage:page});
           if(!current(id))return;
           previewSheet(result);
-          if(result.missing)note(t("有 {0} 种字符缺少字形，请检查目录预览。",[result.missing]));
+          const warnings=[];
+          if (result.missing)warnings.push(t("有 {0} 种字符缺少字形，请检查目录预览。",[result.missing]));
+          if (skipped)warnings.push(t("已跳过 {0} 项",[skipped]));
+          if (result.untargeted)warnings.push(t("{0} 项仅保留标题",[result.untargeted]));
+          if (result.shortened)warnings.push(t("{0} 个过长标签已改用页序",[result.shortened]));
+          note(warnings.join(" · "));
           ready(result.items,()=>saveCopy(options,"contents"));
           status(t("目录共 {0} 页，包含 {1} 项",[result.count,result.items]));
         } else {
@@ -337,11 +394,13 @@ export function bookmarkPanel(ctx,initial="collect") {
     storeFields();
     const entry=tools.find(row=>row[0]===key)||tools[0];
     tool=entry[0];
+    contents=null;livePreview=false;zoomed=false;
+    dialog.classList.toggle("bp-toc",tool==="toc");
     for(const button of all("nav button")) button.setAttribute("aria-pressed",String(button.dataset.tool===tool));
     q("h3").textContent=entry[1];q(".hint").textContent=entry[3];
     fieldsBox.innerHTML=fields(tool,total,chosen.size>0);
     const defaults=history.get(tool)||(tool==="reading"?settings:{
-      logical:true,leaders:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
+      compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
@@ -350,6 +409,14 @@ export function bookmarkPanel(ctx,initial="collect") {
       if(el.type==="checkbox")el.checked=v;
       else el.value=v;
     }
+    if (tool==="toc") {
+      let depth=1;
+      for (const v of depths(startNodes).values())depth=Math.max(depth,v+1);
+      contents=contentsEditor({fieldsBox,field,value,yes,
+        show:(key,on)=>field(key).parentElement.hidden=!on,depth,
+        stored:contentsState,page:S.page,total});
+    }
+    fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();
     apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort"].includes(tool)?"另存副本…":tool==="collect"?"生成书签":"应用";
@@ -362,9 +429,14 @@ export function bookmarkPanel(ctx,initial="collect") {
     button.append(document.createTextNode(title));
     button.onclick=()=>choose(key);q("nav").append(button);
   }
-  fieldsBox.oninput=()=>{
+  fieldsBox.oninput=event=>{
     if(writing)return;
-    if(needsPreview())invalidate();
+    contents?.change(event.target.dataset.field);
+    if (contents && ["stylePart","units"].includes(event.target.dataset.field)) return;
+    if(needsPreview()) {
+      invalidate();
+      if (contents && livePreview) debounce=setTimeout(()=>refresh(),420);
+    }
     else refresh();
   };
   preview.onclick=()=>refresh();

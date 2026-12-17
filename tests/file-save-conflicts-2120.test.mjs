@@ -28,6 +28,57 @@ async function fixture(t,replace) {
   const write=(ticket,bytes,more={})=>store.saveFromEditor({ticket,kind:"pdf",bytes,offerCopy:true,...more});
   return {store,original,file,copy,handle,prepare,write};
 }
+test("tool exports stream in chunks and retain the source after a locked destination",async t=>{
+  let attempts=0;
+  const {store,file,copy,handle,original}=await fixture(t, async(tmp,dest)=>{
+    if (!attempts++) throw Object.assign(Error("locked"),{code:"EPERM"});
+    return fs.rename(tmp,dest);
+  });
+  const dir=path.dirname(file);
+  const generated=path.join(dir,"validated.pdf"),retry=path.join(dir,"retry.pdf");
+  const data=Buffer.alloc(5*1024**2+37,63);
+  data.write("%PDF-1.7");
+  await fs.writeFile(generated,data);
+  const picks=[file,copy,retry],titles=[];
+  store.pick=async(name,kind,title)=>{titles.push(title);return picks.shift()||null;};
+  const result=await store.saveGeneratedPDF(generated,data.length,{name:"index.pdf",handle,copyTitle:"Try another location"});
+  assert.equal(result.name,"retry.pdf");
+  assert.deepEqual(titles,[undefined,"Try another location","Try another location"]);
+  assert.equal(hash(await fs.readFile(retry)),hash(data));
+  assert.deepEqual(await fs.readFile(file),original);
+  assert.equal(store.streams.size,0);
+  assert.equal(store.tickets.size,0);
+  assert.deepEqual((await fs.readdir(dir)).sort(),["original.pdf","retry.pdf","validated.pdf"]);
+});
+test("tool export aborts on tab close or cancellation and checks the staged length",async t=>{
+  const {store,file,copy,original,handle}=await fixture(t);
+  const opts={name:"copy.pdf",handle};
+  await assert.rejects(store.saveGeneratedPDF(file,4,opts),/大小无效/);
+  await assert.rejects(store.saveGeneratedPDF(file,original.length+1,opts),/大小无效/);
+  let active=true;
+  const append=store.appendStream.bind(store);
+  store.appendStream=async (...args)=>{const result=await append(...args);active=false;return result;};
+  assert.equal(await store.saveGeneratedPDF(file,original.length,opts,()=>active),null);
+  store.pick=async()=>null;
+  assert.equal(await store.saveGeneratedPDF(file,original.length,opts),null);
+  assert.equal(store.tickets.size+store.streams.size,0);
+  assert.deepEqual(await fs.readdir(path.dirname(copy)),["original.pdf"]);
+});
+test("external revision survives a tool export and the validated result can be saved again",async t=>{
+  const {store,file,copy,original,handle}=await fixture(t);
+  const retry=path.join(path.dirname(file),"retry.pdf"),picks=[copy,retry];
+  store.pick=async()=>picks.shift()||null;
+  const finish=store.finishStream.bind(store);
+  store.finishStream=async id=>{
+    if (picks.length) await fs.writeFile(copy,"external");
+    return finish(id);
+  };
+  const result=await store.saveGeneratedPDF(file,original.length,{name:"output.pdf",handle});
+  assert.equal(result.name,"retry.pdf");
+  assert.equal(await fs.readFile(copy,"utf8"),"external");
+  assert.deepEqual(await fs.readFile(retry),original);
+  assert.equal(store.tickets.size+store.streams.size,0);
+});
 test("a re-open after an external write cannot silently authorize an older tab",async t=>{
   const {store,original,file,copy,prepare,write}=await fixture(t);
   const other=Buffer.from("external");

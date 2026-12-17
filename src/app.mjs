@@ -296,6 +296,7 @@ function setBusy(value, label = "处理中…") {
   }
 }
 const ocrIdentities = new WeakMap();
+const openedStates = new WeakMap();
 function stateKey(v = snapshot()) {
   const blocks = v.ocr || [];
   if (!ocrIdentities.has(blocks))
@@ -849,6 +850,7 @@ async function loadPDF(
     }
     S.fingerprint = pdf.fingerprints[0];
     S.baseline = stateKey();
+    openedStates.set(S.bytes,S.baseline);
     if (restoredState)
       Object.assign(S, restoredState, {
         nativeEdits: immutableEdits(restoredState.nativeEdits),
@@ -4944,12 +4946,19 @@ const nativeUI = installNativeUI({
     modalCleanup = fn;
   },
 });
+async function toolInput() {
+  // Ordinary Save advances S.baseline while S.bytes remains the opened
+  // source. Compare the actual document state, including unsaved changes,
+  // against that original revision before reusing a registered source.
+  if (S.bytes && openedStates.get(S.bytes)===stateKey()) return S.bytes;
+  return rpc("save",await buildExportSnapshot(S,settings,documentSession));
+}
 async function openBookmarkTools(tool) {
   if(!S.pdf || S.busy)return;
   await S.flowEdit?.flush();
   await S.imageEdit?.flush();
   bookmarkPanel({S,settings,writeFile,session:documentSession,rpc,
-    exportPDF:async()=>rpc("save",await buildExportSnapshot(S,settings,documentSession)),
+    exportPDF:toolInput,
     selectedNode,commit,reveal,toast,applySettings,printRange},tool);
 }
 function printBookmarks(whole) {
@@ -4961,7 +4970,7 @@ Object.assign(actions, {
   "text-outlines":async()=>{
     await S.flowEdit?.flush();await S.imageEdit?.flush();
     textOutlines({S,session:documentSession,writeFile,toast,
-      exportPDF:async()=>rpc("save",await buildExportSnapshot(S,settings,documentSession))});
+      exportPDF:toolInput});
   },
   "bookmark-tools":()=>openBookmarkTools("collect"),
   "bookmark-toc":()=>openBookmarkTools("toc"),

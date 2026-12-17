@@ -116,9 +116,25 @@ def format_page_label(style, value, prefix=""):
     return prefix + num
 
 
-def _save_pikepdf(pdf, password="", *, min_version="", **info):
+def _save_pikepdf(pdf, password="", *, min_version="", output=None, **info):
+    options = {"encryption": bool(pdf.is_encrypted)}
+    if min_version:
+        options["min_version"] = min_version
+    if output:
+        # NativeBridge owns this fresh temporary file. The renderer never
+        # provides a path. Verify the complete PDF before offering a copy.
+        path = Path(output)
+        with path.open("xb") as stream:
+            pdf.save(stream, **options)
+            size = stream.tell()
+        if size > 1024**3:
+            raise ValueError("保存文件大小无效")
+        with pikepdf.open(path, password=password) as check:
+            if len(check.pages) != len(pdf.pages):
+                raise ValueError("页数校验失败")
+        return {"pdfCopy": True, "extension": "pdf", "size": size, "pages": len(pdf.pages), **info}
     buf = io.BytesIO()
-    pdf.save(buf, encryption=bool(pdf.is_encrypted), **({"min_version": min_version} if min_version else {}))
+    pdf.save(buf, **options)
     data = buf.getvalue()
     if len(data) > MAX_OUTPUT_PDF_BYTES:
         raise ValueError("结果超过 160 MB")

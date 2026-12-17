@@ -177,7 +177,7 @@ class NativeBridge {
     this.queue = p.catch(() => {});
     return p;
   }
-  async run({ command, bytes, sourceHandle, ...options }, onProgress) {
+  async run({ command, bytes, sourceHandle, ...options }, onProgress, savePDF) {
     if(command==='font-tools') return this.request({command,action:options.action,options:options.options||{}});
     if (command === "table-export")
       return this.request({
@@ -268,12 +268,18 @@ class NativeBridge {
           delete args[key];
         delete args.source;
         delete args.target;
-        if (["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
+        const copy = command === "document-utilities" && typeof savePDF === "function" &&
+          ["bookmark-tools", "text-outlines"].includes(args.action);
+        if (copy || ["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
         else delete args.output;
         const result = await this.request(
           { ...args, progress: !!onProgress },
           onProgress,
         );
+        if (copy && result.pdfCopy === true) {
+          const saved = await savePDF(output, result.size);
+          return { ...result, saved: !!saved };
+        }
         if (command === "qpdf-decrypt" || command === "qpdf-repair")
           return result.needsPassword
             ? result
