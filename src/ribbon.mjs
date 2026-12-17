@@ -26,7 +26,7 @@ export function installRibbon() {
     ['edit', '编辑', 'Edit', ['flow-edit', 'edit-content', 'table-structure', 'font-tools', 'text-outlines', 'ocr', 'undo', 'redo']],
     ['photo', '图像', 'Image', ['edit-image', 'photo-studio']],
     ['vector', '矢量', 'Vector', ['graphics-editor', 'vector-studio']],
-    ['bookmarks', '目录与书签', 'Bookmarks', ['smart-toc', 'generate', 'bookmark-tools', 'bookmark-toc', 'bookmark-master', 'bookmark-every', 'bookmark-sort', 'batch', 'bookmark-qc', 'calibrate', 'calibrate-pages', 'whitespace', 'exchange']],
+    ['bookmarks', '目录与书签', 'Bookmarks', ['smart-toc', 'bookmark-auto', 'generate', 'bookmark-tools', 'bookmark-toc', 'bookmark-master', 'bookmark-every', 'bookmark-sort', 'batch', 'bookmark-qc', 'calibrate', 'calibrate-pages', 'whitespace', 'exchange']],
     ['organize', '页面整理', 'Pages', ['page-organizer', 'insert-blank-page', 'pages', 'document-assembly', 'office-import', 'web-pdf']],
     ['export', '保存与导出', 'Export', ['save-as', 'save-project', 'export-word', 'export-excel', 'document-utilities', 'page-diff', 'print-document']],
   ];
@@ -120,6 +120,7 @@ export function installRibbon() {
   // tooltip and accessible name, and use concise labels on the strip.
   const shortLabels = {
     'smart-toc':['智能目录','Smart TOC','智慧目錄'], generate:['自动书签','Generate','自動書籤'],
+    'bookmark-auto':['正文标题','Headings','內文標題'],
     'bookmark-tools':['书签工具','Bookmark tools','書籤工具'], 'bookmark-toc':['创建目录页','Create TOC','建立目錄頁'],
     'bookmark-master':['跨文件总目录','Master TOC','跨檔案總目錄'],
     'bookmark-every':['每 N 页','Every N pages','每 N 頁'], 'bookmark-sort':['排序','Sort','排序'],

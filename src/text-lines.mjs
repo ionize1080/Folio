@@ -199,6 +199,7 @@ export async function extractLines(
       right: Math.max(...group.map((f) => f.right)),
       top: y,
       bottom: Math.max(...group.map((f) => f.bottom)),
+      width: vp.width,
       height: vp.height,
       source: f.source,
     });

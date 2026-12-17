@@ -8382,5 +8382,86 @@
   ],
   "返回校对": [
     "src/bookmark-proof-ui.mjs"
+  ],
+  "{0} 页使用当前视图的文字和字号。": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "{0} 页未提取到文字，可先运行 OCR。": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "停止识别": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "全选或取消所有筛选结果": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "全部标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "同页同名": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "已选 {0} / {1} 条标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "已选标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "显示范围": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "未发现标题，可放宽筛选或检查页面范围": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "查看原文": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "正在识别正文标题…": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "没有符合条件的标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "点页码查看原文。取消父标题时，子项自动提升。": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "筛选候选标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "请选择要生成的标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "还原识别结果": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "正文标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "合并跨行标题": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "均衡": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "忽略重复页眉页脚": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "按编号、字号和间距识别正文与 OCR 标题。预览后可以改名、调整层级或取消勾选。": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "最深层级": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "正文标题识别": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "识别范围": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "识别与跳转选项": [
+    "src/auto-heading-ui.mjs"
+  ],
+  "默认跳过同页同名标题": [
+    "src/auto-heading-ui.mjs"
   ]
 }

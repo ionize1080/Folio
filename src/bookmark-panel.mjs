@@ -1,3 +1,4 @@
+import { reviewHeadings } from "./auto-heading-ui.mjs";
 import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
 import { bundleFields, fileSelection } from "./contents-bundle.mjs";
 import { icon } from "./icons.mjs";
@@ -15,6 +16,7 @@ import {
 
 const tools = [
   ["collect","从标记生成","bookmark-plus","根据高亮、评语、链接或结构标题生成书签。"],
+  ["auto","正文标题识别","auto-bookmark","按编号、字号和间距识别正文与 OCR 标题。预览后可以改名、调整层级或取消勾选。"],
   ["targets","转换跳转目标","target","保留原页面、坐标和缩放。转换时跳过外部链接和后续动作。"],
   ["number","分级编号","rules","按大纲层级重新编号，或清除标题中的原有编号。"],
   ["proof","校对标题","text-lines","拼写建议来自本机词典。中文检查重复标点、多余空格和异常字符。仅应用确认的修正。"],
@@ -42,8 +44,16 @@ function fields(tool,total,hasSelection) {
   const level=input("level","只处理此层级（0 为全部）","number",'min="0" step="1" value="0"');
   const range=input("pages","页面范围","text",'value="1-'+total+'"');
   const parity=select("parity","页面子集",[["all","全部"],["odd","奇数页"],["even","偶数页"]]);
-  if(tool==="collect")return select("source","书签来源",options)+
-    select("place","插入位置",[["append","追加到末尾"],...(hasSelection?[["after","所选书签之后"],["child","所选书签之下"]]:[]),["replace","替换全部书签"]])+
+  const place=select("place","插入位置",[["append","追加到末尾"],...(hasSelection?[["after","所选书签之后"],["child","所选书签之下"]]:[]),["replace","替换全部书签"]]);
+  if(tool==="auto")return range+select("sensitivity","识别范围",[
+    ["strict","严格"],["balanced","均衡"],["broad","宽松"]])+place+
+    '<details class="bp-long ah-options"><summary>识别与跳转选项</summary><div>'+
+    parity+input("depth","最深层级","number",'required value="6" min="1" max="12" step="1"')+
+    select("zoomMode","打开时的缩放",[["inherit","保持当前缩放"],["FitH","适合宽度"],["Fit","适合整页"]])+
+    input("offset","标题上方留白（pt）","number",'required min="-1000" max="1000" step="any" value="16"')+
+    check("join","合并跨行标题")+check("skipMargins","忽略重复页眉页脚")+
+    check("skipExisting","默认跳过同页同名标题")+'</div></details>';
+  if(tool==="collect")return select("source","书签来源",options)+place+
     range+parity+
     select("markup","标记类型",[["Highlight","高亮"],["Underline","下划线"],["StrikeOut","删除线"],["Squiggly","波浪线"],["all","全部文字标记"]])+
     select("group","分组方式",[["none","不分组"],["author","按作者"],["color","按标记颜色"],["pageLabel","按页面"],["subtype","按标记类型"]])+
@@ -105,7 +115,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const fieldsBox=q(".bp-fields");
   q("header p").textContent=S.name;
   const history=new Map();
-  const proofDraft={};
+  const proofDraft={},headingCache={edits:new Map()};
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
   let contents,contentsState,livePreview=false,debounce,zoomed=false;
   const inventory=()=>names??=rpc("destinations",{includeAliases:true});
@@ -117,6 +127,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const close=()=>{
     if(writing)return;
     closed=true;rev++;clearTimeout(debounce);
+    headingCache.clear?.();
     bundle.close();
     snapshot?.then(bytes=>{if(bytes!==S.bytes)void releaseSource(bytes);},()=>{});
     dialog.close();dialog.remove();previous?.focus({preventScroll:true});
@@ -155,6 +166,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("keepColor",marks);
     show("prefix",value("operation")==="name");
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
+    if(tool==="auto")field("offset").disabled=value("zoomMode")==="Fit";
     if(tool==="proof"){
       show("punctuation",!!value("dictionary"));
       show("capitals",!!value("dictionary"));
@@ -263,12 +275,13 @@ export function bookmarkPanel(ctx,initial="collect") {
     const d=depths(nodes);
     rows(nodes,n=>[n.title,"",n.target.page,d.get(n.id),n.color]);
     if(value("place")==="replace")note("将替换全部书签，应用后可撤销。");
-    ready(nodes.length,()=>{
-      const next=insertGenerated(startNodes,nodes,value("place"),origin);
-      S.selected=new Set([nodes[0].id]);
-      commit(next);reveal(nodes[0].id);
-      toast(t("已生成 {0} 条书签",[nodes.length]));
-    },skipped);
+    ready(nodes.length,()=>addNodes(nodes),skipped);
+  }
+  function addNodes(nodes){
+    const next=insertGenerated(startNodes,nodes,value("place"),origin);
+    S.selected=new Set([nodes[0].id]);
+    commit(next);reveal(nodes[0].id);
+    toast(t("已生成 {0} 条书签",[nodes.length]));
   }
 
 
@@ -367,9 +380,11 @@ export function bookmarkPanel(ctx,initial="collect") {
       out.scrollIntoView({block:"nearest",behavior:"instant"});
     livePreview=true;
   }
-  const needsPreview=()=>["collect","toc","links","binding"].includes(tool);
+  const needsPreview=()=>["collect","auto","toc","links","binding"].includes(tool);
   function invalidate() {
     rev++;
+    headingCache.clear?.();
+    headingCache.clear=null;
     execute=null;
     apply.disabled=true;preview.disabled=false;
     clearTimeout(debounce);
@@ -408,6 +423,10 @@ export function bookmarkPanel(ctx,initial="collect") {
       preview.disabled=true;
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
+      if(tool==="auto")return await reviewHeadings({
+        S,surface:ctx.surface,pages:pages(),active:()=>current(id),cache:headingCache,
+        value,yes,out,status,note,ready,apply,commit:addNodes,invalidate,refresh,
+      });
       if(tool==="organize")return organize();
       if(tool==="proof")return await reviewTitles({nodes:scope(),all:startNodes,field,out,draft:proofDraft,
         current:()=>current(id),status,apply,preview,commit,ready});
@@ -538,6 +557,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     contents=null;livePreview=false;zoomed=false;
     dialog.classList.toggle("bp-toc",tool==="toc");
     dialog.classList.toggle("bp-binding",tool==="binding");
+    dialog.classList.toggle("bp-auto",tool==="auto");
     dialog.classList.toggle("bp-proof",tool==="proof");
     // Keep skipped files and name collisions visible when the list scrolls.
     (tool==="binding"?q("footer"):out).before(q(".bp-note"));
@@ -548,6 +568,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
       indexTitle:t("主题索引"),combine:true,
+      sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
     });
@@ -572,7 +593,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();
-    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort"].includes(tool)?"另存副本…":tool==="collect"?"生成书签":"应用";
+    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort"].includes(tool)?"另存副本…":["collect","auto"].includes(tool)?"生成书签":"应用";
     if(tool==="binding")apply.textContent=t("选择保存位置…");
     invalidate();
     if(tool==="proof"){
@@ -603,6 +624,8 @@ export function bookmarkPanel(ctx,initial="collect") {
       invalidate();debounce=setTimeout(()=>refresh(),160);
     } else if(needsPreview()) {
       invalidate();
+      if(tool==="auto"&&headingCache.scan&&!["pages","parity"].includes(event.target.dataset.field))
+        debounce=setTimeout(()=>refresh(),120);
       if (contents && livePreview) debounce=setTimeout(()=>refresh(),420);
     }
     else refresh();

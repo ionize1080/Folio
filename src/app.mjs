@@ -4876,7 +4876,7 @@ async function openBookmarkTools(tool) {
   if(!S.pdf || S.busy)return;
   await S.flowEdit?.flush();
   await S.imageEdit?.flush();
-  bookmarkPanel({S,settings,writeFile,session:documentSession,rpc,
+  bookmarkPanel({S,surface,settings,writeFile,session:documentSession,rpc,
     exportPDF:toolInput,
     selectedNode,commit,reveal,toast,applySettings,printRange},tool);
 }
@@ -4895,6 +4895,7 @@ Object.assign(actions, {
   "bookmark-toc":()=>openBookmarkTools("toc"),
   "bookmark-master":()=>openBookmarkTools("master"),
   "bookmark-binding":()=>openBookmarkTools("binding"),
+  "bookmark-auto":()=>openBookmarkTools("auto"),
   "bookmark-proof":()=>openBookmarkTools("proof"),
   "bookmark-targets":()=>openBookmarkTools("targets"),
   "bookmark-number":()=>openBookmarkTools("number"),

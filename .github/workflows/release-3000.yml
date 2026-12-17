@@ -190,7 +190,7 @@ jobs:
         run: node tests/ocr-viewport-2120.cjs && node tests/ocr-unicode-2120.cjs && node tests/paragraph-ocr-2120.cjs && node tests/bitmap-text-2120.cjs
       - name: Bookmark destinations, link generation, contents pages and section ordering
         if: matrix.suite == 'bookmarks'
-        run: node tests/bookmark-panel-2120.cjs && node tests/bookmark-organize-3000.cjs && node tests/bookmark-proof-3000.cjs && node tests/bookmark-exchange-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs && node tests/bookmark-binding-3000.cjs && node tests/reading-links-3000.cjs
+        run: node tests/bookmark-panel-2120.cjs && node tests/bookmark-auto-3000.cjs && node tests/bookmark-organize-3000.cjs && node tests/bookmark-proof-3000.cjs && node tests/bookmark-exchange-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs && node tests/bookmark-binding-3000.cjs && node tests/reading-links-3000.cjs
       - name: Text outlines, inherited clips and recovery copies
         if: matrix.suite == 'prepress'
         run: node tests/text-outlines-2120.cjs && node tests/fit-ink-2120.cjs && node tests/xref-recovery-2120.cjs && node tests/ruby-edit-2120.cjs
