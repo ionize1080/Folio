@@ -23,11 +23,30 @@
     b.onmouseleave = () => (b.style.background = "transparent");
   }
   const style = document.createElement("style");
-  style.textContent = '.folio-control:focus-visible{outline:2px solid var(--mantine-primary-color-filled);outline-offset:2px}';
+  style.textContent = `
+    .folio-control:focus-visible{outline:2px solid var(--mantine-primary-color-filled);outline-offset:2px}
+    [data-folio-toolbar]{flex-wrap:wrap;row-gap:4px!important}
+    [data-folio-actions]{flex-wrap:wrap;max-width:100%}
+    [data-folio-status]{flex:1 1 auto;min-width:min(100%,184px)!important;max-width:100%;justify-content:flex-end}
+    [data-folio-model-box]{display:flex;min-width:0}
+    [data-folio-model]{max-width:100%;min-height:28px}
+    [data-folio-model] .truncate{max-width:none}
+    @media(max-width:420px){
+      [data-folio-status]{flex-basis:100%;justify-content:space-between}
+      [data-folio-model-box]{max-width:calc(100% - 40px);margin-left:auto}
+      [data-folio-actions]>:is(button,[role=button]){padding-inline:5px}
+    }`;
   document.head.append(style);
   function update() {
-    dock.title = mode === "sidebar" ? "切换为独立窗口" : "切换为Folio侧栏";
-    approval.title = auto ? "自动审批（点击切回手动）" : "手动审批（点击切换）";
+    const lang = dock.parentElement?.dataset.folioLang || document.documentElement.lang || navigator.language;
+    const zh = /^zh/i.test(lang), traditional = /Hant|TW|HK/i.test(lang);
+    const label = (en,cn,tw) => zh ? (traditional ? tw : cn) : en;
+    dock.title = mode === "sidebar"
+      ? label("Open in a separate window","切换为独立窗口","切換為獨立視窗")
+      : label("Dock in the Folio sidebar","停靠到 Folio 侧栏","停駐到 Folio 側欄");
+    approval.title = auto
+      ? label("Automatic approval is on. Switch to manual approval.","已自动审批，点击切回手动审批","已自動核准，按一下切回手動核准")
+      : label("Manual approval is on. Configure automatic approval.","当前需手动审批，点击设置自动审批","目前需手動核准，按一下設定自動核准");
     approval.style.color = auto ? "#e03131" : "var(--mantine-color-text)";
     approval.setAttribute("aria-pressed", String(auto));
     dock.setAttribute("aria-label", dock.title);
@@ -54,6 +73,11 @@
   new MutationObserver(attach).observe(document.body, {
     childList: true,
     subtree: true,
+  });
+  new MutationObserver(update).observe(document.body, {
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["data-folio-lang"],
   });
   attach();
 })();

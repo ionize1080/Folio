@@ -87,7 +87,13 @@ patch('src/renderer/components/InputBox/InputBox.tsx', [
   ['          preConstructedMessage.message.contentParts.find', '          submittedMessage.contentParts.find'],
   ['constructedMessage: preConstructedMessage.message,\n          needGenerating,','constructedMessage: await (window as any).folioCaptureMessage(submittedMessage),\n          needGenerating,'],
   ['                onClick={generating ? onStopGenerating : () => handleSubmit()}', '                aria-label={generating ? t(\'Stop\') : t(\'Send\')}\n                data-folio-send\n                onClick={generating ? onStopGenerating : () => handleSubmit()}'],
-  ['{featureFlags.knowledgeBase && !isSmallScreen && (','<span id="folio-toolbar-slot" />\n                {featureFlags.knowledgeBase && !isSmallScreen && (']]);
+  ['    const { t } = useTranslation()', '    const { t, i18n } = useTranslation()'],
+  ['{/* Toolbar Row */}\n            <Flex align="center"', '{/* Toolbar Row */}\n            <Flex data-folio-toolbar align="center"'],
+  ['{/* Left Group: Tool Buttons */}\n              <Flex align="center"', '{/* Left Group: Tool Buttons */}\n              <Flex data-folio-actions align="center"'],
+  ['<Flex align="center" gap={0} className="min-w-0 ml-auto">', '<Flex data-folio-status align="center" gap={0} className="min-w-0 ml-auto">'],
+  ['<Box className="min-w-0 flex-1 justify-end max-w-[200px]">', '<Box data-folio-model-box className="min-w-0 flex-1 justify-end max-w-[200px]">'],
+  ["                      <UnstyledButton\n                        className={cn(\n                          'flex min-w-0 max-w-full", "                      <UnstyledButton\n                        data-folio-model\n                        title={modelSelectorDisplayText}\n                        aria-label={modelSelectorDisplayText}\n                        className={cn(\n                          'flex min-w-0 max-w-full"],
+  ['{featureFlags.knowledgeBase && !isSmallScreen && (','<span id="folio-toolbar-slot" data-folio-lang={i18n.language} />\n                {featureFlags.knowledgeBase && !isSmallScreen && (']]);
 // A responsive/initialization remount can happen inside the upstream 300ms
 // debounce. Retain the latest draft synchronously and flush on page departure.
 patch('src/renderer/hooks/useMessageInput.ts', [

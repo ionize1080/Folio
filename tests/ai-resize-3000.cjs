@@ -27,8 +27,39 @@ const audit = require("./ui-audit-support.cjs");
     await page.locator(".folio-ai-open").click();
     await handle.waitFor({state: "visible"});
     await check(360, 0);
+    const candidate=()=>app.context().pages().find(p=>p.url().includes("/renderer/index.html"));
+    const until=Date.now()+35000;
+    while(!candidate()&&Date.now()<until)await page.waitForTimeout(100);
+    const chat=candidate();
+    assert(chat,"AI renderer attached");
+    await chat.locator("[data-folio-model]").waitFor({state:"visible",timeout:40000});
+    async function toolbar(expected){
+      await chat.waitForFunction(width=>Math.abs(window.innerWidth-width)<=1,expected);
+      await chat.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      const stats=await chat.evaluate(()=>{
+        const bar=document.querySelector("[data-folio-toolbar]");
+        const selector=bar.querySelector("[data-folio-model]"),text=selector.querySelector(".truncate");
+        const language=document.getElementById("folio-toolbar-slot").dataset.folioLang;
+        return {overflow:bar.scrollWidth-bar.clientWidth,clipped:text.scrollWidth-text.clientWidth,
+          name:selector.getAttribute("aria-label"),text:text.textContent,language,
+          buttons:[...bar.querySelectorAll(".folio-control")].map(b=>b.getAttribute("aria-label"))};
+      });
+      assert(stats.overflow<=1&&stats.clipped<=1,JSON.stringify(stats));
+      assert(stats.name&&stats.text===stats.name);
+      assert.equal(stats.buttons.length,2);
+      for(const label of stats.buttons){
+        assert(label);
+        if(stats.language==="en")assert.doesNotMatch(label,/[\u3400-\u9fff]/);
+      }
+    }
+    await toolbar(360);
+    await handle.focus();await page.keyboard.press("Home");
+    await check(280,280);await toolbar(280);
+    await handle.dblclick({position:{x:3,y:40}});
+    await check(360,0);
     await resize(1440);
     await check(480, 0);
+    await toolbar(480);
     await handle.focus();
     await page.keyboard.press("Shift+ArrowLeft");
     await check(530, 530);
