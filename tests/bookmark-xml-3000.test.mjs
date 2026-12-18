@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {makeNode,depths} from "../src/model.mjs";
+import {makeNode,depths,portableBookmarks,withExchangeLinks} from "../src/model.mjs";
+import {bookmarkHTML} from "../src/bookmark-html.mjs";
 import {readBookmarkXML,resolveXMLNames,writeBookmarkXML} from "../src/bookmark-xml.mjs";
 
 function plain(nodes){
@@ -94,4 +95,54 @@ test("XML rejects entity declarations, invalid structure and unbounded input bef
     '<BOOKMARKS><ITEM><NAME>N</NAME><INDENT>1</INDENT></ITEM></BOOKMARKS>',
     '<BOOKMARKS><ITEM><NAME>a</NAME><NAME>b</NAME></ITEM></BOOKMARKS>',
   ])assert.throws(()=>readBookmarkXML(text),/XML|过大/);
+});
+test("XML offers only web and portable PDF links, keeping remote page zero distinct from local page one",()=>{
+  const data=readBookmarkXML('<Bookmark>'+
+    '<Title Action="URI" URI="https://example.org/index?a=1&amp;b=2">Website</Title>'+
+    '<Title Action="GoToR" File="folder/Guide #1.pdf" Page="0 /XYZ 0 null 1.25" NewWindow="false">First</Title>'+
+    '<Title Action="GoToR" File="Guide.pdf" NamedN="A">Name</Title>'+
+    '<Title Action="GoToR" File="Guide.pdf" Named="A\\040B">Text</Title>'+
+    '<Title Action="GoToR" File="目录/图解🌍.pdf" Page="1 FitH 42">Figure</Title></Bookmark>');
+  assert.equal(data.skipped,5);
+  assert.ok(data.nodes.every(n=>n.target.kind==="none"));
+  assert.equal(data.links.length,5);
+  assert.doesNotMatch(writeBookmarkXML(data.nodes),/example\.org|GoToR/);
+  const nodes=withExchangeLinks(data.nodes,data.links);
+  assert.equal(nodes[0].target.uri,"https://example.org/index?a=1&b=2");
+  assert.deepEqual(nodes[1].target.remote,{file:"folder/Guide #1.pdf",
+    destination:{page:1,mode:"XYZ",args:[0,null,1.25]},newWindow:false});
+  const xml=writeBookmarkXML(nodes);
+  assert.match(xml,/Page="0 XYZ 0 null 1.25"/);
+  assert.doesNotMatch(xml,/File="目录/);
+  assert.match(xml,/FolioPath=/);
+  assert.deepEqual(readBookmarkXML(xml).links,data.links);
+  const html=bookmarkHTML(nodes,"guide.pdf");
+  assert.match(html,/href="https:\/\/example.org\/index\?a=1&amp;b=2" rel="noreferrer noopener"/);
+  assert.match(html,/\.\/folder\/Guide%20%231.pdf#page=1/);
+  assert.match(html,/\.\/Guide.pdf#nameddest=A%20B/);
+  assert.ok(html.includes(encodeURIComponent("图解🌍.pdf")+"#page=2"));
+  const plain=portableBookmarks(nodes);
+  assert.equal(plain.links,undefined);
+  const selected=portableBookmarks(nodes,"selected",new Set([nodes[1].id,nodes[3].id]),true);
+  assert.deepEqual(selected.links.map(x=>x.index),[0,1]);
+  const manual=withExchangeLinks(selected.nodes,selected.links,new Map([[0,5]]));
+  assert.equal(manual[0].target.kind,"none");
+  assert.deepEqual(manual[1].target,nodes[3].target);
+});
+
+test("XML ignores unsupported protocols, absolute paths, traversal and chained actions even with links enabled",()=>{
+  const files=["/a.pdf","C:/a.pdf","//host/a.pdf","..\\a.pdf","dir/../a.pdf","data/file.txt",
+    "./%2e%2e/file.pdf","con.pdf","one//two.pdf","a\u202e.pdf"];
+  const attrs=files.map(file=>'Action="GoToR" File="'+file+'" Page="1 Fit"');
+  for(const uri of ["file:///a.pdf","http://name:pwd@example.org","javascript:bad()","data:text/html,hello",
+    "mailto:me@example.org"])attrs.push('Action="URI" URI="'+uri+'"');
+  attrs.push('Action="URI" URI="https://example.org" Next="DoMore"',
+    'Action="GoToR" File="a.pdf" Page="0 Fit" Named="n"',
+    'Action="GoToR" FolioPath="..%2Fa.pdf" Page="0 Fit"',
+    'Action="GoToR" File="a.pdf" Page="0 Fit" FolioPath="b.pdf"',
+    'Action="GoToR" File="a.pdf" Page="0 Fit" Code="doStuff()"');
+  const r=readBookmarkXML("<Bookmark>"+attrs.map(a=>'<Title '+a+'>x</Title>').join("")+"</Bookmark>");
+  assert.equal(r.skipped,attrs.length);
+  assert.equal(r.links,undefined);
+  assert.doesNotMatch(bookmarkHTML(r.nodes,"example.pdf"),/href=/);
 });

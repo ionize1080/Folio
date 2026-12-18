@@ -257,6 +257,9 @@ body.dark .st-state[data-status=review], body.dark .st-state[data-status=manual]
 .bx-panel { display:grid; gap:12px; min-width:0; grid-template-columns:minmax(0,1fr); }
 .bx-head,.bx-pages,.bx-project { display:flex; gap:10px; align-items:center; }
 #modal-body .bx-head label,#modal-body .bx-panel label.bx-filter { display:flex; align-items:center; gap:9px; flex-flow:row; margin:0; white-space:nowrap; }
+#modal-body .bx-panel label.bx-links { white-space:normal; line-height:1.45; }
+#modal-body .bx-panel label.bx-links[hidden] { display:none; }
+.bx-links input { flex:none; }
 .bx-panel .bx-head select { min-width:168px; width:auto; }
 #xchg-count { margin-left:auto; color:var(--muted); font-variant-numeric:tabular-nums; }
 .bx-formats,.bx-preview { border:1px solid var(--line); border-radius:var(--r-lg); overflow:hidden; }

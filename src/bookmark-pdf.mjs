@@ -58,7 +58,7 @@ export function sourcePageLabels(doc,count) {
   return labels;
 }
 
-export async function readPDFBookmarks(bytes) {
+export async function readPDFBookmarks(bytes,offerLinks=false) {
   const engine=new PdfEngine();
   let source;
   try {
@@ -68,7 +68,7 @@ export async function readPDFBookmarks(bytes) {
       throw Error("请先解锁来源 PDF，再复制书签");
     throw Error("无法读取来源 PDF 的书签，请检查文件或打开修复副本");
   }
-  const result=portableBookmarks(source.nodes);
+  const result=portableBookmarks(source.nodes,"all",undefined,offerLinks);
   let labels;
   try { labels=sourcePageLabels(engine.doc,source.pageCount); }
   catch { labels=false; }

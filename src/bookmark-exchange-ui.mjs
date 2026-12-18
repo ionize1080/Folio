@@ -1,4 +1,4 @@
-import { depths, portableBookmarks } from "./model.mjs";
+import { depths, portableBookmarks, withExchangeLinks } from "./model.mjs";
 import { insertGenerated } from "./generation.mjs";
 import { transferPlan, exchangeBudget, bookmarkPageMap, importSelection, selectedBranches } from "./bookmark-transfer.mjs";
 import { pageEditor, pageEditorMarkup } from "./bookmark-page-editor.mjs";
@@ -60,6 +60,7 @@ export function exchangeDialog(ctx) {
   modal("导入 / 导出与工作工程",
     '<div class="bx-panel"><div class="bx-head"><label>导出范围<select id="xchg-range">'+range+
     '</select></label><span id="xchg-count"></span></div><div class="bx-formats">'+rows+'</div>'+
+    '<label class="bx-filter bx-links" hidden><input type="checkbox" id="xchg-export-links"><span></span></label>'+
     '<p class="hint" id="xchg-note" role="status"></p>'+
     '<div class="bx-project"><div><b>工作工程</b><small>保留原 PDF、修改记录和 OCR 校对，便于继续编辑。</small></div>'+
     '<button id="export-project">保存工作工程 .folio</button></div></div>',
@@ -68,9 +69,14 @@ export function exchangeDialog(ctx) {
       {text:"完成",run:closeModal}]);
   cleanup(()=>cancel.abort());
   const scope = $("#xchg-range"), note = $("#xchg-note"), box = $(".bx-panel");
+  const linkOption=$("#xchg-export-links");
   let bundle, busy = false;
   function summary() {
-    bundle = portableBookmarks(S.nodes,scope.value,S.selected);
+    bundle = portableBookmarks(S.nodes,scope.value,S.selected,true);
+    linkOption.parentElement.hidden = !bundle.links?.length;
+    linkOption.checked = false;
+    if(bundle.links?.length)linkOption.nextElementSibling.textContent =
+      t("在 XML 和 HTML 中保留网页和相对 PDF 链接（{0} 项）",[bundle.links.length]);
     $("#xchg-count").textContent = total(bundle.nodes.length);
     note.textContent = bundle.skipped ?
       t("仅保留标题的书签有 {0} 项，包含外部、连续或无法解析的动作。",[bundle.skipped]) :
@@ -78,6 +84,13 @@ export function exchangeDialog(ctx) {
     for (const button of box.querySelectorAll(".bx-format [id^=export-]"))
       button.disabled = !bundle.nodes.length;
   }
+  linkOption.onchange=()=>{
+    if(!linkOption.checked){summary();return;}
+    const unicode=bundle.links.some(({target})=>target.remote&&/[^\x20-\x7e]/.test(target.remote.file));
+    note.textContent=unicode?
+      t("XML 中的非 ASCII 路径仅由 Folio 还原。与其他软件交换这些链接时请用 HTML。") :
+      t("仅导出所选范围内的链接。请将关联 PDF 放在相同的相对路径下。");
+  };
   scope.onchange = summary;
   summary();
   $("#export-project").onclick = saveProject;
@@ -86,7 +99,7 @@ export function exchangeDialog(ctx) {
       if (busy || cancel.signal.aborted) return;
       session.assert(token);
       busy = true;
-      const controls = [...box.querySelectorAll("select:enabled,button:enabled")];
+      const controls = [...box.querySelectorAll("select:enabled,button:enabled,input:enabled")];
       if ($("#import-pairs")) controls.push($("#import-pairs"));
       controls.forEach(el=>{el.disabled=true;});
       const status = note.textContent;
@@ -102,9 +115,12 @@ export function exchangeDialog(ctx) {
   for (const [kind] of formats) {
     if (kind!=="outline-pdf") $("#export-"+kind).onclick = handle(async()=>{
       const source = String(S.name||"document.pdf").split(/[\\/]/).pop();
-      const result = await exchangeTask({kind,nodes:bundle.nodes,source,labels:{
+      const include=linkOption.checked&&bundle.links?.length&&(kind==="xml"||kind==="html");
+      const nodes=include ? withExchangeLinks(bundle.nodes,bundle.links) : bundle.nodes;
+      const result = await exchangeTask({kind,nodes,source,labels:{
         lang:getLanguage(), page:t("页码"),
-        help:t("将 HTML 与同名 PDF 放在同一文件夹。链接跳转到本地页码；外部和未解析动作仅显示标题。"),
+        help:include ? t("将 HTML 与同名 PDF 放在同一文件夹，并保持关联 PDF 的相对位置。目录包含外部链接。") :
+          t("将 HTML 与同名 PDF 放在同一文件夹。链接跳转到本地页码；外部和未解析动作仅显示标题。"),
       }},cancel.signal);
       if (!result || cancel.signal.aborted) return;
       session.assert(token);
@@ -159,6 +175,8 @@ function preview(ctx,token,name,input,reserved) {
     '<div class="bx-controls"><label>插入位置<select id="xchg-position">'+where+'</select></label>'+
     '<label>页码匹配<select id="xchg-method">'+method+'</select></label>'+
     '<label>页码偏移<input type="number" id="xchg-shift" value="0" step="1"></label></div>'+
+    (input.links?.length ? '<label class="bx-filter bx-links"><input type="checkbox" id="xchg-import-links"><span>'+
+      t("保留网页和相对 PDF 链接（{0} 项），请先核对目标",[input.links.length])+'</span></label>' : '')+
     '<div id="xchg-report" role="status"></div>'+
     '<div class="bx-options"><label class="bx-filter"><input type="checkbox" id="xchg-only">只看需要核对的书签</label>'+
     '<small>勾选父书签会同时选择其子项</small></div>'+
@@ -178,13 +196,15 @@ function preview(ctx,token,name,input,reserved) {
   const levels = depths(input.nodes), skipped = new Set(input.skippedAt || []), size = 80;
   const pickedLevel=picked ? depths(S.nodes).get(picked) ?? 0 : 0;
   const selection=importSelection(input.nodes), overrides=new Map();
+  const include=$("#xchg-import-links"), links=new Map((input.links||[]).map(x=>[x.index,x.target]));
+  if(include)include.onchange=()=>update();
   const editPage=pageEditor({S,input,selection,overrides,refresh:update});
   const editor=$("#xchg-editor");
   ctx.cleanup(()=>{if (editor.matches(":popover-open")) editor.hidePopover();});
   let plan, chosen, previewLevels, indent, start = 0, issues = [], manual="0";
   function reason(i) {
     const t1 = input.nodes[i].target, t2 = plan.nodes[i].target;
-    if (skipped.has(i) && !overrides.has(i)) return "未复制动作";
+    if (skipped.has(i) && !t2.external && !overrides.has(i)) return "未复制动作";
     if (t1.page && !t2.page) {
       if (mode.value==="labels")
         return mapping[t1.page-1]===-1 ? "页码标签重复" : "未匹配页码标签";
@@ -260,6 +280,14 @@ function preview(ctx,token,name,input,reserved) {
       const view = tr.insertCell();
       view.textContent = problem ? t(problem) : target.named || target.mode || t("无动作");
       view.title = target.page ? [target.named,target.mode,...target.args.map(a=>a??"–")].filter(v=>v!==undefined).join("  ") : view.textContent;
+      const link=links.get(i);
+      if(link&&!overrides.has(i)){
+        const d=link.remote?.destination;
+        const display=link.uri||link.remote.file+" → "+(d.page??d.legacy??String.fromCharCode(...d.bytes));
+        view.textContent=target.external?display:t("未复制动作")+" · "+display;
+        view.title=view.textContent;
+        view.dir="ltr";
+      }
       if (problem) view.className = target.page ? "bx-direct" : "bx-issue";
     }
     box.scrollTop = keep ? scroll : 0;
@@ -287,6 +315,7 @@ function preview(ctx,token,name,input,reserved) {
     plan = transferPlan(input.nodes,S.info.pageCount,offset,reserved,{
       mapping:byLabel ? mapping : null, enabled:selection.enabled, overrides
     });
+    if(include?.checked)plan.nodes=withExchangeLinks(plan.nodes,input.links,overrides);
     $(".bx-preview").classList.toggle("bx-labels",byLabel);
     chosen=selection.count===input.nodes.length ? plan.nodes :
       selectedBranches(plan.nodes,selection.enabled);
@@ -294,11 +323,12 @@ function preview(ctx,token,name,input,reserved) {
     indent=position.value==="child" ? pickedLevel+1 :
       ["before","after"].includes(position.value) ? pickedLevel : 0;
     issues = [];
-    let omitted=0, corrected=0;
+    let omitted=0, corrected=0, linked=0;
     for (let i=0;i<plan.nodes.length;i++) {
       if (reason(i)) issues.push(i);
       if (selection.enabled[i]) {
         if(overrides.has(i))corrected++;
+        else if(plan.nodes[i].target.external)linked++;
         else if(skipped.has(i))omitted++;
       }
     }
@@ -310,6 +340,7 @@ function preview(ctx,token,name,input,reserved) {
       t("已选 {0} / {1} 项",[selection.count,plan.nodes.length]),
       input.bad && t("无法识别的行数为 {0}",[input.bad]),
       corrected && t("手动指定页码 {0} 项",[corrected]),
+      linked && t("保留外部链接 {0} 项",[linked]),
       input.labels===false && t("来源页码标签无效，可按页码偏移导入"),
       (plan.outside || omitted) && t("仅保留标题 {0} 项",[omitted+plan.outside]),
       plan.direct && t("重名目标转为直接跳转 {0} 项",[plan.direct]),

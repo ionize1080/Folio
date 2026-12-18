@@ -13,7 +13,7 @@ function decode(bytes) {
 async function read(kind, bytes) {
   if (kind === "outline-pdf") {
     if (bytes.byteLength > 768 * 1024 ** 2) throw Error("当前版本单文件上限为 768 MB");
-    return (await import("./bookmark-pdf.mjs")).readPDFBookmarks(bytes);
+    return (await import("./bookmark-pdf.mjs")).readPDFBookmarks(bytes,true);
   }
   if (bytes.byteLength > exchangeBudget) throw Error("书签文件过大，请分支导出");
   if (kind === "xcbkm") return (await import("./bookmark-xchange.mjs")).readXChange(bytes);

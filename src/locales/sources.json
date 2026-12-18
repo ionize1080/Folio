@@ -9700,5 +9700,23 @@
   ],
   "支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": [
     "src/bookmark-pairs-ui.mjs"
+  ],
+  "在 XML 和 HTML 中保留网页和相对 PDF 链接（{0} 项）": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "仅导出所选范围内的链接。请将关联 PDF 放在相同的相对路径下。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "将 HTML 与同名 PDF 放在同一文件夹，并保持关联 PDF 的相对位置。目录包含外部链接。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "保留网页和相对 PDF 链接（{0} 项），请先核对目标": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "保留外部链接 {0} 项": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "XML 中的非 ASCII 路径仅由 Folio 还原。与其他软件交换这些链接时请用 HTML。": [
+    "src/bookmark-exchange-ui.mjs"
   ]
 }

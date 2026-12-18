@@ -1,4 +1,4 @@
-import { validExternal } from "./external-links.mjs";
+import { validExternal, webAddress } from "./external-links.mjs";
 import { EditAssets } from "./edit-assets.mjs";
 import { parsePageLabel } from "./page-labels.mjs";
 import { caseFormatter } from "./title-case.mjs";
@@ -327,13 +327,53 @@ function validName(name) {
     name.trim() && !/[\0-\x1f]/.test(name);
 }
 
+// The exchange dialog can offer a separate, unchecked list of web and
+// relative PDF links. Never copy a file specification or a PDF action.
+// Only names that can be exchanged without guessing their encoding qualify.
+export function exchangeLink(t) {
+  if(!t?.external||t.hasNext||t.page!=null||t.named!=null)return null;
+  const base={kind:"external",external:true};
+  if(t.actionType==="URI"){
+    if(t.kind==="preserve"&&!t.web)return null;
+    const uri=webAddress(t.uri);
+    return uri?{...base,actionType:"URI",uri}:null;
+  }
+  if(t.actionType!=="GoToR"||!validExternal(t,MODES))return null;
+  const {file,destination:d,newWindow}=t.remote;
+  const parts=file.replace(/\\/g,"/").split("/");
+  if(parts[0]===".")parts.shift();
+  if(parts.some(p=>!p||/[. ]$|^ |[\ud800-\udfff\ufffe\uffff]/u.test(p)||
+      /^(?:aux|prn|con|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(p)||
+      /%(?:[02][0-9a-f]|5c|3a)/i.test(p)))return null;
+  let destination;
+  if(d.page)destination={page:d.page,mode:d.mode,args:[...d.args]};
+  else if(d.legacy)destination={legacy:d.legacy};
+  else if(d.bytes.every(v=>v>=32&&v<=126))destination={bytes:[...d.bytes]};
+  else return null;
+  const remote={file:parts.join("/"),destination};
+  if(typeof newWindow==="boolean")remote.newWindow=newWindow;
+  return {...base,actionType:"GoToR",remote};
+}
+
+// Keep imported links out of the portable tree until explicitly enabled.
+// Manual edits to a local page have priority over the optional link.
+export function withExchangeLinks(nodes,links,overrides) {
+  const output=nodes.slice();
+  for(const {index,target}of links){
+    if(overrides?.has(index)||output[index]?.target.kind!=="none")continue;
+    const link=exchangeLink(target);
+    if(link)output[index]={...output[index],target:link};
+  }
+  return output;
+}
+
 // Never serialize sourceRef, raw PDF dictionaries, decoded action records,
 // OCR text, project-only data or the local path of a linked document.
-export function portableBookmarks(nodes, scope = "all", selected = new Set()) {
+export function portableBookmarks(nodes, scope = "all", selected = new Set(), offerLinks = false) {
   validate(nodes);
   const keep = scope === "branch" ? descendants(nodes, selected)
     : scope === "selected" ? selected : null;
-  const parents = new Map(), result = [], skippedAt = [];
+  const parents = new Map(), result = [], skippedAt = [], links = [];
   for (const n of nodes) {
     const parent = parents.get(n.parent) ?? null;
     if (keep && !keep.has(n.id)) {
@@ -353,10 +393,14 @@ export function portableBookmarks(nodes, scope = "all", selected = new Set()) {
     } else {
       out.target = {kind:"none"};
       if (t.kind !== "none") skippedAt.push(result.length);
+      if (offerLinks) {
+        const target=exchangeLink(t);
+        if(target)links.push({index:result.length,target});
+      }
     }
     result.push(out);
   }
-  return {nodes:result, skipped:skippedAt.length, skippedAt};
+  return {nodes:result, skipped:skippedAt.length, skippedAt, ...(links.length?{links}:{})};
 }
 
 export function importJSON(text, pageCount) {

@@ -1,5 +1,5 @@
 import {SaxesParser} from "./vendor/saxes.mjs";
-import {depths,localTarget,makeNode,MODES,validate} from "./model.mjs";
+import {depths,exchangeLink,localTarget,makeNode,MODES,validate} from "./model.mjs";
 import {exchangeBudget} from "./bookmark-transfer.mjs";
 
 const invalid=()=>Error("书签 XML 格式无效，请检查根节点、层级和字段");
@@ -12,9 +12,9 @@ function numbers(text){
   return values.map(Number);
 }
 
-function view(text){
+function view(text,remote=false){
   const [number,key="XYZ",...rest]=text.trim().split(/\s+/);
-  const page=Number(number),mode=key.replace(/^\//,"");
+  const page=Number(number)+(remote?1:0),mode=key.replace(/^\//,"");
   if(!/^\d+$/.test(number)||!Object.hasOwn(MODES,mode)||rest.length>MODES[mode])return;
   const args=Array.from({length:MODES[mode]},(_,i)=>{
     const v=rest[i];
@@ -24,21 +24,81 @@ function view(text){
   if(localTarget(target))return target;
 }
 
+const decodeName=value=>value.replace(/\\([0-7]{3}|.)/g,(_,s)=>
+  s.length===3?String.fromCharCode(parseInt(s,8)):s);
+function readLink(a) {
+  if(a.Next!=null||a.Code!=null||a.IsMap!=null||a.JS!=null)return;
+  const base={kind:"external",external:true,actionType:a.Action};
+  if(a.Action==="URI"&&!a.File&&!a.FolioPath&&!a.Page&&!a.Named&&!a.NamedN)
+    return exchangeLink({...base,uri:a.URI});
+  if(a.Action!=="GoToR"||a.URI||!!a.File===!!a.FolioPath||[a.Page,a.Named,a.NamedN].filter(Boolean).length!==1)return;
+  const remote={file:a.File};
+  if(a.FolioPath){
+    if(a.FolioPath.length>24576)return;
+    try{remote.file=decodeURIComponent(a.FolioPath);}catch{return;}
+  }
+  if(a.NewWindow!=null){
+    if(!/^(true|false)$/.test(a.NewWindow))return;
+    remote.newWindow=a.NewWindow==="true";
+  }
+  if(a.Page){
+    // SimpleBookmark uses PDF's zero-based remote page index, unlike GoTo.
+    const v=view(a.Page,true);
+    if(!v)return;
+    remote.destination={page:v.page,mode:v.mode,args:v.args};
+  }else{
+    const raw=a.Named||a.NamedN;
+    if(raw.length>8192)return;
+    const name=decodeName(raw);
+    if(!/^[\x20-\x7e]+$/.test(name))return;
+    remote.destination=a.Named?{bytes:Array.from(name,c=>c.charCodeAt(0))}:{legacy:name};
+  }
+  return exchangeLink({...base,remote});
+}
+
+const attrText=value=>safeText(value).replace(/"/g,"&quot;");
+function writeLink(attrs,target){
+  const t=exchangeLink(target);
+  if(!t)return;
+  if(t.actionType==="URI"){
+    attrs.push('Action="URI"','URI="'+attrText(t.uri)+'"');
+    return;
+  }
+  const {file,destination:d,newWindow}=t.remote;
+  // iText 5 creates /F in PDFDocEncoding and silently drops e.g. CJK
+  // characters. Without File it skips the action instead of opening a wrong
+  // path. Keep Unicode paths in an optional ASCII extension for round trips.
+  const path=/^[\x20-\x7e]+$/.test(file)?'File="'+attrText(file)+'"':
+    'FolioPath="'+encodeURIComponent(file)+'"';
+  attrs.push('Action="GoToR"',path);
+  if(newWindow!=null)attrs.push('NewWindow="'+newWindow+'"');
+  if(d.page){
+    const values=[d.page-1,d.mode,...d.args.map(v=>v===null?"null":v)];
+    attrs.push('Page="'+values.join(" ")+'"');
+  }else{
+    const name=d.legacy||String.fromCharCode(...d.bytes);
+    attrs.push((d.legacy?"NamedN":"Named")+'="'+attrText(name.replace(/\\/g,"\\\\"))+'"');
+  }
+}
+
 function setTarget(data,n,index,attr){
   n.target={kind:"none"};
   const action=attr.Action;
   if(!action&&!attr.Page&&!attr.Named&&!attr.NamedN&&!attr.File&&!attr.URI&&!attr.Code)return;
-  if(action==="GoTo"&&!attr.File&&!attr.URI&&!attr.Code&&!attr.Next){
+  if(action==="GoTo"&&!attr.File&&!attr.FolioPath&&!attr.URI&&!attr.Code&&!attr.Next){
     if(attr.Page&&!attr.Named&&!attr.NamedN){
       const dest=view(attr.Page);
       if(dest){n.target=dest;return;}
     }else if(attr.Named&&!attr.NamedN&&!attr.Page){
       // iText escapes backslashes and control bytes in destination names.
-      const name=attr.Named.replace(/\\([0-7]{3}|.)/g,(_,s)=>
-        s.length===3?String.fromCharCode(parseInt(s,8)):s);
+      const name=decodeName(attr.Named);
       if(name.length<=1024&&name.trim()&&!/[\x00-\x1f]/.test(name))
         data.references.push({index,name});
     }
+  }
+  if(action==="URI"||action==="GoToR"){
+    const target=readLink(attr);
+    if(target)(data.links??=[]).push({index,target});
   }
   data.skippedAt.push(index);
 }
@@ -231,7 +291,7 @@ export function writeBookmarkXML(nodes){
     if(localTarget(t)&&!t.hasNext){
       const page=[t.page,t.mode,...t.args.map(v=>v===null?"null":String(v))];
       attrs.push('Action="GoTo"','Page="'+page.join(" ")+'"');
-    }
+    }else if(t.kind==="external")writeLink(attrs,t);
     const chunk="<Title "+attrs.join(" ")+">"+safeText(n.title);
     if((size+=chunk.length+8)>exchangeBudget)throw limit();
     parts.push(chunk);open++;

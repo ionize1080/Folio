@@ -1,4 +1,4 @@
-import { validate, depths } from "./model.mjs";
+import { validate, depths, exchangeLink } from "./model.mjs";
 const esc = (value) =>
   String(value).replace(
     /[&<>"']/g,
@@ -7,6 +7,16 @@ const esc = (value) =>
         c
       ],
   );
+
+function linkHref(target){
+  const t=target.kind==="external"&&exchangeLink(target);
+  if(!t)return null;
+  if(t.uri)return t.uri;
+  const {file,destination:d}=t.remote;
+  const fragment=d.page?"page="+d.page:
+    "nameddest="+encodeURIComponent(d.legacy||String.fromCharCode(...d.bytes));
+  return "./"+file.split("/").map(encodeURIComponent).join("/")+"#"+fragment;
+}
 
 // Standalone, script-free outline. Relative links work beside the source PDF.
 export function bookmarkHTML(nodes, sourceName, labels = {}) {
@@ -29,8 +39,10 @@ export function bookmarkHTML(nodes, sourceName, labels = {}) {
     const text = esc(n.title),
       page = n.target.page;
     const local = Number.isInteger(page) && page > 0 && !n.target.external;
+    const href=local ? file+"#page="+page : linkHref(n.target);
+    const rel=local ? "" : ' rel="noreferrer noopener"';
     parts.push(
-      `<li><span style="${style}">${local ? `<a href="${esc(file)}#page=${page}">${text}</a>` : text}</span>${local ? `<small> ${esc(labels.page || "Page")} ${page}</small>` : ""}`,
+      `<li><span style="${style}">${href ? `<a href="${esc(href)}"${rel}>${text}</a>` : text}</span>${local ? `<small> ${esc(labels.page || "Page")} ${page}</small>` : ""}`,
     );
     previous = level;
   }

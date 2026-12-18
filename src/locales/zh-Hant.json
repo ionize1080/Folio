@@ -4626,5 +4626,11 @@
   "书签 XML 不允许文档类型或外部实体": "書籤 XML 不允許文件類型或外部實體",
   "书签层级过深，请分支导出 XML": "書籤層級過深，請分支匯出 XML",
   "交换 iText 书签，读取 AutoBookmark 标题和样式。缺少目标时可指定页码。": "交換 iText 書籤，讀取 AutoBookmark 標題和樣式。缺少目標時可指定頁碼。",
-  "支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": "支援 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子資料夾時依相對路徑配對。"
+  "支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": "支援 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子資料夾時依相對路徑配對。",
+  "在 XML 和 HTML 中保留网页和相对 PDF 链接（{0} 项）": "在 XML 和 HTML 中保留網頁和相對 PDF 連結（{0} 項）",
+  "仅导出所选范围内的链接。请将关联 PDF 放在相同的相对路径下。": "僅匯出所選範圍內的連結。請將關聯 PDF 放在相同的相對路徑下。",
+  "将 HTML 与同名 PDF 放在同一文件夹，并保持关联 PDF 的相对位置。目录包含外部链接。": "將 HTML 與同名 PDF 放在同一資料夾，並保持關聯 PDF 的相對位置。目錄包含外部連結。",
+  "保留网页和相对 PDF 链接（{0} 项），请先核对目标": "保留網頁和相對 PDF 連結（{0} 項），請先核對目標",
+  "保留外部链接 {0} 项": "保留外部連結 {0} 項",
+  "XML 中的非 ASCII 路径仅由 Folio 还原。与其他软件交换这些链接时请用 HTML。": "XML 中的非 ASCII 路徑僅由 Folio 還原。與其他軟體交換這些連結時請用 HTML。"
 }

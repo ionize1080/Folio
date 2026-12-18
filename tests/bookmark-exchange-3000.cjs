@@ -295,6 +295,60 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     assert.deepEqual(cold.nodes[2].target.args,c.target.args);
     assert.equal(cold.nodes[2].parent,cold.nodes[1].id);
     assert.deepEqual(fs.readFileSync(file("pdf")),Buffer.from(original));
+    fs.writeFileSync(file("links.xml"),'<Bookmark>'+
+      '<Title Action="URI" URI="https://example.org/s?q=1&amp;x=2">Catalog</Title>'+
+      '<Title Action="GoToR" File="Appendix/Chart #4.pdf" Page="0 FitH 0" NewWindow="false">Chart</Title>'+
+      '<Title Action="Launch" File="bad.exe">Heading</Title></Bookmark>');
+    await open();await setOpen(file("links.xml"));await q("#import-xml").click();
+    await q("#xchg-import-links").waitFor();
+    assert.equal(await q("#xchg-import-links").isChecked(),false);
+    assert.match(await q("#xchg-list").innerText(),/example.org/);
+    await q("#xchg-only").check();
+    assert.equal(await q("#xchg-list tr").count(),3);
+    await q("#xchg-import-links").check();
+    assert.equal(await q("#xchg-list tr").count(),1);
+    await q("#xchg-only").uncheck();
+    await q("#xchg-edit-1").click();await q("#xchg-page").fill("2");await q("#xchg-set").click();
+    assert.equal(await q("#xchg-edit-1").textContent(),"2");
+    await q("#xchg-edit-1").click();await q("#xchg-unset").click();
+    await q("#xchg-shift").fill("9");
+    await check("links-preview");
+    await q("#xchg-apply").click();await waitForCount(7);
+    const imported=(await current()).slice(-3);
+    assert.deepEqual(imported.map(n=>n.target.kind),["external","external","none"]);
+    assert.equal(imported[1].target.remote.destination.page,1);
+    await page.keyboard.press("Control+z");await waitForCount(4);
+    await page.keyboard.press("Control+y");await waitForCount(7);
+    const savedLinks=file("linked.pdf");
+    await setOutput(savedLinks);await page.keyboard.press("Control+Shift+s");
+    await after("linked PDF",()=>fs.existsSync(savedLinks),60000);
+    const linked=await new PdfEngine().open(fs.readFileSync(savedLinks));
+    assert.equal(linked.nodes[4].target.uri,imported[0].target.uri);
+    assert.deepEqual(linked.nodes[5].target.remote,imported[1].target.remote);
+    assert.equal(linked.nodes[6].target.kind,"none");
+    await open();
+    await q("#xchg-export-links").waitFor();
+    assert.equal(await q("#xchg-export-links").isChecked(),false);
+    for(const enabled of [false,true]){
+      await q("#xchg-export-links").setChecked(enabled);
+      for(const ext of ["xml","html","json"]){
+        const name=file("links-"+enabled+"."+ext);
+        await setOutput(name);await q("#export-"+ext).click();
+        await after("link export "+ext,()=>fs.existsSync(name));
+        await page.waitForFunction(()=>!document.querySelector("#export-xml").disabled);
+        const text=fs.readFileSync(name,"utf8");
+        assert.equal(text.includes("example.org"),enabled&&ext!=="json");
+        assert.equal(text.includes("Appendix/"),enabled&&ext!=="json");
+        assert.doesNotMatch(text,/bad\.exe/);
+        if(enabled&&ext==="xml")assert.match(text,/Page="0 FitH 0"/);
+      }
+    }
+    await check("links-export");
+    await setOpen(savedLinks);await q("#import-outline-pdf").click();
+    await q("#xchg-import-links").waitFor();
+    assert.equal(await q("#xchg-import-links").isChecked(),false);
+    await q("#xchg-apply").click();await waitForCount(14);
+    assert.deepEqual((await current()).slice(-3).map(n=>n.target.kind),["none","none","none"]);
     assert.deepEqual(errors,[]);
     console.log("PASS exchange, import preview, offsets, branch insert, undo/redo, replace and cold save");
   }catch(e){
