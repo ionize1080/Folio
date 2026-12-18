@@ -5,7 +5,7 @@ import { editWarnings } from "./edit-warnings.mjs";
 import { canFast, FastFonts, fastLayout } from "./fast-layout.mjs";
 import { inspectPage, nativeRequest } from "./native-source.mjs";
 
-const expired = "正文已变化，请重新读取段落";
+const expired = "正文已变化，请重新读取段落。首次查询只传 page 和可选的 query，省略旧 revision、id 和 offset。";
 const isText = value => typeof value === "string" && !value.includes("\0") &&
   !/[\uD800-\uDFFF]/u.test(value);
 
@@ -56,7 +56,19 @@ export function replacePassages(original, edits) {
   return model;
 }
 
-function liveParagraphs(info, page, edits) {
+const isDraft = edit => edit.type === "flow" && edit.id && edit.model?.text?.trim() && !edit.delete;
+const paragraphId = (page,index) => "t."+page+"."+(index+1);
+
+// Drafts precede untouched PDF paragraphs in the current revision. Report the
+// new position after a write without remodelling every source on a dense page.
+export function currentParagraphIds(edits,page) {
+  const ids=new Map();
+  for (const edit of edits) if (edit.page===page && isDraft(edit))
+    ids.set(edit.id,paragraphId(page,ids.size));
+  return ids;
+}
+
+export function liveParagraphs(info, page, edits) {
   const used = new Set(), rows = [];
   // Native edits are measured against the original immutable PDF. A second
   // replacement updates the existing entry in place instead of deleting the
@@ -65,14 +77,40 @@ function liveParagraphs(info, page, edits) {
     if (edit.page !== page) continue;
     if (edit.index != null) used.add(edit.index);
     for (const s of edit.sources || []) used.add(s.index);
-    if (edit.type === "flow" && edit.id && edit.model?.text?.trim() && !edit.delete)
+    if (isDraft(edit))
       rows.push({model:edit.model, existing:edit});
   }
-  for (const {model} of pageCandidates(info.objects,...info.size,[],info.tables || [])) {
+  for (const {model,reason} of pageCandidates(info.objects,...info.size,[],info.tables || [])) {
     if (!model.text.trim() || !model.sources.length || model.sources.some(s => used.has(s.index))) continue;
-    rows.push({model});
+    rows.push({model,reason});
   }
-  return rows.map((row,index) => ({...row, id:"t."+page+"."+(index+1)}));
+  return rows.map((row,index) => ({...row, id:paragraphId(page,index)}));
+}
+
+// Both MCP writing tools operate on the current draft. A second operation
+// must retain the edit ID and replace its prior fragment in this same slot.
+export function upsertParagraph(next,row,model,result,page) {
+  if (!result.mappingComplete || !result.fragment || !result.glyphs?.length)
+    throw Error("排版未能覆盖完整文字，请检查字体和输入内容");
+  const id=row.existing?.id || crypto.randomUUID();
+  const entry={...row.existing,id,type:"flow",page,index:null,sources:model.sources,model,
+    fragment:result.fragment,ink:displayGlyphs(model,result.glyphs)};
+  if (row.existing) {
+    const index=next.indexOf(row.existing);
+    if(index<0)throw Error(expired);
+    next[index]=entry;
+  }else next.push(entry);
+  return entry;
+}
+
+export function checkParagraph(entry,info,next,result) {
+  const conflicts=flowConflicts(entry.model,info.objects,next,entry.page,entry.id,entry.ink);
+  const flags=editWarnings(entry.model,result,conflicts);
+  if (flags.integrity) throw Error("段落与其他内容修改重叠，请重新读取段落");
+  if (flags.pageClipped || flags.frameOverset)
+    throw Error("新文字超出段落或页面，请缩短文字或在页面编辑中调整文本框");
+  entry.preflight=flags;
+  return flags.messages;
 }
 
 export function paragraphTools({
@@ -166,33 +204,23 @@ export function paragraphTools({
       const model=replacePassages(row.model,changes);
       const result=await measure(model);
       fresh();
-      if (!result.mappingComplete || !result.fragment || !result.glyphs?.length)
-        throw Error("排版未能覆盖完整文字，请检查字体和输入内容");
-      const id=row.existing?.id || crypto.randomUUID();
-      const entry={...row.existing,id,type:"flow",page,index:null,sources:model.sources,model,
-        fragment:result.fragment,ink:displayGlyphs(model,result.glyphs)};
-      if (row.existing) next[next.indexOf(row.existing)]=entry;
-      else next.push(entry);
+      const entry=upsertParagraph(next,row,model,result,page);
       prepared.push({row,result,entry});
     }
     for (const {row,result,entry} of prepared) {
-      const conflicts=flowConflicts(entry.model,info.objects,next,page,entry.id,entry.ink);
-      const flags=editWarnings(entry.model,result,conflicts);
-      if (flags.integrity) throw Error("段落与其他内容修改重叠，请重新读取段落");
-      if (flags.pageClipped || flags.frameOverset)
-        throw Error("新文字超出段落或页面，请缩短文字或在页面编辑中调整文本框");
-      if (flags.messages.length) warnings.push({id:row.id,messages:flags.messages});
-      entry.preflight=flags;
+      const messages=checkParagraph(entry,info,next,result);
+      if (messages.length) warnings.push({id:row.id,messages});
     }
     // Validate even a non-visible page through the native writer before the
     // single undoable update. The model cannot grant paint-order exceptions.
     await request({command:"flow-background",bytes,page,edits:next,ocr:S.ocrReference?[]:S.ocr,ocrReference:S.ocrReference});
     fresh();
     if (args.apply===true) await apply(next,S.ocr);
+    const updated=args.apply===true ? currentParagraphIds(S.nativeEdits,page) : null;
     return {revision:rev(),page,applied:args.apply===true,changes:args.changes.length,
       paragraphs:prepared.length,warnings,
       preview:prepared.map(({row,entry,result})=>({
-        id:row.id,oldLength:row.model.text.length,newLength:entry.model.text.length,
+        id:row.id,currentId:updated ? updated.get(entry.id) : row.id,oldLength:row.model.text.length,newLength:entry.model.text.length,
         lines:new Set(result.glyphs.map(g=>Math.round(g.baseline*2))).size,
         layout:result.layoutMode,substitutions:result.fallbackCount||0,
       }))};

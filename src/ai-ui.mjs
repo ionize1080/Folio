@@ -236,7 +236,7 @@ export function installAI({
     if (name==="folio_review" || name==="folio_review_add") return review(name,a,timely);
     if(name==='folio_studio'){if(!graphicsContext.approve(a))throw Error('用户取消操作');return studio({...a,...(a.action==='open'?{visible:a.visible===true}:{})});}
     if(name==='folio_organize'){if(a.revision!==rev())throw Error('请获取最新文档修订');if(!graphicsContext.approve(a))throw Error('用户取消操作');return documentUtilities({action:'organize-pages',options:a.options});}
-    if(['folio_fonts','folio_render','folio_structure'].includes(name))return engineering(name,a);
+    if(['folio_fonts','folio_render','folio_structure'].includes(name))return engineering(name,a,false,timely);
     if(name==="folio_document_utilities"){if(!graphicsContext.approve(a))throw Error("用户拒绝操作");if(a.revision!==rev())throw Error("Stale document revision");return compactUtilityResult(await documentUtilities(a));}
     if(name==="folio_web_pdf"){if(!graphicsContext.approve(a))throw Error("用户拒绝操作");return webPDF(a);}
     if(name==="folio_import_office"){if(!graphicsContext.approve(a))throw Error("用户拒绝操作");return officeImport();}

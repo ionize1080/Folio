@@ -80,6 +80,9 @@ test('preview validates actual writing without committing and the batch is one t
   assert.equal(done.changes,2);
   assert.equal(done.paragraphs,1);
   assert.equal(done.revision,"A/2");
+  assert.equal(result.preview[0].currentId,"t.1.2");
+  assert.equal(done.preview[0].id,"t.1.2");
+  assert.equal(done.preview[0].currentId,"t.1.1");
   assert.equal(app.S.nativeEdits[0].model.text,"Z. 4321");
   await assert.rejects(app.write({apply:true}));
   assert.equal(app.writes,1);
