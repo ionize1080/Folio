@@ -478,10 +478,11 @@ export function bookmarkPanel(ctx,initial="collect") {
         if(!current(id))return;
         bundle.describeBinding(result);
         const warnings=[];
-        if(result.included>result.ready)
-          warnings.push(t("{0} 份文件仅作为跳转目标，保留原始字节。",[result.included-result.ready]));
+        const unchanged=result.included-result.ready;
+        if(unchanged)warnings.push(unchanged===1?t("1 份文件将按原样复制，仅用作跳转目标。"):
+          t("{0} 份文件仅作为跳转目标，保留原始字节。",[unchanged]));
         if(result.files.length>result.included)
-          warnings.push(t("已跳过 {0} 项",[result.files.length-result.included]));
+          warnings.push(t("已跳过 {0} 项。",[result.files.length-result.included]));
         if(result.files.some(f=>f.renamed))warnings.push(t("部分文件已调整副本名称，请核对列表。"));
         if(result.differentFolders||result.files.some(f=>f.renamed))
           warnings.push(t("原有相对链接保持不变，请核对跨目录引用。"));

@@ -4136,7 +4136,7 @@
   "书签树开头": "Before existing bookmarks",
   "书签树末尾": "After existing bookmarks",
   "相关文档": "Related documents",
-  "{0} 份文件仅作为跳转目标，保留原始字节。": "Copied unchanged as destinations only · {0}",
+  "{0} 份文件仅作为跳转目标，保留原始字节。": "{0} files will be copied unchanged as link targets.",
   "部分文件已调整副本名称，请核对列表。": "Some copies were renamed. Review the list.",
   "原有相对链接保持不变，请核对跨目录引用。": "Check existing relative links between folders. Their paths stay unchanged.",
   "请至少添加两份 PDF，其中一份可编辑": "Add at least two PDFs, including one editable file.",
@@ -4355,5 +4355,8 @@
   "未匹配的下级书签会移到上一级，可撤销。": "Other descendants will move to the nearest remaining parent. You can undo this.",
   "删除 {0} 条": "Delete {0}",
   "请填写有效层级，例如 1, 3-5": "Enter valid levels, such as 1, 3-5",
-  "请输入十六进制颜色，例如 #336699": "Enter a hex color, such as #336699"
+  "请输入十六进制颜色，例如 #336699": "Enter a hex color, such as #336699",
+  "包含子文件夹": "Include subfolders",
+  "1 份文件将按原样复制，仅用作跳转目标。": "One file will be copied unchanged as a link target.",
+  "已跳过 {0} 项。": "Skipped {0}."
 }

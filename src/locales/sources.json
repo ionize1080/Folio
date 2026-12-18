@@ -8859,5 +8859,14 @@
   ],
   "请输入十六进制颜色，例如 #336699": [
     "src/bookmark-filter.mjs"
+  ],
+  "包含子文件夹": [
+    "src/contents-bundle.mjs"
+  ],
+  "1 份文件将按原样复制，仅用作跳转目标。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已跳过 {0} 项。": [
+    "src/bookmark-panel.mjs"
   ]
 }

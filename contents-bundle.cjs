@@ -5,7 +5,7 @@ const { makeTemp }=require("./temp-store.cjs");
 const { inspectBinding, publishBinding }=require("./bookmark-binding.cjs");
 
 const key=file=>process.platform==="win32"?file.toLowerCase():file;
-const limit="请选择 1 至 100 份 PDF";
+const {folderPdfs,limit}=require("./pdf-folders.cjs");
 const stale="源文件已更改，请重新预览总目录";
 const invalid="文件选择已失效，请重新添加 PDF";
 
@@ -43,17 +43,16 @@ class ContentsBundle {
     this.previews.clear();
     for(const token of tokens)this.files.delete(token);
   }
-  async add(folder=false) {
+  async add(folder=false,recursive=false) {
     const epoch=this.epoch;
     let paths;
+    const relative=new Map();
     if(folder){
       const dir=await this.pickFolder(false);
       if(!dir)return [];
-      paths=(await fs.readdir(dir,{withFileTypes:true}))
-        .filter(entry=>entry.isFile()&&/\.pdf$/i.test(entry.name))
-        .map(entry=>path.join(dir,entry.name))
-        .sort(new Intl.Collator(undefined,{numeric:true}).compare);
-      if(!paths.length)throw Error("所选文件夹中没有 PDF");
+      const list=await folderPdfs(dir,recursive,()=>this.active()&&epoch===this.epoch);
+      paths=list.map(item=>item.path);
+      if(recursive)for(const item of list)relative.set(item.path,item.relative);
     }else paths=await this.pick();
     if(!paths?.length||!this.active()||epoch!==this.epoch)return [];
     if(paths.length>100)throw Error(limit);
@@ -70,7 +69,7 @@ class ContentsBundle {
     await state(fresh);
     if(!this.active()||epoch!==this.epoch)return [];
     for(const item of fresh)this.files.set(item.token,item);
-    return fresh.map(({name,token})=>({name,token}));
+    return fresh.map(({name,token,path})=>relative.has(path)?{name,token,relative:relative.get(path)}:{name,token});
   }
   selection(files) {
     if(!Array.isArray(files)||!files.length||files.length>100)throw Error(limit);
@@ -178,7 +177,7 @@ class ContentsBundle {
     if(!this.active())throw Error(invalid);
     switch(payload?.op){
       case "add":return this.add();
-      case "folder":return this.add(true);
+      case "folder":return this.add(true,payload.recursive===true);
       case "inspect-binding":return this.prepareBinding(payload);
       case "bind":return this.bind(payload);
       case "cancel-binding":

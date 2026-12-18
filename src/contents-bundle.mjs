@@ -7,7 +7,7 @@ export function bundleFields({check,binding=false}) {
   return '<div class="bp-long bp-subgrid bp-bundle"'+(binding?'':' hidden')+'>'+
     '<div class="bp-files-head bp-long"><button type="button" data-bundle-add>'+
     icon("plus")+'添加 PDF…</button><button type="button" data-bundle-folder>'+
-    icon("folder")+'添加文件夹…</button><span></span><button type="button" data-bundle-clear>清空</button></div>'+
+    icon("folder")+'添加文件夹…</button>'+check("recursive","包含子文件夹")+'<span></span><button type="button" data-bundle-clear>清空</button></div>'+
     '<ol class="bp-long" aria-label="源文件"></ol>'+
     (binding?check("showPanel","打开时显示书签栏")+check("newWindow","在新窗口打开目标")+
     check("updateGroup","更新已有的导航组"):
@@ -42,8 +42,8 @@ export function fileSelection({context,yes,value,fieldsBox,status,write}) {
       title.ariaLabel=t("第 {0} 份文件的标题",[i+1]);
       title.oninput=()=>{f.title=title.value;};
       const caption=document.createElement("small");
-      caption.textContent=caption.title=f.name;
-      caption.dataset.sourceName=f.name;
+      caption.textContent=caption.title=f.relative||f.name;
+      caption.dataset.sourceName=f.relative||f.name;
       caption.translate=false;
       detail.append(title,caption);li.append(n,detail);
       for(const [op,symbol,label,step] of [
@@ -77,7 +77,7 @@ export function fileSelection({context,yes,value,fieldsBox,status,write}) {
       for (const button of controls) button.onclick=async()=>{
         controls.forEach(b=>b.disabled=true);
         try{
-          const selected=await api({op:button===controls[0]?"add":"folder"});
+          const selected=await api({op:button===controls[0]?"add":"folder",recursive:yes("recursive")});
           if(!target.isConnected){void release(selected);return;}
           if(!selected.length)return;
           const start=files.length;
@@ -113,7 +113,8 @@ export function fileSelection({context,yes,value,fieldsBox,status,write}) {
         if(!label)return;
         label.dataset.result=stats.status;
         const state=stats.status==="ready"?t(stats.update?"更新导航":"添加导航"):t(labels[stats.status]);
-        const name=stats.renamed?files[i].name+" → "+stats.file:stats.file;
+        const original=files[i].relative||files[i].name;
+        const name=stats.renamed?original+" → "+stats.file:original;
         label.textContent=label.title=state+" · "+name;
       });
     },

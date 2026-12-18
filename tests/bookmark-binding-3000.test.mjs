@@ -60,6 +60,20 @@ test("folder grants include only PDFs in natural order without reading subdirect
   await assert.rejects(run({op:"bind",previewId:"fake"}),/失效/);
 });
 
+test("subfolder scans distinguish identical names, ignore junctions and enforce the overall limit",async t=>{
+  const {dir,run}=await setup(t);
+  const link=path.join(dir,"other","cycle");
+  await fs.symlink(dir,link,process.platform==="win32"?"junction":"dir");
+  const items=await run({op:"folder",recursive:true});
+  assert.deepEqual(items.map(f=>f.relative),["Bad.pdf","Book 2.pdf","Book 10.pdf","other/Book 2.pdf"]);
+  assert.equal(items[3].name,"Book 2.pdf");
+  assert.ok(items.every(item=>!path.isAbsolute(item.relative)));
+  await run({op:"release",tokens:items.map(f=>f.token)});
+  await Promise.all(Array.from({length:97},(_,i)=>fs.writeFile(path.join(dir,"other",i+".PDF"),"")));
+  await assert.rejects(run({op:"folder",recursive:true}),/100/);
+  assert.equal((await run({op:"folder"})).length,3);
+});
+
 test("only cached versions and sanitized portable names reach a new, distinct folder",async t=>{
   const ctx=await setup(t);
   const {files,previewId,ready,links,included,grants}=await ctx.preview("../List");

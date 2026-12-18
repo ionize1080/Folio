@@ -61,6 +61,7 @@ for (const f of [
   "ai-host.cjs",
   "bookmark-links.cjs",
   "contents-bundle.cjs",
+  "pdf-folders.cjs",
   "bookmark-binding.cjs",
   "follow-pdf.cjs",
   "src/pdf-links.mjs",
