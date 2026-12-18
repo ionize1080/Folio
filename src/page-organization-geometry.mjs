@@ -1,16 +1,72 @@
-import {PDFDocument,PDFName} from './vendor/pdf-lib.js';
+import {PDFDocument,PDFName,PDFNumber,PDFArray} from './vendor/pdf-lib.js';
 
 // ISO 32000-2 §7.9.5 allows any two diagonally opposite corners.
 export function normalizedBox({x,y,width,height}) {
   return {x:width<0?x+width:x,y:height<0?y+height:y,width:Math.abs(width),height:Math.abs(height)};
 }
 
+// Preserve valid inherited values, even with reversed corners. A single
+// malformed optional rectangle must not make every other page unreadable.
+export function pageGeometry(page) {
+  const repairs={};
+  const read=(key,inherited=true)=>{
+    const name=PDFName.of(key),node=page.node;
+    const value=inherited ? node.getInheritableAttribute(name) : node.get(name);
+    return value==null?null:node.context.lookup(value);
+  };
+  function rectangle(value) {
+    if(!(value instanceof PDFArray)||value.size()!==4)return;
+    const coords=[];
+    for(let i=0;i<4;i++){
+      const number=value.lookup(i);
+      if(!(number instanceof PDFNumber)||!Number.isFinite(number.asNumber()))return;
+      coords.push(number.asNumber());
+    }
+    const [x,y,r,t]=coords;
+    if(x===r||y===t||!Number.isFinite(r-x)||!Number.isFinite(t-y))return;
+    return normalizedBox({x,y,width:r-x,height:t-y});
+  }
+  let media=rectangle(read("MediaBox"));
+  if(!media){
+    media={x:0,y:0,width:612,height:792};
+    repairs.MediaBox=[0,0,612,792];
+  }
+  const raw=read("CropBox");
+  let crop=raw==null?media:rectangle(raw);
+  let box=media;
+  if(crop){
+    const x=Math.max(media.x,crop.x),y=Math.max(media.y,crop.y);
+    const width=Math.min(media.x+media.width,crop.x+crop.width)-x;
+    const height=Math.min(media.y+media.height,crop.y+crop.height)-y;
+    if(width>0&&height>0)box={x,y,width,height};
+    else crop=null;
+  }
+  if(!crop){
+    crop=media;
+    repairs.CropBox=[media.x,media.y,media.x+media.width,media.y+media.height];
+  }
+  const turn=read("Rotate"),unit=read("UserUnit",false);
+  let rotation=0,userUnit=1;
+  if(turn!=null){
+    if(turn instanceof PDFNumber&&Number.isInteger(turn.asNumber()/90))
+      rotation=((turn.asNumber()%360)+360)%360;
+    else repairs.Rotate=0;
+  }
+  if(unit!=null){
+    if(unit instanceof PDFNumber&&Number.isFinite(unit.asNumber())&&unit.asNumber()>0)userUnit=unit.asNumber();
+    else repairs.UserUnit=1;
+  }
+  return {media,crop,box,rotation,userUnit,repairs};
+}
+
 // PDF.js exposes only the visible box. Retain the actual MediaBox and CropBox
 // so a media-size change can use the same scale factors as the PDF writer.
 export async function readPageBoxes(bytes) {
   const pdf=await PDFDocument.load(bytes,{ignoreEncryption:true,updateMetadata:false});
-  return pdf.getPages().map(page=>({media:normalizedBox(page.getMediaBox()),crop:normalizedBox(page.getCropBox()),rotation:page.getRotation().angle,
-    userUnit:page.node.lookup(PDFName.of('UserUnit'))?.asNumber?.()||1}));
+  return pdf.getPages().map(page=>{
+    const {media,crop,rotation,userUnit}=pageGeometry(page);
+    return {media,crop,rotation,userUnit};
+  });
 }
 
 export function organizerGeometry(item,info) {

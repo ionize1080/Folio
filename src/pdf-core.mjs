@@ -13,7 +13,7 @@ import {
   degrees,
   StandardFonts,
 } from "./vendor/pdf-lib.js";
-import { normalizedBox } from "./page-organization-geometry.mjs";
+import { pageGeometry } from "./page-organization-geometry.mjs";
 import { pdfObjectBatch } from "./pdf-scheduling.mjs";
 import { MODES, validate, uid } from "./model.mjs";
 import { indexedView, linkOutlines } from "./outline-links.mjs";
@@ -65,6 +65,7 @@ export class PdfEngine {
     this.incrementalSafe=reserveOriginalRefs(this.doc,bytes);
     this.refs = new Map(this.pages.map((p, i) => [p.ref.toString(), i + 1]));
     this.warnings = [];
+    this.boxRepairs = new Map();
     const ctx = this.doc.context;
     this.lookup = (o) => {
       try {
@@ -88,26 +89,13 @@ export class PdfEngine {
       nodes,
       pageCount: this.pages.length,
       ...(!this.incrementalSafe && misplacedIndex(bytes) ? { misplacedIndex:true } : {}),
-      pages: this.pages.map((p) => {
-        const media = normalizedBox(p.getMediaBox()),
-          crop = normalizedBox(p.getCropBox());
-        const x1 = Math.max(media.x, crop.x),
-          y1 = Math.max(media.y, crop.y);
-        const x2 = Math.min(media.x + media.width, crop.x + crop.width),
-          y2 = Math.min(media.y + media.height, crop.y + crop.height);
-        const box =
-          x2 > x1 && y2 > y1
-            ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
-            : media;
-        return {
-          userUnit: num(p.node.get(N("UserUnit"))) || 1,
-          ...(p.node.has(N("Annots"))?{hasAnnotations:true}:{}),
-          width: box.width,
-          height: box.height,
-          rotation: ((p.getRotation().angle % 360) + 360) % 360,
-          box,
-        };
+      pages: this.pages.map((p,i) => {
+        const {box,rotation,userUnit,repairs}=pageGeometry(p);
+        if(Object.keys(repairs).length)this.boxRepairs.set(i,repairs);
+        return {userUnit,rotation,box,width:box.width,height:box.height,
+          ...(p.node.has(N("Annots"))?{hasAnnotations:true}:{})};
       }),
+      ...(this.boxRepairs.size ? {invalidPageGeometry:[...this.boxRepairs.keys()].map(i=>i+1)} : {}),
       warnings: this.warnings,
       metadata: {
         title: this.doc.getTitle() || "",
@@ -495,6 +483,39 @@ export class PdfEngine {
     this.doc.catalog.set(N("Outlines"), rootRef);
     this.outlineRefs=refs;
   }
+  // Never rewrite the source or coerce a signature into a repaired copy.
+  // Append a page-only revision to an independent graph. If the input
+  // cannot be updated incrementally, leave it to the regular recovery path.
+  async pageBoxCopy() {
+    if(!this.boxRepairs.size||!this.incrementalSafe||this.doc.isEncrypted||
+        this.doc.catalog.has(N("Perms")))return null;
+    // A directly embedded field dictionary may not have an indirect ID.
+    const seen=new Set(),stack=[];
+    for(const [,obj] of this.doc.context.enumerateIndirectObjects()){
+      stack.push(obj);
+      while(stack.length){
+        const value=stack.pop(),o=value instanceof PDFStream?value.dict:value;
+        if(!(o instanceof PDFDict||o instanceof PDFArray)||seen.has(o))continue;
+        seen.add(o);
+        if(o instanceof PDFDict){
+          if(o.has(N("ByteRange"))||o.lookup(N("Type"))===N("Sig")||
+             o.lookup(N("Type"))===N("DocTimeStamp")||o.lookup(N("FT"))===N("Sig"))return null;
+          for(const [,child] of o.entries())if(child instanceof PDFDict||child instanceof PDFArray)stack.push(child);
+        }else for(let i=0;i<o.size();i++){
+          const child=o.get(i);
+          if(child instanceof PDFDict||child instanceof PDFArray)stack.push(child);
+        }
+      }
+    }
+    const {doc}=forkDocument(this.doc);
+    const pages=doc.getPages();
+    for(const [index,fields] of this.boxRepairs){
+      for(const [key,value]of Object.entries(fields))
+        pages[index].node.set(N(key),doc.context.obj(value));
+    }
+    const revision=await incrementalRevision(this.doc,doc,this.bytes);
+    return revision?joinRevision(this.bytes,revision.delta):null;
+  }
   async acceptsPageContent(patch) {
     const ref = this.pages[patch.page - 1]?.ref;
     if (!this.incrementalSafe || patch.pages !== this.pages.length ||
@@ -571,7 +592,7 @@ export class PdfEngine {
     }
     working.addedAnnotations=new Map();
     for(const p of Object.keys(base.appliedRotations||{}))if(!Object.hasOwn(rotations,p))
-      working.pages[Number(p)-1].setRotation(degrees(this.pages[Number(p)-1].getRotation().angle));
+      working.pages[Number(p)-1].setRotation(degrees(pageGeometry(this.pages[Number(p)-1]).rotation));
     working.appliedRotations=rotations;
     working.contentRevision=contentBytes||patch?contentRevision||crypto.randomUUID():null;
     working.outlineRefs=base.outlineRefs;working.reuseSourceRefs=!contentBytes||reuseContent;

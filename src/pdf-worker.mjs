@@ -9,7 +9,7 @@ onmessage = (e) => {
   chain = chain.then(async () => {
     const { id, method, args } = e.data;
     try {
-      if (!["open", "save", "pendingCopy", "commitSave", "discardSave", "extractPages", "merge", "comments", "destinations", "pageLinks", "remoteDestination"].includes(method))
+      if (!["open", "pageBoxCopy", "save", "pendingCopy", "commitSave", "discardSave", "extractPages", "merge", "comments", "destinations", "pageLinks", "remoteDestination"].includes(method))
         throw Error("Unknown method");
       const result = await engine[method](args, progress=>postMessage({id,progress}));
       postMessage(

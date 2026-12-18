@@ -250,6 +250,10 @@ function status(text) {
   $("#status").textContent = text;
 }
 function recoveryNotice(info) {
+  if(info?.reviewKind==="geometry")
+    return t("已在副本中修正第 {0} 页的异常页面参数，显示范围未变。请核对后另存。",[info.geometryList]);
+  if(info?.reviewKind==="geometry-original")
+    return t("第 {0} 页的页面参数异常，已保留原始数据。请核对这些页的显示和编辑结果。",[info.geometryList]);
   if (info?.reviewKind === "objects")
     return t("部分对象无法解码。副本保留了可显示的页面，原有书签、字体或表单可能不完整。请对照原件核查。");
   if (info?.reviewKind === "content")
@@ -277,7 +281,9 @@ function updatePreflight() {
     };
   }
   button.hidden = !notices.length && !recovery;
-  button.textContent = recovery ? "部分恢复" : `${notices.length} 项编辑提示`;
+  button.textContent = S.info?.reviewKind==="geometry" ? t("已修正页面参数") :
+    S.info?.reviewKind==="geometry-original" ? t("检查页面参数") :
+    recovery ? "部分恢复" : `${notices.length} 项编辑提示`;
   button.title = [recovery, ...notices.map(e => `第 ${e.page} 页：${e.preflight.messages.join("；")}`)]
     .filter(Boolean).join("\n");
 }
@@ -693,6 +699,7 @@ async function loadPDF(
     if (bytes.length > 768 * 1024 * 1024)
       throw Error("当前版本单文件上限为 768 MB");
     const prepared = await preparePDFOpen(bytes, {
+      checkGeometry:!restoredState&&!transition&&!composedBytes,
       parse: async (data) => {
         const temp = new Worker(new URL("./pdf-worker.mjs", import.meta.url), {
           type: "module",
@@ -766,6 +773,12 @@ async function loadPDF(
     });
     if (!prepared) return false;
     const { temp, info, openedEncrypted, pdf } = prepared;
+    const invalid=prepared.geometryCopy||info.invalidPageGeometry;
+    if(invalid?.length&&!prepared.reviewKind){
+      info.reviewKind=prepared.geometryCopy?"geometry":"geometry-original";
+      info.geometryList=invalid.slice(0,8).join(", ")+(invalid.length>8?"…":"");
+      if(prepared.geometryCopy)info.repaired=true;
+    }
     if (prepared.repaired) {
       info.repaired = true;
       if (prepared.reviewKind) info.reviewKind = prepared.reviewKind;
@@ -806,6 +819,7 @@ async function loadPDF(
       if(S.info?.repaired)info.repaired=true;
       if(S.info?.misplacedIndex)info.misplacedIndex=true;
       if(S.info?.reviewKind)info.reviewKind=S.info.reviewKind;
+      if(S.info?.geometryList)info.geometryList=S.info.geometryList;
     }
     S.flowEdit?.destroy();
     S.imageEdit?.destroy();
@@ -1022,7 +1036,7 @@ async function savePDF(forceAs = false, skipSummary = false) {
       return;
   }
   const protect = settings.protect || !!S.openedEncrypted || !!S.info?.archiveProfile ||
-    !!S.info?.repaired || !!S.info?.misplacedIndex || !!S.info?.signatureCopy;
+    !!S.info?.repaired || !!S.info?.reviewKind || !!S.info?.misplacedIndex || !!S.info?.signatureCopy;
   const name =
     !S.working && (protect || forceAs)
       ? S.name.replace(/\.pdf$/i, "").replace(/-edited$/i, "") + "-edited.pdf"

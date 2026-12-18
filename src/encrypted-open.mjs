@@ -1,8 +1,57 @@
+// Match PDF.js before and after an optional page-only repair. In particular,
+// never enlarge the reader's visible rectangle to expose cropped-out content.
+async function samePageViews(pdf,info,numbers) {
+  if(pdf.numPages!==info.pageCount)return false;
+  for(const n of numbers){
+    const page=await pdf.getPage(n);
+    const {box,rotation,userUnit}=info.pages[n-1];
+    const expected=[box.x,box.y,box.x+box.width,box.y+box.height];
+    if(page.rotate!==rotation||page.userUnit!==userUnit||
+       !expected.every((v,i)=>Math.abs(page.view[i]-v)<1e-5))return false;
+  }
+  return true;
+}
+
+async function verifiedPageCopy(original,parse) {
+  const {temp,pdf,info}=original;
+  const pages=info.invalidPageGeometry;
+  let replacement;
+  try {
+    if(!await samePageViews(pdf,info,pages))return original;
+    const bytes=await new Promise((resolve,reject)=>{
+      temp.onmessage=e=>resolve(e.data.error?null:e.data.result);
+      temp.onerror=reject;
+      temp.postMessage({id:1,method:"pageBoxCopy"});
+    });
+    if(!(bytes instanceof Uint8Array)||bytes.byteLength>768*1024*1024)return original;
+    replacement=await parse(bytes);
+    if(replacement.info.invalidPageGeometry?.length||
+       replacement.info.pageCount!==info.pageCount||
+       replacement.info.nodes.length!==info.nodes.length||
+       !await samePageViews(replacement.pdf,info,pages))return original;
+    const result={...replacement,bytes,openedEncrypted:false,geometryCopy:pages};
+    replacement=null;
+    temp.terminate();
+    await pdf.destroy().catch(()=>{});
+    return result;
+  }catch{
+    // An unsupported index or failed check must not discard a readable file.
+    return original;
+  }finally{
+    if(replacement){
+      replacement.temp.terminate();
+      await replacement.pdf.destroy().catch(()=>{});
+    }
+  }
+}
+
 // Keep the current document intact until BOTH parsers accept the decrypted bytes.
 // The regular parser stays strict; ignoreEncryption is not a decrypt operation.
-export async function preparePDFOpen(bytes, { parse, unlock, repair }) {
+export async function preparePDFOpen(bytes, { parse, unlock, repair, checkGeometry=false }) {
   try {
-    return { ...(await parse(bytes)), bytes, openedEncrypted: false };
+    const opened={ ...(await parse(bytes)), bytes, openedEncrypted: false };
+    if(checkGeometry&&opened.info.invalidPageGeometry?.length)return verifiedPageCopy(opened,parse);
+    return opened;
   } catch (error) {
     if (error.code === 'PDF_INVALID_OBJECT' && repair) {
       const result = await repair(bytes);
