@@ -74,6 +74,8 @@ for (const f of [
   "src/ocr-raster.html",
   "src/ocr-raster.mjs",
   "src/ai-review.mjs",
+  "src/document-info.mjs",
+  "src/document-utilities-ui.mjs",
   "src/named-destinations.mjs",
   "src/pdf-text-string.mjs",
   "src/bookmark-navigation.mjs",

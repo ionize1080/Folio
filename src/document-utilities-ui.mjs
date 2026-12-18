@@ -1,3 +1,4 @@
+import { showDocumentInfo } from "./document-info.mjs";
 import { archiveProfiles } from "./archive-profile.mjs";
 import { nativeRequest, releaseSource } from "./native-source.mjs";
 import { icon } from "./icons.mjs";
@@ -135,6 +136,23 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       }
     };
     q("[data-close]").onclick = close;
+    const readInfo = async token => {
+      const status = q("[data-status]"), button = q("[data-run]");
+      button.disabled = true;
+      status.textContent = "正在处理…";
+      try {
+        const result = await run({action:"inspect"});
+        if (closed || token !== preloadToken) return;
+        metadata = result.metadata;
+        showDocumentInfo(q("[data-result]"), result, {goPage,closeDialog:close,writeFile,docName:S.name});
+        button.textContent = "刷新信息";
+        status.textContent = "";
+      } catch (err) {
+        if (!closed && token === preloadToken) status.textContent = err.message;
+      } finally {
+        if (!closed && token === preloadToken) button.disabled = false;
+      }
+    };
     d.oncancel = (e) => {
       e.preventDefault();
       close();
@@ -175,7 +193,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
         el.setAttribute("aria-pressed", String(el.dataset.utilityAction === a)),
       );
       q("[data-summary]").textContent = {
-        inspect: "查看文档标准合规摘要、字体嵌入与元数据属性。",
+        inspect: "查看页面、字体资源和元数据，可按嵌入状态筛选并跳转到所在页。",
         metadata: "修改标题、作者、生成程序等属性；已有字段会保留。",
         "page-labels": "按 ISO 32000-2 §12.4.2 编排逻辑页码分段（如罗马数字前言、前缀附录与阿拉伯正文）。",
         "viewer-preferences": "按 ISO 32000-2 §12.2 设置 PDF 默认打开布局、侧栏状态、阅读方向与首页。",
@@ -208,7 +226,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
         q("[data-status]").textContent = "正在处理…";
         try {
           const loaded = a==="metadata"
-            ? (await run({action:"inspect"})).metadata
+            ? (await run({action:"inspect",options:{metadataOnly:true}})).metadata
             : (await run({action:"forms"})).fields;
           if (closed || myToken !== preloadToken) return;
           if (a==="metadata") metadata = loaded;
@@ -230,6 +248,16 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
       q('.document-tool-detail').scrollTop=0;
       q('nav [aria-pressed=true]')?.scrollIntoView({block:'nearest'});
       structureFields(a,q('[data-fields]'));
+      if (a === "inspect") {
+        q("footer span").textContent = "只读检查，不会修改原件";
+        // Opening the tool menu should not serialize a large PDF or hold
+        // the user in this panel when they want a different command.
+        if (S.bytes?.byteLength <= 32 * 1024 * 1024 && S.info.pageCount <= 250) {
+          await new Promise(resolve => setTimeout(resolve, 300));
+          if (!closed && myToken === preloadToken) await readInfo(myToken);
+        }
+        return;
+      }
       if (["page-labels", "viewer-preferences", "attachments"].includes(a)) {
         const button = q("[data-run]");
         const status = q("[data-status]");
@@ -506,6 +534,7 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
     selectAction(initialAction);
     q("[data-run]").onclick = async () => {
       if (busy) return;
+      if (action === "inspect") return readInfo(++preloadToken);
       busy = true;
       q("[data-run]").disabled = true;
       q("[data-status]").textContent = "正在处理…";
@@ -598,33 +627,6 @@ export function installDocumentUtilities({ S, exportPDF, session, writeFile, goP
           const v=r.validation||r;
           detail.textContent=[v.validator?`${v.standard} · ${v.compliant===null?(v.preflightPassed?'所列预检项通过 · 非完整合规验证':'预检发现问题'):v.compliant?'验证通过':'未通过'} · ${v.validator}`:'',r.metrics?.textCoverage!==undefined?`原文字符覆盖：${(r.metrics.textCoverage*100).toFixed(1)}%`:'',r.metrics?.evidenceCoverage!==undefined?`原文依据保留：${(r.metrics.evidenceCoverage*100).toFixed(1)}% · 归入表格：${(r.metrics.tableAssignmentCoverage*100).toFixed(1)}% · 表格外文字：${r.metrics.unassignedTokens} 项（见 Source 页；保留率不代表单元格正确率）`:'',...(r.warnings||[])].filter(Boolean).join('\n');
           q('[data-result]').append(detail);
-        }
-        if (action === "inspect") {
-          metadata = r.metadata;
-          const dl = document.createElement("dl");
-          const st = r.standards || {};
-          const summary = { 页数: r.pages };
-          if (st.pdfVersion) summary["PDF 版本"] = st.pdfVersion;
-          if ("tagged" in st) summary["标签化 (Tagged)"] = st.tagged ? "是" : "否";
-          if (r.linearized) summary["快速 Web 查看"] = "是";
-          if (r.encrypted) summary["加密状态"] = "已加密";
-          if (st.fontsTotal) summary["字体嵌入"] = `${st.fontsEmbedded} / ${st.fontsTotal}`;
-          if (st.pageLabelRanges) summary["页码标签分段"] = `${st.pageLabelRanges} 段`;
-          if (st.attachments) summary["嵌入附件"] = `${st.attachments} 个`;
-          if (st.signatures) summary["数字签名"] = `${st.signatures} 个`;
-          if (st.annotations) summary["页面批注"] = `${st.annotations} 条`;
-          if (st.formFields) summary["表单字段"] = `${st.formFields} 个`;
-          for (const [k, v] of Object.entries({
-            ...summary,
-            ...r.metadata,
-          })) {
-            const dt = document.createElement("dt"),
-              dd = document.createElement("dd");
-            dt.textContent = k;
-            dd.textContent = String(v);
-            dl.append(dt, dd);
-          }
-          q("[data-result]").append(dl);
         }
         if (action === "forms") {
           formFields = r.fields;

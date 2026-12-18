@@ -41,6 +41,7 @@ jobs:
       - run: native/runtime/python.exe tests/editor-precision-290.py
       - run: native/runtime/python.exe tests/pdf-boundaries-2100.py
       - run: native/runtime/python.exe tests/page-geometry-3000.py
+      - run: native/runtime/python.exe tests/document-inventory-3000.py
       - run: native/runtime/python.exe tests/audit-fixes-2101.py
       - run: native/runtime/python.exe tests/pdf-standards-2110.py
       - run: native/runtime/python.exe tests/standards-boundaries-2120.py
@@ -212,7 +213,7 @@ jobs:
         run: node tests/misplaced-index-2120.cjs && node tests/partial-recovery-2120.cjs && node tests/page-box-recovery-3000.cjs
       - name: Localized compact panels and keyboard search
         if: matrix.suite == 'languages'
-        run: node tests/panels-languages-2120.cjs && node tests/ai-resize-3000.cjs
+        run: node tests/panels-languages-2120.cjs && node tests/document-info-3000.cjs && node tests/ai-resize-3000.cjs
       - name: Real update, rollback and packaged worker identity
         if: matrix.suite == 'updater'
         run: python tests/update-python-201.py && node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs

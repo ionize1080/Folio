@@ -4,6 +4,10 @@ import {frameBoundsOnPage} from './frame-transform.mjs';
 export function compactUtilityResult(result){
  const {report,...out}=result;
  if(out.validation){const {report,...validation}=out.validation;out.validation=validation;}
+ if(out.standards?.fonts){
+  const {fonts, ...standards}=out.standards;
+  out.standards=standards;
+ }
  return out;
 }
 export function installEngineeringTools({S,exportPDF,session,writeFile,rev,approve,liveContext,documentUtilities,applyContent}){

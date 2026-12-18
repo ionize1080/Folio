@@ -9730,5 +9730,113 @@
   ],
   "检查页面参数": [
     "src/app.mjs"
+  ],
+  "已嵌入": [
+    "src/document-info.mjs"
+  ],
+  "内置字形": [
+    "src/document-info.mjs"
+  ],
+  "未嵌入": [
+    "src/document-info.mjs"
+  ],
+  "字体类型": [
+    "src/document-info.mjs"
+  ],
+  "嵌入状态": [
+    "src/document-info.mjs"
+  ],
+  "字体程序": [
+    "src/document-info.mjs"
+  ],
+  "编码": [
+    "src/document-info.mjs"
+  ],
+  "子集前缀": [
+    "src/document-info.mjs"
+  ],
+  "使用页数": [
+    "src/document-info.mjs"
+  ],
+  "所在页": [
+    "src/document-info.mjs"
+  ],
+  "资源名": [
+    "src/document-info.mjs"
+  ],
+  "对象引用": [
+    "src/document-info.mjs"
+  ],
+  "搜索字体、编码或对象编号": [
+    "src/document-info.mjs"
+  ],
+  "字体筛选": [
+    "src/document-info.mjs"
+  ],
+  "全部字体": [
+    "src/document-info.mjs"
+  ],
+  "无 ToUnicode 流": [
+    "src/document-info.mjs"
+  ],
+  "字体与编码": [
+    "src/document-info.mjs"
+  ],
+  "已导出字体清单": [
+    "src/document-info.mjs"
+  ],
+  "清单过长，另有 {0} 项未列入明细和导出。": [
+    "src/document-info.mjs"
+  ],
+  "按资源字典统计，包含表单和批注外观。页码表示资源所在页。缺少 ToUnicode 流时，仍可能通过标准编码提取文字。": [
+    "src/document-info.mjs"
+  ],
+  "跳转到第 {0} 页": [
+    "src/document-info.mjs"
+  ],
+  "表单资源": [
+    "src/document-info.mjs"
+  ],
+  "概览": [
+    "src/document-info.mjs"
+  ],
+  "元数据": [
+    "src/document-info.mjs"
+  ],
+  "部分资源无法检查，下列统计可能不完整。": [
+    "src/document-info.mjs"
+  ],
+  "没有文档属性": [
+    "src/document-info.mjs"
+  ],
+  "页数": [
+    "src/document-info.mjs"
+  ],
+  "结构树": [
+    "src/document-info.mjs"
+  ],
+  "含 ToUnicode 流": [
+    "src/document-info.mjs"
+  ],
+  "表单控件": [
+    "src/document-info.mjs"
+  ],
+  "查看字体明细": [
+    "src/document-info.mjs"
+  ],
+  "字形字典为空或无效": [
+    "src/document-info.mjs"
+  ],
+  "查看页面、字体资源和元数据，可按嵌入状态筛选并跳转到所在页。": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "刷新信息": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "只读检查，不会修改原件": [
+    "src/document-utilities-ui.mjs"
+  ],
+  "字体 ({0})": [
+    "src/document-info.mjs"
   ]
 }

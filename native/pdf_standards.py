@@ -623,7 +623,8 @@ def attachments(args):
     o = args.get("options") or {}
     op = o.get("operation", "list")
     pw = o.get("password", "")
-    with pikepdf.open(args["input"], password=pw) as pdf:
+    access = pikepdf.AccessMode.mmap if op in ("list", "extract") else pikepdf.AccessMode.default
+    with pikepdf.open(args["input"], password=pw, access_mode=access) as pdf:
         if op == "list":
             items = _collect_attachments(pdf)
             public = [{k: v for k, v in it.items() if not k.startswith("_")} for it in items]
@@ -1307,85 +1308,35 @@ def flatten(args):
         }
 
 
-def document_health(input_path, password=""):
-    """Enriched ISO 32000-2 summary for the Document Inspect panel."""
-    summary = {
-        "pdfVersion": "",
-        "tagged": False,
-        "pageLabelRanges": 0,
-        "attachments": 0,
-        "signatures": 0,
-        "annotations": 0,
-        "formFields": 0,
-        "pageLayout": "",
-        "pageMode": "",
-        "direction": "L2R",
-        "fontsTotal": 0,
-        "fontsEmbedded": 0,
-    }
-    try:
-        with pikepdf.open(input_path, password=password) as pdf:
-            summary["pdfVersion"] = str(pdf.pdf_version)
-            mi = pdf.Root.get("/MarkInfo")
-            summary["tagged"] = bool(isinstance(mi, pikepdf.Dictionary) and mi.get("/Marked", False))
-            summary["pageLabelRanges"] = len(_read_page_label_ranges(pdf))
-            summary["attachments"] = len(_collect_attachments(pdf))
-            summary["pageLayout"] = str(pdf.Root.get("/PageLayout", "")).lstrip("/")
-            summary["pageMode"] = str(pdf.Root.get("/PageMode", "")).lstrip("/")
-            vp = pdf.Root.get("/ViewerPreferences")
-            if isinstance(vp, pikepdf.Dictionary) and "/Direction" in vp:
-                summary["direction"] = str(vp["/Direction"]).lstrip("/")
-            acro = pdf.Root.get("/AcroForm")
-            if isinstance(acro, pikepdf.Dictionary):
-                sig_count = 0
-                seen = set()
-                def count_sigs(arr, pft="", depth=0):
-                    nonlocal sig_count
-                    if depth > 24 or not isinstance(arr, pikepdf.Array):
-                        return
-                    for item in arr:
-                        if not isinstance(item, pikepdf.Dictionary):
-                            continue
-                        if item.objgen != (0, 0):
-                            if item.objgen in seen:
-                                continue
-                            seen.add(item.objgen)
-                        ft = str(item.get("/FT", pft))
-                        if ft == "/Sig" and isinstance(item.get("/V"), pikepdf.Dictionary):
-                            sig_count += 1
-                        if isinstance(item.get("/Kids"), pikepdf.Array):
-                            count_sigs(item["/Kids"], ft, depth + 1)
-                count_sigs(acro.get("/Fields"))
-                summary["signatures"] = sig_count
-    except Exception:
-        pass
-    try:
-        with fitz.open(input_path) as doc:
-            if doc.needs_pass and password:
-                doc.authenticate(password)
-            fonts = {}
-            annots = 0
-            widgets = 0
-            # Cap font/annot scan on ultra-large docs to stay snappy (<150ms).
-            scan_limit = min(len(doc), 500)
-            for idx in range(scan_limit):
-                page = doc[idx]
-                for f in page.get_fonts(full=True):
-                    xref = f[0]
-                    if xref not in fonts:
-                        # f[3] is font name; embedded subset/full fonts typically have a non-zero fontfile or '+' prefix.
-                        name = str(f[3] or "")
-                        embedded = ("+" in name) or bool(f[1] not in ("Type1", "TrueType") or doc.xref_get_key(xref, "FontDescriptor/FontFile")[0] != "null" or doc.xref_get_key(xref, "FontDescriptor/FontFile2")[0] != "null" or doc.xref_get_key(xref, "FontDescriptor/FontFile3")[0] != "null")
-                        fonts[xref] = embedded
-                for a in page.annots() or []:
-                    st = a.type[1] if a.type else ""
-                    if st not in ("Link", "Widget", "Popup"):
-                        annots += 1
-                widgets += len(list(page.widgets() or []))
-            summary["fontsTotal"] = len(fonts)
-            summary["fontsEmbedded"] = sum(1 for v in fonts.values() if v)
-            summary["annotations"] = annots
-            summary["formFields"] = widgets
-    except Exception:
-        pass
-    return summary
+def document_health(input_path, password="", *, document=None):
+    """Resource inventory for Document Information. No page-count sampling."""
+    from contextlib import nullcontext
+    from document_inventory import inventory
+
+    scope = nullcontext(document) if document is not None else pikepdf.open(
+        input_path, password=password, access_mode=pikepdf.AccessMode.mmap
+    )
+    with scope as pdf:
+        root = pdf.Root
+        mi = root.get("/MarkInfo")
+        version = str(pdf.pdf_version)
+        override = str(root.get("/Version", "")).lstrip("/")
+        if re.fullmatch(r"[12]\.\d", override) and override > version:
+            version = override
+        vp = root.get("/ViewerPreferences")
+        summary = dict(
+            pdfVersion=version,
+            tagged=isinstance(mi, pikepdf.Dictionary) and mi.get("/Marked") is True,
+            structureTree=isinstance(root.get("/StructTreeRoot"), pikepdf.Dictionary),
+            pageLayout=str(root.get("/PageLayout", "")).lstrip("/")[:40],
+            pageMode=str(root.get("/PageMode", "")).lstrip("/")[:40],
+            direction=str(vp.get("/Direction", "L2R")).lstrip("/")[:16]
+            if isinstance(vp, pikepdf.Dictionary) else "L2R",
+            **inventory(pdf),
+        )
+        for key, read in (("pageLabelRanges", _read_page_label_ranges), ("attachments", _collect_attachments)):
+            try:
+                summary[key] = len(read(pdf))
+            except (AttributeError, TypeError, ValueError, IndexError, RuntimeError, KeyError, pikepdf.PdfError):
+                summary["inspectionPartial"] = True
+        return summary

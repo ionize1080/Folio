@@ -126,11 +126,15 @@ def process(args):
   from office_export import process as convert
   return convert(args)
  if action in ('inspect','metadata','linearize','compress','encrypt'):
-  with pikepdf.open(args['input'],password=options.get('password','')) as pdf:
+  # The worker owns an immutable snapshot. Mapping avoids a separate file
+  # seek for every font, field or structure element during inspection.
+  access=pikepdf.AccessMode.mmap if action=='inspect' else pikepdf.AccessMode.default
+  with pikepdf.open(args['input'],password=options.get('password',''),access_mode=access) as pdf:
    info={'pages':len(pdf.pages),'metadata':{str(k).lstrip('/'):str(v) for k,v in pdf.docinfo.items()},'encrypted':pdf.is_encrypted,'linearized':pdf.is_linearized}
    if action=='inspect':
+    if options.get('metadataOnly') is True:return info
     from pdf_standards import document_health
-    info['standards']=document_health(args['input'],options.get('password',''))
+    info['standards']=document_health(args['input'],document=pdf)
     return info
    if action=='metadata':
     fields=options.get('fields',{})
