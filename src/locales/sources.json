@@ -9509,5 +9509,23 @@
   ],
   "书签或目标文件已变化，请重新匹配": [
     "src/bookmark-match-ui.mjs"
+  ],
+  "转为普通书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "普通书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "包括标题、段落等其他结构书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "解除书签与文档结构元素的关联，保留正文标签、层级和原跳转。默认只转文档级结构书签，可撤销。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留了 {0} 条依赖结构视图、后续动作或缺少页内目标的书签。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有可转换的结构书签": [
+    "src/bookmark-panel.mjs"
   ]
 }

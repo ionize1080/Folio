@@ -15,7 +15,7 @@ import { fromBase64 } from "./portable-state.mjs";
 import { nativeRequest, releaseSource } from "./native-source.mjs";
 import {
   bookmarkPageOrder, fromDestinations, groupedEntries, headingPlan, localTarget,
-  scopedBookmarks, sectionRanges, structureHeadings, targetPlan,
+  scopedBookmarks, sectionRanges, structureHeadings, targetPlan, plainBookmarks,
 } from "./bookmark-navigation.mjs";
 
 const tools = [
@@ -71,7 +71,8 @@ function fields(tool,total,hasSelection) {
     '<label class="bp-long">每行一个检索词<textarea data-field="terms" rows="4" maxlength="40000"></textarea></label>'+
     check("every","每页生成首个匹配");
   if(tool==="targets")return scope+level+select("operation","转换方式",[
-    ["name","转为命名目标"],["direct","转为直接跳转"],["clear","移除跳转动作"]])+input("prefix","名称前缀（可选）","text",'maxlength="80"');
+    ["name","转为命名目标"],["direct","转为直接跳转"],["plain","转为普通书签"],["clear","移除跳转动作"]])+
+    check("includeTags","包括标题、段落等其他结构书签")+input("prefix","名称前缀（可选）","text",'maxlength="80"');
   if(tool==="bates")return batesFields({scope,level,select,input,check});
   if(tool==="number")return scope+level+select("numbering","编号方式",[["number","分级编号"],["strip","清除开头编号"]])+
     select("separator","编号后缀",[["space","空格"],["dot","句点和空格"],["wide","顿号"],["dash","短横线"]])+check("strip","先移除已有编号");
@@ -208,6 +209,10 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("terms",src==="text");show("every",src==="text");
     show("keepColor",marks);
     show("prefix",value("operation")==="name");
+    show("includeTags",value("operation")==="plain");
+    if(tool==="targets")q(".hint").textContent=t(value("operation")==="plain"?
+      "解除书签与文档结构元素的关联，保留正文标签、层级和原跳转。默认只转文档级结构书签，可撤销。":
+      tools.find(r=>r[0]==="targets")[3]);
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
     if(tool==="auto")field("offset").disabled=value("zoomMode")==="Fit";
     if(tool==="bates"){
@@ -590,6 +595,16 @@ export function bookmarkPanel(ctx,initial="collect") {
         return;
       }
       if(tool==="number" || tool==="targets"){
+        if(tool==="targets"&&value("operation")==="plain"){
+          const plan=plainBookmarks(startNodes,scope(),yes("includeTags"));
+          rows(plan.rows,row=>[row.title,"/"+row.tag+" → "+t("普通书签"),row.page]);
+          if(plan.skipped)note(t("保留了 {0} 条依赖结构视图、后续动作或缺少页内目标的书签。",[plan.skipped]));
+          ready(plan.rows.length,()=>{
+            commit(plan.apply());toast(t("已更新 {0} 条书签",[plan.rows.length]));
+          },plan.skipped);
+          if(!plan.rows.length)status(t("没有可转换的结构书签"));
+          return;
+        }
         const inv=tool==="targets" && value("operation")==="name"?await inventory():[];
         if(!current(id))return;
         const plan=tool==="targets"?
@@ -738,7 +753,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key))||tools[0];
+    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key==="plain"?"targets":key))||tools[0];
     tool=entry[0];
     contents=chapters=null;livePreview=false;zoomed=false;previewIndex=1;
     dialog.classList.toggle("bp-web-links",tool==="web-links");
@@ -785,6 +800,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     if(tool==="binding")bundle.bind();
     if(tool==="match")matcher.bind();
     if(key==="print-list")field("extent").value="list";
+    if(key==="plain")field("operation").value="plain";
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();

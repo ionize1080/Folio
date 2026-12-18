@@ -4981,6 +4981,7 @@ Object.assign(actions, {
   "bookmark-auto":()=>openBookmarkTools("auto"),
   "bookmark-proof":()=>openBookmarkTools("proof"),
   "bookmark-targets":()=>openBookmarkTools("targets"),
+  "bookmark-plain":()=>openBookmarkTools("plain"),
   "bookmark-number":()=>openBookmarkTools("number"),
   "bookmark-bates":()=>openBookmarkTools("bates"),
   "bookmark-organize":()=>openBookmarkTools("organize"),

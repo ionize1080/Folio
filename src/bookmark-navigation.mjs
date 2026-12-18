@@ -247,3 +247,22 @@ export function defaultBookmark(n,settings,point,zoom) {
   } else n.target.args=[...point,mode==="actual"?1:mode==="current" && Number.isFinite(zoom) && zoom>0?zoom:null];
   return n;
 }
+
+
+// Detach only the optional outline association. Keep /StructTreeRoot,
+// parent/child references, destination objects and actions intact.
+export function plainBookmarks(nodes,chosen,includeTags=false){
+  const changed=new Set(),rows=[];
+  let skipped=0;
+  for(const n of chosen){
+    const s=n.structure,t=n.target;
+    if(!s||s.detached||!s.tag||(!includeTags&&s.tag!=="Document"))continue;
+    if(!localTarget(t)||t.hasNext||s.linkedView||!n.sourceRef){
+      skipped++;continue;
+    }
+    changed.add(n.id);
+    rows.push({title:n.title,page:t.page,tag:s.tag});
+  }
+  return {rows,skipped,apply:()=>nodes.map(n=>changed.has(n.id)?
+    {...n,structure:{...n.structure,detached:true}}:n)};
+}

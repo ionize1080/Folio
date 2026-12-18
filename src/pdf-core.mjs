@@ -274,6 +274,15 @@ export class PdfEngine {
         uri=actionUri(this,action);
       } }
       catch { /* Preserve a malformed action without enabling it. */ }
+      let structure;
+      // ISO 32000-2 12.3.3. /SE is a link from an outline item to an
+      // existing structure element. It is distinct from a /GoTo /SD view.
+      try {
+        const se=this.lookup(d.get(N("SE")));
+        const tag=se instanceof PDFDict && this.lookup(se.get(N("S")));
+        if(tag instanceof PDFName)structure={tag:tag.decodeText(),
+          linkedView:action instanceof PDFDict && action.has(N("SD"))};
+      } catch { /* Preserve unknown structure associations. */ }
       const c = this.lookup(d.get(N("C"))),
         color =
           c instanceof PDFArray && c.size() === 3
@@ -300,6 +309,7 @@ export class PdfEngine {
         italic: !!(flags & 1),
         color,
         sourceRef,
+        ...(structure?{structure}:{}),
         target: {
           kind: parsed && !normal ? "dest" : d.has(N("Dest")) || d.has(N("A")) ? "preserve" : "none",
           ...(parsed && !normal ? {exchangeFallback:true} : {}),
@@ -461,6 +471,7 @@ export class PdfEngine {
           [1, 3, 5].map((i) => parseInt(n.color.slice(i, i + 2), 16) / 255),
         ),
       );
+      if(n.structure?.detached===true)d.delete(N("SE"));
       if (n.target.kind === "external") {
         d.delete(N("Dest"));
         if (n.target.exchangeFallback) d.delete(N("N"));

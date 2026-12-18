@@ -4564,5 +4564,11 @@
   "请将副本保存到关联文件所在磁盘，或仅使用文件名": "Save the copy on the same drive as the linked files or use file names only",
   "关联文件路径无效或过长": "The linked file path is invalid or too long",
   "关联数量校验失败": "The number of saved links did not match the preview",
-  "书签或目标文件已变化，请重新匹配": "Bookmarks or target files changed. Match them again."
+  "书签或目标文件已变化，请重新匹配": "Bookmarks or target files changed. Match them again.",
+  "转为普通书签": "Convert to regular bookmarks",
+  "普通书签": "Regular bookmark",
+  "包括标题、段落等其他结构书签": "Include headings, paragraphs and other tags",
+  "解除书签与文档结构元素的关联，保留正文标签、层级和原跳转。默认只转文档级结构书签，可撤销。": "Detach bookmarks from structure elements while keeping the tags, hierarchy and original destinations. Only document tags are included by default. You can undo this change.",
+  "保留了 {0} 条依赖结构视图、后续动作或缺少页内目标的书签。": "Kept {0} bookmarks with structure destinations, chained actions or no local view.",
+  "没有可转换的结构书签": "No eligible structure bookmarks"
 }
