@@ -9,6 +9,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
   const {PDFDocument,PDFName,PDFHexString}=await import("../src/vendor/pdf-lib.js");
   const {PdfEngine}=await import("../src/pdf-core.mjs");
   const {readXChange}=await import("../src/bookmark-xchange.mjs");
+  const {readBookmarkXML}=await import("../src/bookmark-xml.mjs");
   const {readBookmarkCSV}=await import("../src/bookmark-csv.mjs");
   const {makeNode,importJSON}=await import("../src/model.mjs");
   const seed=Date.now();
@@ -31,6 +32,11 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
       for(const el of [d,...d.querySelectorAll(".bx-panel,.bx-format,.bx-project,.bx-controls,label,button,select")]){
         if(!el.clientWidth)continue;
         if(el.scrollWidth>el.clientWidth+3)out.push([el.id||el.className,el.scrollWidth,el.clientWidth]);
+      }
+      for (const action of ["import","export"]) {
+        const buttons=Array.from(d.querySelectorAll('.bx-format [id^="'+action+'-"]'),b=>b.getBoundingClientRect());
+        if(buttons.some(r=>Math.abs(r.left-buttons[0].left)>1||Math.abs(r.width-buttons[0].width)>1))
+          out.push(["misaligned",action,buttons.map(r=>[r.x,r.width])]);
       }
       const box=d.getBoundingClientRect();
       if(box.top<0 || box.bottom>innerHeight+.5 || box.left<0 || box.right>innerWidth+.5)out.push(box);
@@ -79,7 +85,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     await setOutput(null);
     await q("#export-xcbkm").click();
     await page.waitForFunction(()=>!document.querySelector("#export-xcbkm").disabled);
-    for(const ext of ["xcbkm","csv","json","txt","html"]){
+    for(const ext of ["xcbkm","csv","json","txt","html","xml"]){
       await setOutput(file(ext));
       await q("#export-"+ext).click();
       await after("export "+ext,()=>fs.existsSync(file(ext)));
@@ -93,6 +99,27 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
     assert.equal(readBookmarkCSV(fs.readFileSync(file("csv"),"utf8")).nodes[1].target.named,"review-3");
     assert.equal(importJSON(fs.readFileSync(file("json"),"utf8"),6).nodes.length,4);
     assert.equal((fs.readFileSync(file("html"),"utf8").match(/#page=/g)||[]).length,4);
+    const xml=readBookmarkXML(fs.readFileSync(file("xml"),"utf8")).nodes;
+    assert.deepEqual(xml.map(n=>n.target.page),[1,3,6,2]);
+    assert.deepEqual(xml[1].target.args,b.target.args);
+    assert.equal(xml[2].title,c.title);
+    await setOpen(file("xml"));
+    await q("#import-xml").click();
+    await after("XML preview",()=>q("#xchg-apply").isVisible());
+    await check("xml-preview");
+    await q("#xchg-apply").click();
+    await q("#modal").waitFor({state:"hidden"});
+    await frames();
+    assert.deepEqual((await current()).slice(4).map(n=>n.title),xml.map(n=>n.title));
+    await page.keyboard.press("Control+z");await frames();
+    assert.equal((await current()).length,4);
+    await open();
+    fs.writeFileSync(file("named.xml"),'<Bookmark><Title Action="GoTo" Named="review-3">Resolved</Title>'+
+      '<Title Action="GoTo" Named="unbound">Missing</Title></Bookmark>');
+    await setOpen(file("named.xml"));await q("#import-xml").click();
+    await after("XML references",()=>q("#xchg-apply").isVisible());
+    assert.equal(await q("#xchg-edit-0").innerText(),"3");
+    assert.equal(await q("#xchg-edit-1").innerText(),"—");
     await page.keyboard.press("Escape");
     const old=await PDFDocument.create();
     for(let i=0;i<5;i++)old.addPage([400,580]);

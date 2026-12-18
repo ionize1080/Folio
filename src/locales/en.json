@@ -4621,5 +4621,10 @@
   "表单字段的层级异常": "Invalid form field hierarchy.",
   "结构树的层级异常": "Invalid structure hierarchy.",
   "保留的页码必须按原页序排列且不能重复": "Select unique page numbers in the original order.",
-  "页码标签 {0}": "Page label {0}"
+  "页码标签 {0}": "Page label {0}",
+  "书签 XML 格式无效，请检查根节点、层级和字段": "Invalid bookmark XML. Check the root element, hierarchy and fields.",
+  "书签 XML 不允许文档类型或外部实体": "Document types and external entities are not allowed in bookmark XML.",
+  "书签层级过深，请分支导出 XML": "The outline is too deep. Export individual branches to XML.",
+  "交换 iText 书签，读取 AutoBookmark 标题和样式。缺少目标时可指定页码。": "Exchange iText bookmarks and read AutoBookmark titles and styles. Assign missing pages in preview.",
+  "支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": "Supports TXT, CSV, XML, Folio JSON and PDF-XChange. Subfolders match by relative path."
 }

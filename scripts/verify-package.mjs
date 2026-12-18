@@ -140,6 +140,8 @@ for (const f of [
   "src/edit-assets.mjs",
   "src/session-state.mjs",
   "src/vendor/purify.es.mjs",
+  "src/vendor/saxes.mjs",
+  "src/vendor/SAXES-LICENSE",
   "src/flow-page-model.mjs",
   "src/rule-memory.mjs",
   "src/bookmark-filter.mjs",

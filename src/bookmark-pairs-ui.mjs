@@ -12,7 +12,7 @@ const markup='<div class="bx-panel bx-pairs">'+
   '<option value="replace">替换全部书签</option></select></label>'+
   '<label>页码偏移<input id="pair-offset" type="number" step="1" value="0" required></label>'+
   checkbox("show","打开时显示书签栏")+'</div>'+
-  '<div class="pair-list" tabindex="0"><div id="pair-empty"><i data-icon="exchange"></i><b>为每份 PDF 导入同名书签文件</b><span>支持 TXT、CSV、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。</span></div>'+
+  '<div class="pair-list" tabindex="0"><div id="pair-empty"><i data-icon="exchange"></i><b>为每份 PDF 导入同名书签文件</b><span>支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。</span></div>'+
   '<table id="pair-table" hidden><thead><tr><th><input type="checkbox" id="pair-all" aria-label="全选可导入的文件"></th>'+
   '<th>PDF 与书签文件</th><th>导入数</th><th>检查结果</th><th>预览</th></tr></thead><tbody id="pair-list"></tbody></table>'+
   '<div id="pair-detail" hidden></div></div>'+

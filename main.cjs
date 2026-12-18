@@ -431,6 +431,7 @@ else app.whenReady().then(async () => {
         ? ["pdf", "folio"]
         : kind === "office" ? ["doc","docx","xls","xlsx","ppt","pptx","odt","ods","odp","rtf","txt","csv","md","html"]
         : kind === "outline-pdf" ? ["pdf"]
+        : kind === "xml" ? ["xml"]
         : kind === "xcbkm" ? ["xcbkm"]
         : kind === "csv" ? ["csv","tsv"]
         : kind === "json"
@@ -448,7 +449,7 @@ else app.whenReady().then(async () => {
       if (s.size > 768 * 1024 ** 2) throw Error("当前版本单文件上限为 768 MB");
       return {name:path.basename(file), bytes:await fs.readFile(file)};
     }
-    if (["xcbkm","csv"].includes(kind) && s.size > 64 * 1024 ** 2)
+    if (["xcbkm","csv","xml"].includes(kind) && s.size > 64 * 1024 ** 2)
       throw Error("书签文件过大，请分支导出");
     if (kind === "pdf") void recordRecentFile(file, s.size);
     if (/\.pdf$/i.test(file) && s.size > 768 * 1024 ** 2)

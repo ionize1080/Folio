@@ -9685,5 +9685,20 @@
   ],
   "页码标签 {0}": [
     "src/bookmark-pages-ui.mjs"
+  ],
+  "书签 XML 格式无效，请检查根节点、层级和字段": [
+    "src/bookmark-xml.mjs"
+  ],
+  "书签 XML 不允许文档类型或外部实体": [
+    "src/bookmark-xml.mjs"
+  ],
+  "书签层级过深，请分支导出 XML": [
+    "src/bookmark-xml.mjs"
+  ],
+  "交换 iText 书签，读取 AutoBookmark 标题和样式。缺少目标时可指定页码。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "支持 TXT、CSV、XML、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": [
+    "src/bookmark-pairs-ui.mjs"
   ]
 }

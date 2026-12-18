@@ -8,6 +8,7 @@ import { pairDialog } from "./bookmark-pairs-ui.mjs";
 const formats = [
   ["outline-pdf", "PDF", "直接复制另一份 PDF 的书签，可选择分支并匹配页码标签。", "file"],
   ["xcbkm", "PDF-XChange", "交换层级、样式和落点。命名目标导出为直接跳转。", "exchange"],
+  ["xml", "XML", "交换 iText 书签，读取 AutoBookmark 标题和样式。缺少目标时可指定页码。", "branch"],
   ["csv", "CSV", "在电子表格中批量编辑层级、标题、页码、颜色和坐标。", "table"],
   ["json", "Folio JSON", "保留层级、样式、命名目标和视图参数。", "export"],
   ["txt", "TXT", "用缩进表示层级，以制表符分隔标题和页码。", "contents"],
@@ -122,7 +123,7 @@ export function exchangeDialog(ctx) {
         ? "来源 PDF 没有书签" : "文件中没有可导入的书签");
       const named = result.nodes.filter(n=>n.target.named);
       let reserved = [];
-      if (named.length) {
+      if (named.length || result.references?.length) {
         try {
           reserved = await ctx.destinations();
           if (reserved) reserved = reserved.concat(S.nodes.filter(n=>n.target.named).map(n=>n.target));
@@ -133,6 +134,10 @@ export function exchangeDialog(ctx) {
       }
       if (cancel.signal.aborted) return;
       session.assert(token);
+      if(result.references?.length){
+        (await import("./bookmark-xml.mjs")).resolveXMLNames(result,reserved);
+        session.assert(token);
+      }
       preview(ctx,token,file.name,result,reserved);
     });
   }

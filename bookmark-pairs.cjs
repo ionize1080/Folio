@@ -51,7 +51,7 @@ class BookmarkPairs {
       return row;
     });
     for await (const sidecar of folderFiles(other,recursive===true,active)) {
-      const kind=/\.(txt|json|csv|xcbkm)$/i.exec(sidecar.name)?.[1]?.toLowerCase();
+      const kind=/\.(txt|json|csv|xcbkm|xml)$/i.exec(sidecar.name)?.[1]?.toLowerCase();
       if (!kind) continue;
       const candidates=byStem.get(stem(sidecar.relative));
       if (!candidates) continue;

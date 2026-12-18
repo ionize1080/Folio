@@ -18,6 +18,7 @@ async function read(kind, bytes) {
   if (bytes.byteLength > exchangeBudget) throw Error("书签文件过大，请分支导出");
   if (kind === "xcbkm") return (await import("./bookmark-xchange.mjs")).readXChange(bytes);
   const text = decode(bytes);
+  if (kind === "xml") return (await import("./bookmark-xml.mjs")).readBookmarkXML(text);
   if (kind === "csv") return readBookmarkCSV(text);
   if (kind === "json") return importJSON(text);
   if (kind === "txt") return parseTOC(text, Infinity, 0, true);
@@ -28,6 +29,7 @@ async function write({kind,nodes,source,labels}) {
   if (kind === "xcbkm") return (await import("./bookmark-xchange.mjs")).writeXChange(nodes);
   let text;
   if (kind === "json") text = JSON.stringify({format:"folio-outline/1",source,nodes});
+  else if (kind === "xml") text = (await import("./bookmark-xml.mjs")).writeBookmarkXML(nodes);
   else if (kind === "csv") text = writeBookmarkCSV(nodes);
   else if (kind === "html") text = bookmarkHTML(nodes,source,labels);
   else if (kind === "txt") {
