@@ -9283,5 +9283,68 @@
   ],
   "有 {0} 页改为并排标题": [
     "src/bookmark-chapters.mjs"
+  ],
+  "文件链接转网址": [
+    "src/bookmark-panel.mjs"
+  ],
+  "把跨文件跳转和打开文件动作改为网页链接。预览不会访问文件或网站。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签和页面链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅书签": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅页面链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "文件路径": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留子目录": [
+    "src/bookmark-panel.mjs"
+  ],
+  "只取文件名": [
+    "src/bookmark-panel.mjs"
+  ],
+  "目标根网址": [
+    "src/bookmark-panel.mjs"
+  ],
+  "原文件夹（相对路径可留空）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "仅处理 PDF 文件": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保留目标页或命名目标": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 项未匹配路径或类型。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 项含动作链或不支持的文件目标。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "{0} 项保留目标，省略不确定的视图坐标。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "另存副本会使副本中的签名失效。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签 {0} 条 · 页面链接 {1} 条": [
+    "src/bookmark-panel.mjs"
+  ],
+  "没有匹配的文件链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "请输入不含账号、查询或片段的 HTTP 或 HTTPS 根网址": [
+    "src/bookmark-panel.mjs"
+  ],
+  "原文件夹应为目录路径，不能是网址": [
+    "src/bookmark-panel.mjs"
+  ],
+  "处理范围无效": [
+    "src/bookmark-panel.mjs"
   ]
 }

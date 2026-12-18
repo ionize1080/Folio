@@ -409,6 +409,9 @@ def process(args):
                 if operation=="collect":
                     return collect(pdf,doc,opts)
                 return link_titles(pdf,doc,list(_entries(opts,len(pdf.pages))),opts,password,output)
+        if operation=="web-links":
+            from bookmark_actions import convert_files
+            return convert_files(pdf,opts,password,output)
         if operation=="chapters":
             from bookmark_chapters import chapters
             return chapters(pdf,list(_entries(opts,len(pdf.pages))),opts,password,output,args["input"])

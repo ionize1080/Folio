@@ -27,6 +27,7 @@ const tools = [
   ["toc","创建目录页","contents","生成带跳转链接的目录页，原书签和批注随正文移动。"],
   ["chapters","封面与页边标题","text-lines","同页标题合并为一张封面。点击标题跳到原位置，正文页码和书签保持不变。"],
   ["binding","跨文件导航","folder","在每份 PDF 副本中加入共同书签，点击文件标题即可跳转。按下方顺序保存到新文件夹，原文件不变。"],
+  ["web-links","文件链接转网址","globe","把跨文件跳转和打开文件动作改为网页链接。预览不会访问文件或网站。"],
   ["links","标题转链接","link","将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。"],
   ["sort","按书签排页","pages","每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。"],
   ["print","打印书签与章节","print","在打印预览中检查页码和纸张，或另存为 PDF。"],
@@ -95,6 +96,12 @@ function fields(tool,total,hasSelection) {
   if(tool==="binding")return input("bindingTitle","导航组及文件夹名称","text",'maxlength="128" required')+
     select("navPosition","插入位置",[["first","书签树开头"],["last","书签树末尾"]])+
     bundleFields({check,binding:true});
+  if(tool==="web-links")return select("scope","处理范围",[
+    ["both","书签和页面链接"],["bookmarks","仅书签"],["links","仅页面链接"]])+
+    select("pathMode","文件路径",[["relative","保留子目录"],["flat","只取文件名"]])+
+    input("webRoot","目标根网址","text",'required maxlength="4096" placeholder="https://example.org/docs/" spellcheck="false" dir="ltr"')+
+    input("fileRoot","原文件夹（相对路径可留空）","text",'maxlength="4096" placeholder="D:/PDF/" spellcheck="false" dir="ltr"')+
+    check("pdfOnly","仅处理 PDF 文件")+check("keepTarget","保留目标页或命名目标");
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
   if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"');
@@ -174,6 +181,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const pages=()=>pageRange(value("pages"),total,value("parity"));
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
+    if(tool==="web-links")show("fileRoot",value("pathMode")!=="flat");
     if(chapters)q(".hint").textContent=chapters.visibility(show);
     contents?.visibility();
     if(contents){
@@ -463,7 +471,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       out.scrollIntoView({block:"start",behavior:"instant"});
     livePreview=true;
   }
-  const needsPreview=()=>["collect","auto","toc","links","binding","bates","chapters"].includes(tool);
+  const needsPreview=()=>["collect","auto","toc","links","binding","bates","chapters","web-links"].includes(tool);
   function invalidate() {
     rev++;
     headingCache.clear?.();
@@ -506,6 +514,26 @@ export function bookmarkPanel(ctx,initial="collect") {
       preview.disabled=true;
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
+      if(tool==="web-links"){
+        const options={operation:tool,scope:value("scope"),webRoot:value("webRoot"),
+          fileRoot:value("fileRoot"),flatten:value("pathMode")==="flat",
+          pdfOnly:yes("pdfOnly"),keepTarget:yes("keepTarget")};
+        const r=await native({...options,preview:true});
+        if(!current(id))return;
+        rows(r.items,item=>[item.title?item.title+" · "+item.path:item.path,item.url,
+          item.page?t("第 {0} 页",[item.page]):t("书签")]);
+        const warnings=[];
+        if(r.unmatched)warnings.push(t("{0} 项未匹配路径或类型。",[r.unmatched]));
+        if(r.unsupported)warnings.push(t("{0} 项含动作链或不支持的文件目标。",[r.unsupported]));
+        if(r.partial)warnings.push(t("{0} 项保留目标，省略不确定的视图坐标。",[r.partial]));
+        if(r.signed)warnings.push(t("另存副本会使副本中的签名失效。"));
+        if(r.count>r.items.length)warnings.push(t("预览前 120 项，应用时处理全部结果"));
+        note(warnings.join(" "));
+        ready(r.count,()=>saveCopy(options,"web-links"));
+        status(r.count?t("书签 {0} 条 · 页面链接 {1} 条",[r.bookmarks,r.links]):t("没有匹配的文件链接"));
+        if(r.count && window.innerWidth<1000)out.scrollIntoView({block:"nearest"});
+        return;
+      }
       if(tool==="bates")return await reviewBates({S,surface:ctx.surface,nodes:startNodes,selected:scope(),
         value,yes,out,active:()=>current(id),ready,status,note,apply,commit,toast,inventory});
       if(tool==="auto")return await reviewHeadings({
@@ -686,6 +714,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key))||tools[0];
     tool=entry[0];
     contents=chapters=null;livePreview=false;zoomed=false;previewIndex=1;
+    dialog.classList.toggle("bp-web-links",tool==="web-links");
     dialog.classList.toggle("bp-toc",tool==="toc"||tool==="chapters");
     dialog.classList.toggle("bp-chapters",tool==="chapters");
     dialog.classList.toggle("bp-binding",tool==="binding");
@@ -699,11 +728,11 @@ export function bookmarkPanel(ctx,initial="collect") {
     fieldsBox.innerHTML=fields(tool,total,chosen.size>0);
     const defaults=history.get(tool)||(tool==="reading"?settings:{
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
-      fileHeadings:true,masterOutline:true,newWindow:true,
+      pdfOnly:true,keepTarget:true,fileHeadings:true,masterOutline:true,newWindow:true,
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
       sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,compact:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
-      scope:chosen.size&&["targets","number","print","bates","chapters"].includes(tool)?"selected":"all",
+      scope:tool==="web-links"?"both":chosen.size&&["targets","number","print","bates","chapters"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
       const v=defaults[el.dataset.field];
@@ -731,7 +760,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();
-    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort","chapters"].includes(tool)?"另存副本…":["collect","auto"].includes(tool)?"生成书签":"应用";
+    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort","chapters","web-links"].includes(tool)?"另存副本…":["collect","auto"].includes(tool)?"生成书签":"应用";
     if(tool==="binding")apply.textContent=t("选择保存位置…");
     invalidate();
     if(tool==="proof"){
@@ -798,4 +827,5 @@ export function bookmarkPanel(ctx,initial="collect") {
   q("[data-close]").onclick=close;
   dialog.oncancel=e=>{e.preventDefault();if(writing)q("[data-stop-binding]")?.click();else close();};
   document.body.append(dialog);choose(initial);dialog.showModal();
+  q('nav [aria-pressed="true"]')?.scrollIntoView({block:"nearest",inline:"nearest"});
 }

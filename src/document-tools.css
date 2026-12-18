@@ -788,3 +788,7 @@
 @media (max-width:999px) {
   .bp-toc .bp-preview .bp-sheet {height:clamp(205px,calc(100dvh - 236px),640px);}
 }
+.bp-web-links .bp-fields label:has([data-field="webRoot"],[data-field="fileRoot"]) {grid-column:1/-1;}
+.bp-web-links .bp-rows li small {white-space:normal;overflow-wrap:anywhere;direction:ltr;text-align:left;user-select:text;}
+.bp-web-links .bp-rows li>div {user-select:text;}
+.bp-web-links .bp-rows li>span {align-self:start;padding-top:2px;}
