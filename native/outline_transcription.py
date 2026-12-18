@@ -109,22 +109,39 @@ def _replay(stream, mapped, desc, indices, cache):
     if ops[start][1] != b'Tm':
         return None
 
-    # An isolated inline image can interrupt a paragraph without changing
-    # its graphics state. Never cross a path, layer, clip or new gs.
-    boundary = None
+    # Cross only an isolated raster paint whose clip and transform
+    # are enclosed in balanced q/Q. A Do invoking a Form or a clipping
+    # operation that reaches the next text object is not interchangeable.
+    boundary = resume = reset_word = None
     if first['begin'] != last['begin']:
         boundary = first['end']
-        if (not boundary or last['begin'] - boundary != 5
+        if (not boundary or last['begin'] - boundary not in (5, 10)
                 or boundary - first['begin'] > 8192
                 or first.get('clipBounds') != last.get('clipBounds')):
             return None
-        gap = ops[boundary+1:last['begin']]
-        if ([op for _, op in gap] != [b'q', b'cm', b'INLINE IMAGE', b'Q']
-                or ops[first['begin']+1][1] != b'gs'
-                or ops[first['begin']+1] != ops[last['begin']+1]
-                or any(op not in (b'Tm', b'Td', b'TD', b'Tf', b'Tj', b'TJ')
-                       and not (op == b'Tr' and args == [0])
-                       for args, op in ops[first['begin']+2:start])):
+        gap = [op for _, op in ops[boundary+1:last['begin']]]
+        reopen = last['begin']
+        prefix = first['begin'] + 1
+        if gap == [b'q', b'cm', b'INLINE IMAGE', b'Q']:
+            if ops[prefix][1] != b'gs' or ops[prefix] != ops[reopen+1]:
+                return None
+            prefix += 1
+            resume = reopen + 1
+        elif (gap == [b'q', b're', b'W', b'n', b'q', b'cm', b'Do', b'Q', b'Q']
+              and mapped[before_gap+1].get('type') == 'image'
+              and mapped[before_gap+1].get('at') == boundary + 7
+              and desc[before_gap+1].get('type') == 'image'):
+            resume = reopen
+            # Leave the original Tw in place. The selected one-byte shows
+            # cannot observe its value unless a selected byte was 0x20.
+            if (ops[boundary-1] == ([0], b'Tw') and
+                    all(g.get('reviewCode') not in (None, 32)
+                        for i in indices for g in desc[i]['glyphs'])):
+                reset_word = boundary - 1
+        else:
+            return None
+        if any(op not in (b'Tm', b'Td', b'TD', b'Tf', b'Tj', b'TJ')
+               and not (op == b'Tr' and args == [0]) for args, op in ops[prefix:start]):
             return None
         # A clipping text mode takes effect at ET, not when its glyphs draw.
         if any(desc[j].get('renderMode', 7) >= 4
@@ -139,7 +156,7 @@ def _replay(stream, mapped, desc, indices, cache):
     positioned = reset = False
     for j in range(start, last['at'] + 1):
         args, op = ops[j]
-        if boundary is not None and boundary <= j <= last['begin'] + 1:
+        if boundary is not None and boundary <= j <= resume:
             positioned = reset = False
             pending = []
         elif op in (b'Tm', b'Td', b'TD'):
@@ -160,7 +177,7 @@ def _replay(stream, mapped, desc, indices, cache):
             elif recipe and not reset:
                 return None
             reset = False
-        elif op == b'Tf' or (op == b'Tr' and args == [0]):
+        elif op == b'Tf' or (op == b'Tr' and args == [0]) or j == reset_word:
             continue
         else:
             return None

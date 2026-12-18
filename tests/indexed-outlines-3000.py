@@ -322,7 +322,9 @@ def verify_interleaved(path):
             mupdf = doc[0].get_pixmap(matrix=fitz.Matrix(1.5, 1.5)).samples
         return samples, mupdf, text
 
-    for mode in ('left', 'right', 'state', 'overlap', 'dependent'):
+    for mode in ('left', 'right', 'state', 'overlap', 'dependent', 'image',
+                 'image-under', 'image-overlap', 'image-color', 'image-spacing', 'image-marked'):
+        has_image=mode.startswith('image')
         buffer = io.BytesIO()
         x = 230 if mode == 'right' else 64
         side = 64 if mode == 'right' else 230
@@ -333,8 +335,28 @@ def verify_interleaved(path):
         color = '0 g ' if mode == 'state' else ''
         follow = '' if mode == 'dependent' else '1 0 0 1 64 170 Tm '
         with p.open(path) as doc:
+            gap=''
+            if has_image:
+                # A caption can interrupt one paragraph after a separately
+                # clipped Image XObject. The path must stay local to the image.
+                image=doc.make_stream(bytes((17,57,122)))
+                image.Type=p.Name.XObject
+                image.Subtype=p.Name.Image
+                image.Width=image.Height=1
+                image.ColorSpace=p.Name.DeviceRGB
+                image.BitsPerComponent=8
+                doc.pages[0].Resources.XObject=p.Dictionary(Photo=image)
+                left=64 if mode in ('image-under','image-overlap') else 232
+                bottom, height=(300,93) if mode=='image-overlap' else (365,28)
+                reset='2 Tw' if mode=='image-spacing' else '0 Tw'
+                paint='0.7 g ' if mode=='image-color' else ''
+                layer='/Artifact BMC ' if mode=='image-marked' else ''
+                close='EMC ' if layer else ''
+                gap=(f'{reset} ET {layer}q {left} {bottom} 40 {height} re W n q '
+                     f'40 0 0 {height} {left} {bottom} cm /Photo Do Q Q {close}{paint}BT ')
+                y=245
             doc.pages[0].Contents = doc.make_stream((
-                f'BT /F1 32 Tf 1 0 0 1 {x} 365 Tm <828384> Tj '
+                f'BT /F1 32 Tf 1 0 0 1 {x} 365 Tm <828384> Tj {gap}'
                 f'/F1 {size} Tf 1 0 0 1 {side} {y} Tm <8783> Tj '
                 f'{color}/F1 32 Tf 1 0 0 1 {x} 355 Tm 0 -40 TD <858687> Tj '
                 f'/F1 18 Tf {follow}<8283> Tj T* <8485> Tj ET').encode('ascii'))
@@ -343,8 +365,8 @@ def verify_interleaved(path):
         encoded = base64.b64encode(raw).decode()
         result = worker.run({'command':'inspect','bytes':encoded,'page':1})
         objects = result['objects']
-        assert len(objects)==5
-        indices = [0,2]
+        assert len(objects)==5+int(has_image), mode
+        indices = [0,2+int(has_image)]
         key = objects[0]['glyphs'][0]['reviewKey']
         labels = [[i,ch] for i,ch in enumerate(TEXT, BASE)]
         font = worker.run({'command':'font-label-outlines','faces':[{'key':key,'pairs':labels}]})['keys'][0]
@@ -373,11 +395,11 @@ def verify_interleaved(path):
         stream, mapped = map_objects(PdfReader(io.BytesIO(after)).pages[0])
         series = [a[1] for a,op in stream.operations
                   if op==b'BDC' and isinstance(a[1],dict) and '/FolioSeries' in a[1]]
-        if mode in ('left','right'):
+        if mode in ('left','right','image','image-under'):
             assert not series and right[2].count(TEXT)==1, mode
         else:
             assert len(series)==2, mode
-            assert 'flowGroup' not in mapped[1]
+            assert 'flowGroup' not in mapped[1+int(has_image)]
     print('PASS interleaved and overlapping text, leading, selection scope, exact dual-engine pixels')
 
 
