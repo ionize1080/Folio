@@ -16,6 +16,73 @@ function splitRows(glyphs){
 
 const printedGlyphs=row=>row.filter(g=>!g.synthetic&&!(!g.reviewKey&&/^\s$/u.test(g.text)));
 
+// OCR can alternate between '(' and '（' for exactly the same printed
+// glyph. Only reconcile observed punctuation variants of the same code
+// in the same source face. Never normalize a user's edits or the rest of
+// the string (in particular identifiers, digits and mathematical symbols).
+export function reviewPunctuation(model, text) {
+  if (!hasSourceShapes(model) || !/[（）［］，：；！？]/u.test(text) ||
+      transcriptionPlan(model, text).reason !== "conflict") return null;
+  const lines = splitRows(model.originalLayout.glyphs);
+  const labels = text.split("\n");
+  if (lines.length !== labels.length) return null;
+  const slots = new Map();
+  let offset = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const printed = printedGlyphs(lines[i]);
+    let at = 0;
+    for (const ch of labels[i]) {
+      if (!/\s/u.test(ch)) {
+        const g = printed[at++];
+        if (g?.reviewKey && Number.isInteger(g.reviewCode)) {
+          const id = g.reviewKey + "/" + g.reviewCode;
+          if (!slots.has(id)) slots.set(id, []);
+          slots.get(id).push({ch, offset});
+        }
+      }
+      offset += ch.length;
+    }
+    if (at !== printed.length) return null;
+    offset++;
+  }
+  const replacements = [];
+  const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(text);
+  // A consistently recognised closing parenthesis is stronger evidence
+  // than a split vote among opening ones. Keep an already consistent
+  // code untouched, including when its partner is in another font.
+  const brackets = new Map();
+  for (const variants of ["(（)）", "[［]］"]) {
+    const [left,,right] = variants;
+    const [lo,lw,ro,rw] = [...variants].map(ch => text.split(ch).length - 1);
+    if (lo+lw !== ro+rw || !lo && !lw) continue;
+    const wide = !lo || !lw ? !!lw : !ro || !rw ? !!rw :
+      lw+rw === lo+ro ? cjk : lw+rw > lo+ro;
+    brackets.set(left,wide);
+    brackets.set(right,wide);
+  }
+  for (const uses of slots.values()) {
+    const variants = new Set(uses.map(v => v.ch));
+    if (variants.size < 2) continue;
+    const narrow = [...variants].find(c => "()[],:;!?".includes(c));
+    if (!narrow || variants.size !== 2) return null;
+    const wide = String.fromCharCode(narrow.charCodeAt(0) + 0xfee0);
+    if (!variants.has(wide)) return null;
+    const n = uses.filter(v => v.ch === wide).length;
+    const preferWide = brackets.get(narrow) ?? (2*n === uses.length ? cjk : 2*n > uses.length);
+    const preferred = preferWide ? wide : narrow;
+    for (const item of uses) {
+      if (item.ch !== preferred) replacements.push({offset:item.offset, ch:preferred});
+    }
+  }
+  if (!replacements.length) return null;
+  // Offsets are UTF-16 positions. The permitted replacements are all BMP.
+  const units = text.split("");
+  for (const {offset, ch} of replacements) units[offset] = ch;
+  const corrected = units.join("");
+  if (!transcriptionPlan(model, corrected).faces) return null;
+  return {text:corrected, count:replacements.length};
+}
+
 // Never align by string length alone across rows. Require an unambiguous
 // one-to-one mapping in each face, including repeated occurrences. One bad
 // line must not shift every glyph on the page by a character.

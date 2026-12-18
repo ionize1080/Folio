@@ -426,6 +426,56 @@
 #modal-body .transcription-choice label[hidden] {display:none;}
 #modal-body .transcription-choice input[type=checkbox] {margin:0;min-height:0;width:16px;height:16px;accent-color:var(--accent);}
 .transcription-choice p {font-size:12px;color:var(--muted);line-height:1.65;margin:0;}
+/* Keep both samples aligned and the review actions visible above the footer. */
+#modal-body .paragraph-ocr > label textarea {
+  margin: 0;
+  border-radius: var(--r-sm);
+  font-size: 14px;
+  line-height: 1.65;
+  font-weight: 400;
+  color: var(--text);
+}
+@media (min-width: 780px) {
+  #modal:has(#modal-body > .paragraph-ocr.compare-rows) {
+    width: min(1120px, 94vw);
+    max-width: 94vw;
+  }
+  .paragraph-ocr.compare-rows {
+    --proof-height: clamp(120px, calc(61vh - 222px), 296px);
+    grid-template-columns: repeat(2, minmax(0,1fr));
+    gap: 10px 18px;
+  }
+  #modal-body .paragraph-ocr.compare-rows > :is(figure,label) {
+    display: grid;
+    grid-template-rows: 30px var(--proof-height);
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+    margin: 0;
+  }
+  #modal-body .compare-rows > label textarea,
+  .compare-rows .paragraph-original {
+    box-sizing: border-box;
+    height: var(--proof-height);
+    max-height: none;
+    resize: none;
+  }
+  .compare-rows figcaption { font-weight: 550; }
+  .compare-rows .paragraph-original:not(.expanded) img {
+    height: 100%;
+    max-height: none;
+  }
+  .compare-rows > :is(.hint,.transcription-choice) { grid-column: 1 / -1; }
+  .compare-rows .transcription-choice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px 8px;
+  }
+  #modal-body .compare-rows .transcription-choice label { margin: 0 auto 0 0; }
+  .compare-rows .transcription-choice button { margin: 0; }
+  .compare-rows .transcription-choice p { flex: 1 0 100%; order: 1; }
+}
 .page-edit-bar #pe-font-source:not(:empty) {
   padding: 2px 7px;
   margin: 0;

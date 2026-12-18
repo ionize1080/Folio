@@ -124,14 +124,25 @@ def attach(obj, entry, operation, evidence):
                    for item in parts if isinstance(item, (str, bytes)))
     key, codes = evidence
     glyphs = obj.get('glyphs', [])
-    # PDFium can append a virtual space when the next object shares this
-    # baseline. It has neither a source byte nor a painted glyph. Keep the
-    # full byte and glyph checks even when such a separator is reported.
+    if not raw or len(glyphs) < len(raw) or not all(c in codes for c in raw):
+        return
+    # PDFium inserts spaces inside widely tracked TJ runs. Only remove
+    # generated, unpainted separators between slots, never a source byte.
+    # Keep the raw signature and every actual glyph's origin unchanged.
+    if len(glyphs) > len(raw) and op == b'TJ' and b' ' not in raw:
+        glyphs = [g for i, g in enumerate(glyphs) if not (
+            0 < i < len(glyphs)-1 and g.get('generatedSpace') and g['text'] == ' '
+            and g.get('w') == g.get('h') == 0
+            and glyphs[i-1]['text'] != ' ' and glyphs[i+1]['text'] != ' ')]
+    # GetText may additionally append one virtual space between objects.
+    extracted = ''.join(g['text'] for g in obj['glyphs'])
     expected = raw.decode('latin-1')
-    if (len(raw) != len(glyphs) or not raw or not all(c in codes for c in raw)
-            or obj['text'] not in (expected, expected + ' ')
+    if (len(raw) != len(glyphs) or obj['text'] not in (extracted, extracted + ' ')
             or any(g.get('text') != chr(c) for g,c in zip(glyphs, raw))):
         return
+    if glyphs is not obj['glyphs']:
+        obj['text'] = expected + obj['text'][len(extracted):]
+        obj['glyphs'] = glyphs
     for g, code in zip(glyphs, raw):
         g['reviewKey'] = key
         g['reviewCode'] = code

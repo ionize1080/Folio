@@ -4306,5 +4306,8 @@
   "编辑框线宽": "Edit frame width",
   "仅调整屏幕上的边框，缩放文档时线宽不变。": "The border stays the same width on screen at every document zoom level.",
   "细线 1 px": "Thin 1 px",
-  "加粗 2 px": "Bold 2 px"
+  "加粗 2 px": "Bold 2 px",
+  "还原识别标点": "Restore OCR punctuation",
+  "统一标点宽度": "Match punctuation widths",
+  "已按原字形统一 {0} 处标点的全半角。": "Matched punctuation width to repeated glyphs in {0} places."
 }

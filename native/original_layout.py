@@ -64,6 +64,8 @@ def inspect(r,page,tp,objects,height):
             continue
         text='\ufffd' if 0xd800<=cp<=0xdfff else chr(cp)
         glyph={'text':text,'originX':x.value,'baseline':height-y.value,'x':l,'y':height-t,'w':max(0,rr-l),'h':max(0,t-b)}
+        if cp==32 and rr==l and t==b and r.FPDFText_IsGenerated(tp,i)==1:
+            glyph['generatedSpace']=True
         o.setdefault('glyphs',[]).append(glyph)
         pending=(i,o,cp,glyph) if 0xd800<=cp<=0xdbff else None
 

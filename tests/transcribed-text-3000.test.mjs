@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft} from "../src/transcribed-text.mjs";
+import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft,reviewPunctuation} from "../src/transcribed-text.mjs";
 
 import {paragraphSelection,paragraphRegion,reviewRange} from "../src/paragraph-ocr.mjs";
 
@@ -127,6 +127,28 @@ test("OCR review checks one-to-one assignments across lines and separately per f
   assert.deepEqual(transcriptionPlan(model,"明年\n明").faces,[{key,pairs:[[1,"明"],[2,"年"]]}]);
   const other=raw([slot(1,0),slot(1,1,{reviewKey:"a".repeat(32)})]);
   assert.equal(transcriptionPlan(other,"明年").faces.length,2);
+});
+
+test("OCR punctuation suggestions keep the strict face mapping and UTF-16 offsets",()=>{
+  const model=raw([slot(1,0),slot(2,1),slot(3,2),{text:"\n",synthetic:true},slot(1,4),slot(2,5),slot(3,6)]);
+  const original="𠀀（，\n𠀀(,";
+  const proposed=reviewPunctuation(model, original);
+  assert.deepEqual(proposed,{text:"𠀀（，\n𠀀（，",count:2});
+  assert.equal(transcriptionPlan(model,original).reason,"conflict");
+  assert.equal(transcriptionPlan(model,proposed.text).count,6);
+  assert.equal(reviewPunctuation(model,proposed.text),null);
+  assert.equal(reviewPunctuation(model,"A（，\nＢ(,"),null);
+  assert.equal(reviewPunctuation(model,"１（，\n1(,"),null);
+  assert.equal(reviewPunctuation(model,"A（，\nA("),null);
+  assert.deepEqual(reviewPunctuation(model,"A（，\nA(,"),{text:"A(,\nA(,",count:2});
+  const twoFaces=raw([slot(1,0),slot(1,1,{reviewKey:"a".repeat(32)})]);
+  assert.equal(reviewPunctuation(twoFaces,"（("),null);
+  const repeated=raw([slot(2,0),slot(2,1),slot(2,2)]);
+  assert.deepEqual(reviewPunctuation(repeated,"：:："),{text:"：：：",count:1});
+  const paired=raw(Array.from([1,2,3,1,4,3,1,5,3],(code,i)=>slot(code,i)));
+  assert.deepEqual(reviewPunctuation(paired,"（甲)（乙)(丙)"),{text:"(甲)(乙)(丙)",count:2});
+  assert.deepEqual(reviewPunctuation(paired,"[甲］[乙］［丙］"),{text:"［甲］［乙］［丙］",count:2});
+  assert.equal(reviewPunctuation(raw([slot(2,0),slot(2,1),slot(3,2)]),"：::"),null);
 });
 
 test("verified characters use UTF-16 selection offsets, including repeated whitespace and soft breaks",async()=>{

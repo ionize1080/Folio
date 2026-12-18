@@ -56,11 +56,88 @@ def create(path, content=TEXT):
     source.close()
 
 
+def label_run(encoded, obj, slots, text):
+    import base64
+    import worker
+    codes = [g['reviewCode'] for g in slots]
+    key = slots[0]['reviewKey']
+    label = worker.run({'command':'font-label-outlines','faces':[
+        {'key':key,'pairs':[[code,ch] for code,ch in zip(codes,text)]}]})['keys'][0]
+    style = {'fontKey':label}
+    glyphs = [dict(g,style=style,start=i,end=i+1,text=text[i]) for i,g in enumerate(slots)]
+    layout = dict(text=text,glyphs=glyphs,softBreaks=[])
+    model = dict(text=text,softBreaks=[],reviewedShapes=True,originalLayout=layout,
+                 runs=[dict(start=0,end=len(text),**style)])
+    edit = dict(type='flow',page=1,sources=[dict(index=0,signature=obj['signature'])],model=model)
+    saved = worker.run({'command':'apply','edits':[edit],'bytes':encoded})['bytes']
+    after = base64.b64decode(saved)
+    assert b'/FolioRead' in after and b'/FolioEdit' not in after
+    again = worker.run({'command':'inspect','bytes':saved,'page':1})['objects']
+    assert again[0]['flowText']==text
+    return after, again
+
+
+def read(blob):
+    import pypdfium2 as pdf
+    with pdf.PdfDocument(blob) as doc:
+        page=doc[0]
+        image=page.render(scale=3)
+        tp=page.get_textpage()
+        data, extracted=bytes(image.buffer),tp.get_text_bounded()
+        tp.close()
+        image.close()
+        page.close()
+    with fitz.open(stream=blob,filetype='pdf') as doc:
+        return data,doc[0].get_pixmap(matrix=fitz.Matrix(2,2)).samples,extracted,doc[0].get_text()
+
+
+def verify_tracking(path):
+    """PDFium's extra spaces inside one TJ must not consume any glyph slots."""
+    from copy import deepcopy
+    import base64
+    import indexed_outlines
+    import worker
+    with p.open(path) as doc:
+        page = doc.pages[0]
+        page.Contents = doc.make_stream(
+            b'BT /F1 24 Tf 64 365 Td [<82> -200 <83> -300 <84> -400 <85> -500 <86> -600 <87>] TJ ET')
+        buf = io.BytesIO()
+        doc.save(buf)
+    raw = buf.getvalue()
+    encoded = base64.b64encode(raw).decode()
+    obj, = worker.run({'command':'inspect','bytes':encoded,'page':1})['objects']
+    slots = obj['glyphs']
+    assert [g['reviewCode'] for g in slots] == list(range(BASE, BASE+len(TEXT)))
+    assert [round(g['originX'],1) for g in slots] == [64,92.8,124,157.6,193.6,232]
+    after, again = label_run(encoded, obj, slots, TEXT)
+    before, result = read(raw), read(after)
+    assert result[:2] == before[:2]
+    assert all(TEXT == ''.join(s.split()) for s in result[2:])
+
+    # Missing evidence, visible glyphs, inconsistent text and actual
+    # spaces in the content stream must all stay untouched.
+    space = dict(text=' ', w=0, h=0, generatedSpace=True)
+    evidence = ('face', {32, BASE, BASE+1})
+    for extra, text, data in [
+            ([dict(space,generatedSpace=False)], '\x82 \x83', b'\x82\x83'),
+            ([dict(space,w=1)], '\x82 \x83', b'\x82\x83'),
+            ([dict(space,h=1)], '\x82 \x83', b'\x82\x83'),
+            ([space], '\x82\x83', b'\x82\x83'),
+            ([space], '\x82 \x83', b'\x83\x82'),
+            ([space,space], '\x82  \x83', b'\x82\x83'),
+            ([space,space], '\x82  \x83', b'\x82 \x83')]:
+        obj = dict(text=text,flowEditable=True,
+                   glyphs=[{'text':'\x82'}, *extra, {'text':'\x83'}])
+        before = deepcopy(obj)
+        indexed_outlines.attach(obj, {}, ([[data]], b'TJ'), evidence)
+        assert obj == before
+    print('PASS tracked TJ spaces, exact glyph origins and unchanged dual-engine pixels')
+
+
 def verify_page_number(path):
     """A backwards TJ for 104 must stay 104 and retain the following origin."""
     import base64
     import worker
-    import pypdfium2 as pdf
     import outline_transcription as ot
     from content import map_objects
     from pypdf import PdfReader
@@ -78,7 +155,6 @@ def verify_page_number(path):
     slots = obj['glyphs'][::-1]
     codes = [g['reviewCode'] for g in slots]
     assert codes == [0x83, 0x82, 0x86]
-    key = slots[0]['reviewKey']
     text = '104'
     pg = PdfReader(io.BytesIO(raw)).pages[0]
     stream, mapped = map_objects(pg)
@@ -90,19 +166,7 @@ def verify_page_number(path):
     assert ot._number_in_reading_order(operation,face,dict(obj,verticalMetrics=True),text) is None
     assert ot._number_in_reading_order(([],b'TJ'),face,obj,text) is None
     assert ot._number_in_reading_order(operation,dict(face,**{'/Widths':[999.5]*6}),obj,text) is None
-    label = worker.run({'command':'font-label-outlines','faces':[
-        {'key':key,'pairs':[[code,ch] for code,ch in zip(codes,text)]}]})['keys'][0]
-    style = {'fontKey':label}
-    glyphs = [dict(g,style=style,start=i,end=i+1,text=text[i]) for i,g in enumerate(slots)]
-    layout = dict(text=text,glyphs=glyphs,softBreaks=[])
-    model = dict(text=text,softBreaks=[],reviewedShapes=True,originalLayout=layout,
-                 runs=[dict(start=0,end=3,**style)])
-    edit = dict(type='flow',page=1,sources=[dict(index=0,signature=obj['signature'])],model=model)
-    saved = worker.run({'command':'apply','edits':[edit],'bytes':encoded})['bytes']
-    after = base64.b64decode(saved)
-    assert b'/FolioRead' in after and b'/FolioEdit' not in after
-    again = worker.run({'command':'inspect','bytes':saved,'page':1})['objects']
-    assert again[0]['flowText']==text
+    after, again = label_run(encoded, obj, slots, text)
     # The sum of displacements in the output file must be exact. PDFium
     # accumulates individual steps as floats, up to one ULP here at x=283.
     from decimal import Decimal
@@ -114,17 +178,6 @@ def verify_page_number(path):
         return sum(Decimal(str(n)) for n in numbers)
     assert advance(raw)==advance(after)
     assert max(abs(a-b) for a,b in zip(again[1]['bounds'],objects[1]['bounds']))<.00004
-    def read(blob):
-        with pdf.PdfDocument(blob) as doc:
-            page=doc[0]
-            image=page.render(scale=3)
-            tp=page.get_textpage()
-            data, extracted=bytes(image.buffer),tp.get_text_bounded()
-            tp.close()
-            image.close()
-            page.close()
-        with fitz.open(stream=blob,filetype='pdf') as doc:
-            return data,doc[0].get_pixmap(matrix=fitz.Matrix(2,2)).samples,extracted,doc[0].get_text()
     before, result = read(raw),read(after)
     assert result[:2]==before[:2]
     assert all('104' in s and '401' not in s for s in result[2:])
@@ -324,6 +377,7 @@ if __name__=='__main__':
             output=Path(folder)/'unlabelled.pdf'
             create(output)
             verify(output)
+            verify_tracking(output)
             verify_selection(output.read_bytes())
             verify_interleaved(output)
             verify_series()

@@ -8694,5 +8694,14 @@
   ],
   "加粗 2 px": [
     "src/appearance.mjs"
+  ],
+  "还原识别标点": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "统一标点宽度": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "已按原字形统一 {0} 处标点的全半角。": [
+    "src/paragraph-ocr.mjs"
   ]
 }

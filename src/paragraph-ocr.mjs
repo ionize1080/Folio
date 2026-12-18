@@ -1,4 +1,4 @@
-import { transcriptionPlan, transcribedDraft } from "./transcribed-text.mjs";
+import { transcriptionPlan, transcribedDraft, reviewPunctuation } from "./transcribed-text.mjs";
 import {turn} from "./page-coordinates.mjs";
 import {t} from "./i18n.mjs";
 
@@ -182,6 +182,7 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
   const lines=result.blocks.filter(b=>b.text?.trim());
   const uncertain=lines.filter(b=>b.needsReview || b.confidence<.85).length;
   const value=paragraphText(lines);
+  const punctuation=review && reviewPunctuation(review.model,value);
   modal("核对段落文字",
     '<div class="paragraph-ocr"><figure><figcaption><span>原页选区</span>'+
     '<button type="button" id="paragraph-zoom" aria-pressed="false">放大原图</button></figcaption>'+
@@ -189,7 +190,7 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
     '<label>识别文字<textarea id="paragraph-text" rows="5" maxlength="32768" dir="auto"></textarea></label>'+
     '<p class="hint" role="status"></p>'+
     (review?'<div class="transcription-choice"><label hidden><input type="checkbox" id="paragraph-shapes">沿用核对后的原字形</label><p aria-live="polite"></p>'+
-      '<button type="button" id="paragraph-difference" hidden></button> <button type="button" id="paragraph-previous" hidden></button></div>':'')+
+      '<button type="button" id="paragraph-widths" hidden></button> <button type="button" id="paragraph-difference" hidden></button> <button type="button" id="paragraph-previous" hidden></button></div>':'')+
     '</div>',[
       {text:"取消",run:closeModal},
       {text:"替换段落",id:"paragraph-apply",primary:true,run:async()=>{
@@ -214,15 +215,18 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
       }},
     ]);
   const area=document.querySelector("#modal .paragraph-ocr");
+  area.classList.toggle("compare-rows",!!result.diagnostics?.paragraphPreview &&
+    (value.split("\n").length>=4 || value.length>120));
   const focusPreview=previewTools(area,result,review);
   const input=area.querySelector("textarea");
-  input.value=value;
+  input.value=punctuation?.text ?? value;
   area.querySelector(".hint").textContent=(!lines.length
     ? t("未识别出文字，可对照原图输入。")
     : uncertain ? t("有 {0} 处建议核对。",[uncertain]) : t("请核对识别结果。"))+
     " "+t("替换后可继续编辑或撤销。");
   const button=document.querySelector("#paragraph-apply");
   const shapes=area.querySelector("#paragraph-shapes");
+  const widths=area.querySelector("#paragraph-widths");
   const info=area.querySelector(".transcription-choice p");
   const update=()=>{
     button.disabled=!input.value.trim()||input.value.length>32768;
@@ -231,13 +235,27 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
     shapes.parentElement.hidden=!plan.count;
     // Typing different words is an edit by default. Reusing the source
     // shapes after a manual OCR correction requires a fresh, explicit choice.
-    shapes.checked=!!plan.count&&input.value===value;
+    const corrected=!!punctuation && input.value===punctuation.text;
+    widths.hidden=!punctuation || (!corrected && input.value!==value);
+    if(!widths.hidden){
+      widths.textContent=corrected?t("还原识别标点"):t("统一标点宽度");
+      widths.onclick=()=>{
+        const start=input.selectionStart,end=input.selectionEnd;
+        const scroll=input.scrollTop;
+        input.value=corrected?value:punctuation.text;
+        input.setSelectionRange(start,end);
+        input.scrollTop=scroll;
+        update();
+      };
+    }
+    shapes.checked=!!plan.count&&(input.value===value||corrected);
     let message=plan.count?t("已对齐 {0} 个原字形。仅校对识别结果时勾选，修改原文请在下一步编辑。",[plan.count]):
       plan.reason==="count"?t("行数或字数与原形不符，请核对漏字和多字。"):
       plan.reason==="conflict"?t("相同字形与识别文字无法一一对应，请核对重复字。"):
       t("原字体缺少可用的文字映射。");
     if(plan.expectedRows!=null)message=t("原图有 {0} 行，当前有 {1} 行，请核对换行。",[plan.expectedRows,plan.actualRows]);
     if(plan.expected!=null)message=t("第 {0} 行有 {1} 个字形，当前有 {2} 个非空白字符。",[plan.line+1,plan.expected,plan.actual]);
+    if(corrected)message=t("已按原字形统一 {0} 处标点的全半角。",[punctuation.count])+" "+message;
     const locate=area.querySelector("#paragraph-difference");
     const previous=area.querySelector("#paragraph-previous");
     locate.hidden=plan.line==null;
@@ -275,4 +293,5 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
   update();
   input.focus();
   input.setSelectionRange(0,0);
+  input.scrollTop=0;
 }
