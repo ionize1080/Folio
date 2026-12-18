@@ -13,6 +13,7 @@ import {
   degrees,
   StandardFonts,
 } from "./vendor/pdf-lib.js";
+import { pdfObjectBatch } from "./pdf-scheduling.mjs";
 import { MODES, validate, uid } from "./model.mjs";
 import { indexedView, linkOutlines } from "./outline-links.mjs";
 import {forkDocument,graftDocument,incrementalRevision,joinRevision,reserveOriginalRefs,removeUnreachable,misplacedIndex} from './incremental-pdf.mjs';
@@ -57,6 +58,7 @@ export class PdfEngine {
     this.doc = await PDFDocument.load(bytes, {
       updateMetadata: false,
       throwOnInvalidObject: true,
+      parseSpeed: pdfObjectBatch,
     });
     this.pages = this.doc.getPages();
     this.incrementalSafe=reserveOriginalRefs(this.doc,bytes);
@@ -600,7 +602,7 @@ export class PdfEngine {
     working.doc.folioWrittenRefs=revision?revision.writtenRefs:removeUnreachable(complete);
     const bytes=revision?joinRevision(base.bytes,revision.delta):await complete.save({
       useObjectStreams: true,
-      objectsPerTick: 100,
+      objectsPerTick: pdfObjectBatch,
       addDefaultPage: false,
     });
     if(incrementalResult){
@@ -719,15 +721,15 @@ export class PdfEngine {
       throw Error("提取页码无效");
     const out = await PDFDocument.create();
     for (const p of await out.copyPages(this.doc, indices)) out.addPage(p);
-    return out.save();
+    return out.save({ objectsPerTick: pdfObjectBatch });
   }
   async merge(bytes) {
     const out = await PDFDocument.create();
     for (const p of await out.copyPages(this.doc, this.doc.getPageIndices()))
       out.addPage(p);
-    const other = await PDFDocument.load(bytes, { updateMetadata: false });
+    const other = await PDFDocument.load(bytes, { updateMetadata: false, parseSpeed: pdfObjectBatch });
     for (const p of await out.copyPages(other, other.getPageIndices()))
       out.addPage(p);
-    return out.save();
+    return out.save({ objectsPerTick: pdfObjectBatch });
   }
 }

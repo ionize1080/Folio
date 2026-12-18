@@ -1,6 +1,7 @@
 import {
   PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, PDFNull, PDFNumber, PDFString,
 } from "./vendor/pdf-lib.js";
+import { pdfObjectBatch } from "./pdf-scheduling.mjs";
 import { localTarget, makeNode, validate } from "./model.mjs";
 import { decodePdfText } from "./pdf-text-string.mjs";
 import { indexedView, linkOutlines } from "./outline-links.mjs";
@@ -17,7 +18,7 @@ export async function readXChange(bytes) {
   if (!bytes?.length || bytes.length > exchangeBudget) throw invalid();
   let doc;
   try {
-    doc = await PDFDocument.load(bytes, {updateMetadata:false, throwOnInvalidObject:true});
+    doc = await PDFDocument.load(bytes, {updateMetadata:false, throwOnInvalidObject:true, parseSpeed:pdfObjectBatch});
   } catch {
     throw invalid();
   }
@@ -98,5 +99,5 @@ export async function writeXChange(nodes) {
     refs.set(n.id,ctx.register(d));
   }
   doc.catalog.set(N("Bookmarks"), ctx.obj(linkOutlines(nodes,dicts,refs)));
-  return doc.save({addDefaultPage:false, useObjectStreams:false, updateFieldAppearances:false});
+  return doc.save({objectsPerTick:pdfObjectBatch, addDefaultPage:false, useObjectStreams:false, updateFieldAppearances:false});
 }

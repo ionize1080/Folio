@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { PDFDocument } from "../src/vendor/pdf-lib.js";
+import { PdfEngine } from "../src/pdf-core.mjs";
+import { readXChange, writeXChange } from "../src/bookmark-xchange.mjs";
+import { makeNode } from "../src/model.mjs";
+
+test("background parsing and full writes avoid timer waits per hundred objects", async t => {
+  const fixture = await PDFDocument.create({ updateMetadata: false });
+  for (let i = 0; i < 550; i++) fixture.addPage([300 + i, 800]);
+  const source = await fixture.save({ useObjectStreams: false, objectsPerTick: Infinity });
+  const nodes = Array.from({ length: 550 }, (_, i) => makeNode("Page " + (i + 1), i + 1));
+  const timer = t.mock.method(globalThis, "setTimeout");
+  const engine = new PdfEngine();
+  assert.equal((await engine.open(source)).pageCount, nodes.length);
+  const saved = await engine.save({ nodes, compact: true });
+  const reopened = new PdfEngine();
+  const result = await reopened.open(saved);
+  assert.equal(result.nodes.length, nodes.length);
+  assert.equal(result.nodes.at(-1).target.page, 550);
+  const part = await engine.extractPages([549, 1]);
+  const combined = new PdfEngine();
+  assert.equal((await combined.open(part)).pageCount, 2);
+  assert.equal(combined.pages[0].getWidth(), 849);
+  const merged = await combined.merge(source);
+  assert.equal((await engine.open(merged)).pageCount, 552);
+  assert.equal(engine.pages[2].getWidth(), 300);
+  const bookmarks = await readXChange(await writeXChange(nodes));
+  assert.deepEqual(bookmarks.nodes.map(n => n.target.page), nodes.map(n => n.target.page));
+  assert.equal(timer.mock.callCount(), 0);
+});
