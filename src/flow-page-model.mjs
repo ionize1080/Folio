@@ -5,6 +5,7 @@ import { horizontalRows, textDirection, markVerticalColumns, markMarginalOutline
 import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
 import { bitmapTextRows } from "./bitmap-text.mjs";
+import { markPrintLabels, outlineTableCells } from "./outline-regions.mjs";
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const numericLabel = /^[+\-−(]?\p{N}[\p{N}.,'’\s]*[%‰)]?$/u;
@@ -389,6 +390,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
     }
   }
   markMarginalOutlines(objects,h);
+  markPrintLabels(objects,w,h);
   markVerticalColumns(objects);
   const sortedObstacles = objects
     .map((o) => ({ o, b: topBounds(o, h) }))
@@ -399,6 +401,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
   // A raised accent overlapping the letter by more than the normal
   // side bearing would otherwise supply a false, single-glyph column.
   const lines = horizontalRows(accents.size ? objects.filter(o => !accents.has(o.index)) : objects, h);
+  const outlineCells = outlineTableCells(objects, lines, w, h);
   const rowByIndex = new Map(
     lines.flatMap((row) => row.parts.map((p) => [p.o.index, row])),
   );
@@ -632,6 +635,12 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
         );
     // In tables, no vertical aggregation across rows or cells.
     const physicalRow = rowByIndex.get(o.index);
+    if (!cell && r?.kind !== "table" && outlineCells.has(physicalRow)) {
+      const key = "outline-cell:" + physicalRow.parts[0].o.index;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(o);
+      continue;
+    }
     const rowLeft = physicalRow?.u ?? b[0],
       rowRight = physicalRow?.end ?? b[2];
     const activeCuts = cuts.filter((c) => y >= c.top && y <= c.bottom);
@@ -905,6 +914,17 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
         values:Object.assign({},...ordered.map(o=>o.verticalMetrics.values)),
         default:ordered[0].verticalMetrics.default,
       };
+    }
+    // A display numeral or initial can rise above the line box computed
+    // from the first run. Include existing ink in the inferred frame,
+    // without shifting the baseline or taking space from the next line.
+    if (!m.rotation && !m.writingMode?.startsWith("vertical") &&
+        src.some(o => o.size > m.size*1.4)) {
+      const top = Math.max(0, h-Math.max(...src.map(o => o.bounds[3])));
+      if (top < m.frame.y) {
+        m.frame.height += m.frame.y-top;
+        m.frame.y = top;
+      }
     }
     restoreBidiFrame(m, src);
     sourceStyles(m, src);

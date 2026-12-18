@@ -284,7 +284,7 @@ def recognize(pdf,r,args):
   loaded=time.perf_counter()
   from ocr_raster import resolution,uses_jpx,jpx_image
   scale=resolution(page,number(args.get('dpi',180),72,300))
-  jpx=uses_jpx(page);recovered=False;excluded=0
+  jpx=uses_jpx(page);recovered=False;excluded=0;proof_slots=[]
   if jpx and args.get('_readerBitmap'):
    from ocr_raster import verified_bitmap
    img=verified_bitmap(page,scale,args['_readerBitmap']);recovered=True
@@ -299,7 +299,7 @@ def recognize(pdf,r,args):
   else:
    from ocr_raster import paragraph_bitmap
    selection=args.get('paragraphSelection') if args.get('region') and args.get('paragraphPreview') is True else None
-   bmp,excluded=paragraph_bitmap(page,scale,selection)
+   bmp,excluded=paragraph_bitmap(page,scale,selection,proof_slots)
    img=bmp.to_pil().convert('RGB')
   w,h=img.size;rx=ry=0;region=args.get('region')
   if region:
@@ -333,6 +333,14 @@ def recognize(pdf,r,args):
    elif angle==180:u,v=cw-u,ch-v
    elif angle==270:u,v=v,ch-u
    x,y=C.c_double(),C.c_double();r.FPDF_DeviceToPage(page,0,0,w,h,0,round(u+rx),round(v+ry),C.byref(x),C.byref(y));return [x.value,y.value]
+  region_quad=[native(pt) for pt in [[0,0],[img.width,0],[img.width,img.height],[0,img.height]]] if region else None
+  if proof_slots and len(evidence)<len(proof_slots):
+   from ocr_diagnostics import recover_slots
+   extra=recover_slots(ENGINES[key],np.asarray(img),region_quad,proof_slots,evidence)
+   if extra:
+    evidence.extend(extra)
+    diagnostics['recoveredSlots']=len(extra)
+    recognized=time.perf_counter()
   for b in evidence:
    if recovered:
     b['needsReview']=True
@@ -348,7 +356,6 @@ def recognize(pdf,r,args):
    k=''.join(b['text'].split());seen=buckets.setdefault(k,[])
    if any(max(abs(b['quad'][j][v]-x['quad'][j][v]) for j in range(4) for v in (0,1))<2 for x in seen):continue
    seen.append(b);unique.append(b)
-  region_quad=[native(pt) for pt in [[0,0],[img.width,0],[img.width,img.height],[0,img.height]]] if region else None
   from ocr_reading_order import reading_order
   ordered=reading_order(unique)
   if preview and not angle and not jpx and args.get('maskBoxes'):

@@ -193,12 +193,15 @@ def verify_selection(raw):
         page = doc[0]
         entries = [[i, *obj.get_bounds()] for i, obj in enumerate(page.get_objects(max_depth=1))]
         scope = dict(count=2, selected=entries[:1], exclude=entries[1:])
-        def render(selection):
-            bitmap, hidden = paragraph_bitmap(page, 2, selection)
+        def render(selection, proof=None):
+            bitmap, hidden = paragraph_bitmap(page, 2, selection, proof)
             samples = bytes(bitmap.buffer)
             bitmap.close()
             return samples, hidden
         original = render(None)
+        proof=[]
+        assert render(dict(scope,proofSlots=True,exclude=[]),proof)==original
+        assert proof==[entries[0][1:]]
         ink, count = render(scope)
         assert ink != original[0] and count == 1
         assert render(None) == original
@@ -210,6 +213,9 @@ def verify_selection(raw):
                      dict(exclude=[entries[1]]*2), dict(exclude=entries[:1]),
                      dict(selected=[[100, 1, 2, 3, 4]])):
             assert render({**scope, **args}) == original
+            proof=[]
+            assert render({**scope, **args, 'proofSlots':True},proof)==original
+            assert not proof
         from unittest.mock import patch
         with patch.object(page, 'render', side_effect=RuntimeError('cancel')):
             try:
@@ -220,6 +226,39 @@ def verify_selection(raw):
                 raise AssertionError('Cancelled render should stop')
         assert render(None) == original
         page.close()
+
+
+def verify_slot_retry():
+    from types import SimpleNamespace
+    from ocr_diagnostics import recover_slots
+    import numpy as np
+    engine = SimpleNamespace(load_img=lambda a:a)
+    region = [[110,300],[230,300],[230,240],[110,240]]
+    slots = [[120,260,140,280],[155,250,185,290],[200,260,220,280]]
+    image = np.zeros((120,240,3),dtype=np.uint8)
+    evidence = [dict(text='第',quad=[[12,38],[70,38],[70,84],[12,84]]),
+                dict(text='章',quad=[[171,35],[230,35],[230,82],[171,82]])]
+    def missing(blocks=evidence, boxes=slots):
+        return recover_slots(engine, image, region, boxes, blocks)
+    def correct(crops):
+        assert len(crops)==2 and crops[0].shape==(80,60,3)
+        assert crops[1].shape==(100,80,3)
+        return SimpleNamespace(txts=['3','3'],scores=[.99,.98])
+    engine.recognize_txt = correct
+    extra, = missing()
+    assert extra['needsReview'] and extra['text']=='3'
+    assert extra['quad']==[[90,20],[150,20],[150,100],[90,100]]
+    assert extra['diagnostic']['reasons']==['glyph-retry']
+    assert missing([*evidence, extra])==[]
+    assert missing([dict(evidence[0],text='第一'),evidence[1]])==[]
+    assert missing([evidence[0],evidence[0]])==[]
+    assert missing(boxes=[slots[0], [135,250,185,290], slots[2]])==[]
+    assert missing(boxes=[slots[0], [155,212,185,252], slots[2]])==[]
+    for text, score in [(['3','8'],.99),(['3','3'],.8),(['3','3'],float('nan')),
+                        (['33','33'],1),([' ',' '],1),(['.','.'],1)]:
+        engine.recognize_txt=lambda crops:SimpleNamespace(txts=text,scores=[1,score])
+        assert missing()==[]
+    print('PASS bounded single-glyph retry, independent crop scores and review requirement')
 
 
 def verify_series():
@@ -380,5 +419,6 @@ if __name__=='__main__':
             verify_tracking(output)
             verify_selection(output.read_bytes())
             verify_interleaved(output)
+            verify_slot_retry()
             verify_series()
             verify_page_number(Path(folder)/'number.pdf')

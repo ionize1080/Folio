@@ -96,9 +96,9 @@ function project(o, h, d) {
     v: Math.min(...vs),
     bottom: Math.max(...vs),
     base:
-      d.writingMode === "vertical-rl"
+      o.outlineBase ?? (d.writingMode === "vertical-rl"
         ? -o.matrix[4]
-        : o.matrix[4] * vx + (h - o.matrix[5]) * vy,
+        : o.matrix[4] * vx + (h - o.matrix[5]) * vy),
   };
 }
 // Some print generators draw a page number backwards, including the two
@@ -467,6 +467,12 @@ export function connectedParagraphs(objects, h, barriers = objects) {
               (row.heavy && last.text.length < 32 && row.text.length < 32))
           )
             continue;
+          // A short title and the following paragraph may use identical
+          // metrics, while numbered glyph slots hide both weight and text.
+          if (firstLineIndent && p.rows.length === 1 && Math.abs(last.u-row.u) < .35*s &&
+              last.end-last.u < (row.end-row.u)*.55 &&
+              last.parts.every(q => q.o.glyphs?.[0]?.reviewKey) &&
+              row.parts.every(q => q.o.glyphs?.[0]?.reviewKey)) continue;
           // A short preceding line is a boundary, not a bridge to a wider block.
           if (
             !row.code &&

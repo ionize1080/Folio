@@ -12,11 +12,14 @@ export function paragraphSelection(model,result){
   if(!wanted.size||wanted.size>4096)return;
   const selected=[],exclude=[];
   let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
+  let proofSlots=wanted.size<=8;
   for(const o of result.objects){
     if(!wanted.has(o.index))continue;
     if(o.type!=="text"||o.renderMode>2||!o.bounds?.every(Number.isFinite))return;
     const [x,y,r,t]=o.bounds;
     selected.push([o.index,x,y,r,t]);
+    proofSlots &&= o.glyphs?.length===1 && !!o.glyphs[0].reviewKey &&
+      !o.verticalMetrics && !o.matrix?.[1] && !o.matrix?.[2] && o.matrix?.[0]>0 && o.matrix[3]>0;
     left=Math.min(left,x);bottom=Math.min(bottom,y);
     right=Math.max(right,r);top=Math.max(top,t);
   }
@@ -29,7 +32,9 @@ export function paragraphSelection(model,result){
     exclude.push([o.index,x,y,r,t]);
     if(exclude.length>4096)return;
   }
-  if(exclude.length)return {count:result.objects.length,selected,exclude};
+  // For isolated unlabelled characters the page renderer can verify the
+  // same object boxes and retry a slot missed by the line detector.
+  if(exclude.length||proofSlots)return {count:result.objects.length,selected,exclude,...(proofSlots&&{proofSlots:true})};
 }
 
 // The OCR renderer sees the PDF's own /Rotate, not any temporary viewer turn.

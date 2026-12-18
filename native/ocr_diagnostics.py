@@ -38,6 +38,76 @@ def crosses_rule(crop):
     return bool(np.any(lines[:,margin:w-margin].sum(axis=0) >= h*.85))
 
 
+def recover_slots(engine, image, region, slots, evidence):
+    """Retry a missing single-glyph object in a short, verified paragraph.
+
+    Work in the upright preview, never the rotated full-page raster. The
+    detector's existing readings win. A retry must agree with a second
+    padded crop and still needs review before it becomes document text.
+    """
+    import unicodedata
+    if not region or not 1 <= len(slots) <= 8 or len(evidence) >= len(slots):
+        return []
+    h, w = image.shape[:2]
+    x, y = region[0]
+    r, b = region[2]
+    if not (r > x and y > b):
+        return []
+    sx, sy = w/(r-x), h/(y-b)
+    boxes = sorted((round((l-x)*sx), round((y-top)*sy),
+                    round((right-x)*sx), round((y-bottom)*sy))
+                   for l, bottom, right, top in slots)
+    for i, (l,t,r,b) in enumerate(boxes):
+        if (not (0 <= l < r <= w and 0 <= t < b <= h) or min(r-l,b-t) < 6 or
+                max(r-l,b-t) > 1024 or not .2 <= (r-l)/(b-t) <= 2):
+            return []
+        if i:
+            _,top,right,bottom = boxes[i-1]
+            if right > l or abs((top+bottom)-(t+b)) > .65*min(bottom-top,b-t):
+                return []
+    missing = set(range(len(boxes)))
+    for block in evidence:
+        if len(block['text'].strip()) != 1:
+            return []
+        quad = block['quad']
+        left, upper = map(min, zip(*quad))
+        right, lower = map(max, zip(*quad))
+        matched = [i for i, (l,t,r,b) in enumerate(boxes)
+                   if left <= (l+r)/2 <= right and upper <= (t+b)/2 <= lower]
+        if len(matched) != 1 or matched[0] not in missing:
+            return []
+        missing.remove(matched[0])
+    ids = sorted(missing)
+    crops = []
+    for i in ids:
+        l,t,r,b = boxes[i]
+        crop = engine.load_img(image[t:b,l:r].copy())
+        pad = max(2,round((b-t)*.12))
+        crops.extend((crop, np.pad(crop, ((pad,pad),(pad,pad),(0,0)), constant_values=255)))
+    try:
+        result = engine.recognize_txt(crops)
+    except (ValueError, RuntimeError):
+        # Optional retries should never discard the original recognition.
+        return []
+    if not result.txts or not result.scores or len(result.txts) != len(result.scores) or len(result.txts) != len(crops):
+        return []
+    recovered = []
+    for j,i in enumerate(ids):
+        a, alt = result.txts[2*j:2*j+2]
+        scores = list(map(float, result.scores[2*j:2*j+2]))
+        if (a != alt or len(a) != 1 or unicodedata.category(a)[0] not in 'LN' or
+                not all(.93 <= score <= 1 for score in scores)):
+            continue
+        l,t,r,b = boxes[i]
+        quad = [[l,t],[r,t],[r,b],[l,b]]
+        candidates = [dict(text=a,score=s,quad=quad,rotation=0) for s in scores]
+        recovered.append(dict(text=a,confidence=min(scores),quad=quad,
+            needsReview=True,reviewAccepted=False,diagnostic=dict(
+                schema=SCHEMA,detectedQuad=quad,threshold=.93,reasons=['glyph-retry'],
+                candidates=candidates,chosenRotation=0)))
+    return recovered
+
+
 def recognize_with_evidence(engine, image):
     from rapidocr.utils.process_img import map_boxes_to_original
     started=time.perf_counter()

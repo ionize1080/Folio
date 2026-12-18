@@ -32,7 +32,7 @@ def uses_jpx(page):
                for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]))
 
 
-def paragraph_bitmap(page, scale, selection):
+def paragraph_bitmap(page, scale, selection, proof_slots=None):
     """Render text in a verified selection without painting nearby labels.
 
     Inspection can expand a Form while OCR works with the original page.
@@ -54,8 +54,12 @@ def paragraph_bitmap(page, scale, selection):
     left, bottom, _, _ = page.get_bbox()
     offset = (left, bottom, left, bottom)
     seen, targets = set(), []
+    proof = (proof_slots is not None and selection.get('proofSlots') is True
+             and isinstance(selection.get('selected'), list) and 1 <= len(selection['selected']) <= 8)
     for group in ('selected', 'exclude'):
         entries = selection.get(group)
+        if proof and group == 'exclude' and entries == []:
+            continue
         if not isinstance(entries, list) or not 0 < len(entries) <= 4096:
             return render()
         for entry in entries:
@@ -86,7 +90,11 @@ def paragraph_bitmap(page, scale, selection):
                 break
             hidden.append(obj)
         else:
-            return page.render(scale=scale), len(hidden)
+            bitmap = page.render(scale=scale)
+            if proof:
+                proof_slots.extend([l+left, b+bottom, r+left, t+bottom]
+                                   for _, l, b, r, t in selection['selected'])
+            return bitmap, len(hidden)
     finally:
         for obj in hidden:
             raw.FPDFPageObj_SetIsActive(obj, True)
