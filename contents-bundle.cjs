@@ -28,7 +28,8 @@ async function unchanged(files,versions,message=stale) {
 }
 
 class ContentsBundle {
-  constructor({pick,request,store,active,pickFolder,progress=()=>{}}) {
+  constructor({pick,request,store,active,pickFolder,acquire,progress=()=>{}}) {
+    this.acquire=acquire;
     this.pick=pick;
     this.pickFolder=pickFolder;
     this.progress=progress;
@@ -39,6 +40,8 @@ class ContentsBundle {
     this.previews=new Map();
     this.epoch=0;
     this.pairs=new BookmarkPairs(this);
+    const {BookmarkMatch}=require("./bookmark-match.cjs");
+    this.match=new BookmarkMatch(this,{identify,state,unchanged});
   }
   release(tokens) {
     this.epoch++;
@@ -178,6 +181,9 @@ class ContentsBundle {
   async run(payload) {
     if(!this.active())throw Error(invalid);
     switch(payload?.op){
+      case "pick-match":return this.match.pick(payload);
+      case "save-match":return this.match.save(payload);
+      case "release-match":return this.match.release(payload.tokens);
       case "pick-pairs":return this.pairs.pick(payload);
       case "read-pair":return this.pairs.read(payload);
       case "save-pairs":return this.pairs.save(payload);

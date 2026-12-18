@@ -509,7 +509,10 @@ else app.whenReady().then(async () => {
       const worker=editorWorker("native");
       bundles.set(lifetime,new ContentsBundle({
         active:()=>!owner.isDestroyed() && sources.get(owner)===lifetime,
-        store:fileStore,
+        store:fileStore,acquire:handle=>{
+          if(!lifetime.has(handle))throw Error("原文句柄无效");
+          return sourceStore.acquire(handle);
+        },
         request:payload=>fontWarmup.foregroundTask(()=>worker.request(payload)),
         progress:info=>owner.send("bookmark-binding-progress",info),
         pickFolder:async(output,label)=>{
@@ -518,9 +521,9 @@ else app.whenReady().then(async () => {
             ...(typeof label==="string"?{buttonLabel:label.slice(0,60)}:{})});
           return choice.canceled?null:choice.filePaths[0];
         },
-        pick:async()=>{
+        pick:async(extensions=["pdf"])=>{
           const choice=await dialog.showOpenDialog(win,{properties:["openFile","multiSelections"],
-            filters:[{name:"PDF",extensions:["pdf"]}]});
+            filters:[{name:extensions.length===1?"PDF":uiLanguage==="en"?"Documents":uiLanguage==="zh-Hant"?"文件":"文档",extensions}]});
           return choice.canceled?[]:choice.filePaths;
         }
       }));

@@ -54,6 +54,11 @@ export async function nativeRequest(data) {
   )
     return window.desktop.native(data);
   const bytes = data.bytes;
+  const registered=await registerSource(bytes);
+  const { bytes: ignored, ...args } = data;
+  return window.desktop.native({ ...args, sourceHandle: registered.handle });
+}
+export async function registerSource(bytes) {
   let entry = sources.get(bytes);
   if (!entry) {
     entry = { promise: window.desktop.registerSource(bytes) };
@@ -66,8 +71,7 @@ export async function nativeRequest(data) {
     if (sources.get(bytes) === entry) sources.delete(bytes);
     throw e;
   }
-  const { bytes: ignored, ...args } = data;
-  return window.desktop.native({ ...args, sourceHandle: registered.handle });
+  return registered;
 }
 export async function releaseSource(bytes) {
   pendingPages.delete(bytes);

@@ -199,7 +199,7 @@ jobs:
         run: node tests/bookmark-panel-2120.cjs && node tests/bookmark-filter-3000.cjs && node tests/bookmark-auto-3000.cjs && node tests/bookmark-organize-3000.cjs && node tests/bookmark-proof-3000.cjs
       - name: Bookmark exchange, covers, printing and linked contents
         if: matrix.suite == 'chapters'
-        run: node tests/bookmark-sources-3000.cjs && node tests/bookmark-actions-3000.cjs && node tests/bookmark-chapters-3000.cjs && node tests/bookmark-exchange-3000.cjs && node tests/bookmark-pairs-3000.cjs && node tests/bookmark-print-3000.cjs && node tests/bookmark-bates-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs && node tests/bookmark-binding-3000.cjs && node tests/reading-links-3000.cjs
+        run: node tests/bookmark-match-3000.cjs && node tests/bookmark-sources-3000.cjs && node tests/bookmark-actions-3000.cjs && node tests/bookmark-chapters-3000.cjs && node tests/bookmark-exchange-3000.cjs && node tests/bookmark-pairs-3000.cjs && node tests/bookmark-print-3000.cjs && node tests/bookmark-bates-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs && node tests/bookmark-binding-3000.cjs && node tests/reading-links-3000.cjs
       - name: Text outlines, inherited clips and recovery copies
         if: matrix.suite == 'prepress'
         run: node tests/text-outlines-2120.cjs && node tests/fit-ink-2120.cjs && node tests/xref-recovery-2120.cjs && node tests/ruby-edit-2120.cjs

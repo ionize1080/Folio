@@ -366,7 +366,8 @@
     "src/app.mjs"
   ],
   "保持不变": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/bookmark-match-ui.mjs"
   ],
   "绝对值": [
     "src/app.mjs"
@@ -1934,7 +1935,8 @@
     "src/bookmark-ui.mjs"
   ],
   "重新匹配": [
-    "src/bookmark-ui.mjs"
+    "src/bookmark-ui.mjs",
+    "src/bookmark-match-ui.mjs"
   ],
   "应用校准": [
     "src/bookmark-ui.mjs"
@@ -8421,7 +8423,8 @@
     "src/auto-heading-ui.mjs"
   ],
   "显示范围": [
-    "src/auto-heading-ui.mjs"
+    "src/auto-heading-ui.mjs",
+    "src/bookmark-match-ui.mjs"
   ],
   "未发现标题，可放宽筛选或检查页面范围": [
     "src/auto-heading-ui.mjs"
@@ -9051,7 +9054,8 @@
     "src/bookmark-bates-ui.mjs"
   ],
   "手动指定": [
-    "src/bookmark-bates-ui.mjs"
+    "src/bookmark-bates-ui.mjs",
+    "src/bookmark-match-ui.mjs"
   ],
   "编号位置": [
     "src/bookmark-bates-ui.mjs"
@@ -9385,5 +9389,125 @@
   ],
   "已补全": [
     "src/bookmark-panel.mjs"
+  ],
+  "书签关联文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "为已有书签选择外部文件。重名时手动指定，PDF 可设置目标页。按副本保存位置生成相对路径。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "匹配方式": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "标题或文件名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "忽略编号、空格和短横线": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "按文件顺序": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已有目标": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "替换页内跳转": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "只填无动作书签": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "也替换外部链接": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "添加文件…": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "仅添加 PDF": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "链接与分发选项": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "正在读取文件信息…": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "请先添加要关联的文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已跳过 {0} 份无法读取的文件。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "非 PDF 文件将写为打开文件动作。Folio 不会启动这些文件。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "加密文件只能关联到首页。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "保留了 {0} 条已有动作。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "分发时请把关联文件和副本放在同一文件夹。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "没有可关联的书签或文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "筛选标题或文件名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "未匹配": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "重名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已关联": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "请检查 PDF 目标页码": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已关联 {0} / {1} 条": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "{0} 条重名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "关联文件 · {0}": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "目标页 · {0}": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "重名，请选择": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "加密文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "打开文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "共 {0} 页": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "文件选择已失效，请重新添加文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "一次最多关联 1,000 份文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "请将副本保存到关联文件所在磁盘，或仅使用文件名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "关联文件路径无效或过长": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "关联数量校验失败": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "书签或目标文件已变化，请重新匹配": [
+    "src/bookmark-match-ui.mjs"
   ]
 }
