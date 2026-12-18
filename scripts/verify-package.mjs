@@ -78,6 +78,8 @@ for (const f of [
   "src/pdf-text-string.mjs",
   "src/bookmark-navigation.mjs",
   "src/bookmark-panel.mjs",
+  "src/bookmark-bates.mjs",
+  "src/bookmark-bates-ui.mjs",
   "src/bookmark-transfer.mjs",
   "src/bookmark-xchange.mjs",
   "src/bookmark-pdf.mjs",

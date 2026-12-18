@@ -5,6 +5,7 @@ import { icon } from "./icons.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
 import { topicIndex, joinAdjacent, sortOutline, appendChildTitles, flattenOutline } from "./bookmark-organize.mjs";
+import { batesFields, reviewBates } from "./bookmark-bates-ui.mjs";
 import { proofLanguages, reviewTitles } from "./bookmark-proof-ui.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
 import { fromBase64 } from "./portable-state.mjs";
@@ -18,6 +19,7 @@ const tools = [
   ["collect","从标记生成","bookmark-plus","根据高亮、评语、链接或结构标题生成书签。"],
   ["auto","正文标题识别","auto-bookmark","按编号、字号和间距识别正文与 OCR 标题。预览后可以改名、调整层级或取消勾选。"],
   ["targets","转换跳转目标","target","保留原页面、坐标和缩放。转换时跳过外部链接和后续动作。"],
+  ["bates","提取贝茨编号","page-target","从书签落点页或逻辑页码提取已有编号。核对标题后再写入。可撤销。"],
   ["number","分级编号","rules","按大纲层级重新编号，或清除标题中的原有编号。"],
   ["proof","校对标题","text-lines","拼写建议来自本机词典。中文检查重复标点、多余空格和异常字符。仅应用确认的修正。"],
   ["organize","整理层级","branch","将末级标题提到索引首层，原章节名指向对应小节。原书签保留在前。"],
@@ -62,6 +64,7 @@ function fields(tool,total,hasSelection) {
     check("every","每页生成首个匹配");
   if(tool==="targets")return scope+level+select("operation","转换方式",[
     ["name","转为命名目标"],["direct","转为直接跳转"],["clear","移除跳转动作"]])+input("prefix","名称前缀（可选）","text",'maxlength="80"');
+  if(tool==="bates")return batesFields({scope,level,select,input,check});
   if(tool==="number")return scope+level+select("numbering","编号方式",[["number","分级编号"],["strip","清除开头编号"]])+
     select("separator","编号后缀",[["space","空格"],["dot","句点和空格"],["wide","顿号"],["dash","短横线"]])+check("strip","先移除已有编号");
   if(tool==="organize")return select("arrange","整理方式",[
@@ -182,6 +185,10 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("prefix",value("operation")==="name");
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
     if(tool==="auto")field("offset").disabled=value("zoomMode")==="Fit";
+    if(tool==="bates"){
+      show("side",value("region")!=="labels");
+      show("margin",["edges","top","bottom"].includes(value("region")));
+    }
     if(tool==="print"){
       const list=value("extent")==="list";
       for(const k of ["listTitle","listDestination","listLabels","listPaper","depth","listSize","listStyle"])show(k,list);
@@ -440,7 +447,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       out.scrollIntoView({block:"nearest",behavior:"instant"});
     livePreview=true;
   }
-  const needsPreview=()=>["collect","auto","toc","links","binding"].includes(tool);
+  const needsPreview=()=>["collect","auto","toc","links","binding","bates"].includes(tool);
   function invalidate() {
     rev++;
     headingCache.clear?.();
@@ -483,6 +490,8 @@ export function bookmarkPanel(ctx,initial="collect") {
       preview.disabled=true;
       status("正在准备预览…");
       if(tool==="collect")return await collect(id);
+      if(tool==="bates")return await reviewBates({S,surface:ctx.surface,nodes:startNodes,selected:scope(),
+        value,yes,out,active:()=>current(id),ready,status,note,apply,commit,toast,inventory});
       if(tool==="auto")return await reviewHeadings({
         S,surface:ctx.surface,pages:pages(),active:()=>current(id),cache:headingCache,
         value,yes,out,status,note,ready,apply,commit:addNodes,invalidate,refresh,
@@ -647,6 +656,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     dialog.classList.toggle("bp-toc",tool==="toc");
     dialog.classList.toggle("bp-binding",tool==="binding");
     dialog.classList.toggle("bp-auto",tool==="auto");
+    dialog.classList.toggle("bp-bates",tool==="bates");
     dialog.classList.toggle("bp-proof",tool==="proof");
     // Keep skipped files and name collisions visible when the list scrolls.
     (["binding","organize"].includes(tool)?q("footer"):out).before(q(".bp-note"));
@@ -659,7 +669,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
       sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
-      scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
+      scope:chosen.size&&["targets","number","print","bates"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
       const v=defaults[el.dataset.field];

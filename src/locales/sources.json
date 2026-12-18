@@ -9030,5 +9030,125 @@
   ],
   "打印书签清单…": [
     "src/app.mjs"
+  ],
+  "未找到编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "请选择编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "不同页面重号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "请核对 OCR": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "仅此页匹配": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "页面读取失败": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "手动指定": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "编号位置": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "页眉和页脚": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "页眉": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "页脚": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "整个页面": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "横向范围": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "整行": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "左半页": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "右半页": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "最少数字位数": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "页边范围（%）": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "编号前缀（可选）": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "编号后缀（可选）": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "标题格式": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "用编号创建命名目标": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "{bates} 编号 · {title} 原标题 · {page} 页序 · {label} 逻辑页码": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "标题格式需要包含 {bates}": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "请检查编号位数和页边范围": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "编号前缀或后缀过长": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "正在检查落点页 {0} / {1}": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "全选可用编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "新增 {0} 个命名目标": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "已选 {0} / {1} 项 · {2} 个落点页": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "选择第 {0} 项": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "填写编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "第 {0} 页的编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "选择候选编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "标题已含此编号": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "待核对项默认不选，可在右侧选择或填写编号。": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "已有命名目标、重名冲突和连续动作保持原样。": [
+    "src/bookmark-bates-ui.mjs"
+  ],
+  "提取贝茨编号": [
+    "src/bookmark-panel.mjs"
+  ],
+  "从书签落点页或逻辑页码提取已有编号。核对标题后再写入。可撤销。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "手动输入…": [
+    "src/bookmark-bates-ui.mjs"
   ]
 }
