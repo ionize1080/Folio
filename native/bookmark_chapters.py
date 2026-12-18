@@ -63,9 +63,36 @@ class ChapterLayout(Contents):
         super().__init__(dict(footer=False, styles={"title":style}), None)
         self.primary = self.style("title")[1]
 
-    def arrange(self, geometry, rows):
+    def row_style(self, row):
+        if not self.preserve:
+            return self.primary
+        return self.primary[0], row["bold"], row["italic"], rgb(row["color"])
+
+    def packed(self, rows, size, width):
+        """Combine whole titles only. Keep the actual fonts and the outline order."""
+        from contents_bidi import right_first
+        result = []
+        previous = None
+        used = 0
+        for row in rows:
+            style = self.row_style(row)
+            pad = size*(.24 if style[2] else .05)
+            text = row["title"]
+            length = self.width_of(text,size,style)
+            key = style, right_first(text)
+            if previous == key:
+                sep = self.width_of("  ·  ",size,style)
+                if used+sep+length <= width-2*pad:
+                    result[-1] = dict(result[-1],title=result[-1]["title"]+"  ·  "+text)
+                    used += sep+length
+                    continue
+            result.append(row)
+            previous, used = key, length
+        return result
+
+    def arrange(self, geometry, rows, *, compact=False, start=None):
         width, height, matrix = geometry
-        edge = min(self.margin, min(width,height)*.16) if self.cover else self.margin
+        edge = min(self.margin, min(width,height)*.16) if self.cover or compact else self.margin
         available = width - 2*edge
         limit = height - 2*edge
         if not self.cover:
@@ -76,12 +103,13 @@ class ChapterLayout(Contents):
         # Retain a readable minimum on full-size covers. A continuation
         # links to the original body page, never to the next cover sheet.
         minimum = min(self.base, max(6, min(14, int(min(width,height)/20)))) if self.cover else 6
-        size = self.base
+        size = self.base if start is None else start
         while True:
             space = size*.56 if self.rule else 0
             height_limit = limit-space
             paginate = self.cover and size <= minimum
-            runs = self._place(rows,size,height_limit,available,edge,factor,paginate)
+            group = self.packed(rows,size,available) if compact and len(rows)>1 else rows
+            runs = self._place(group,size,height_limit,available,edge,factor,paginate)
             if runs:
                 break
             if size <= minimum:
@@ -100,7 +128,8 @@ class ChapterLayout(Contents):
                 b = top-space*.72 if self.position == "bottom" else top+y+space*.72
                 rule = ((a,b), (a+length,b))
             plans.append(dict(width=width, height=height, matrix=matrix, size=size,
-                              lines=positions, rule=rule, items=items, margin=edge))
+                              lines=positions, rule=rule, items=items if self.cover else len(rows),
+                              compact=len(group)<len(rows), margin=edge))
         return plans
 
     def _place(self, rows, size, limit, available, edge, factor, paginate):
@@ -109,9 +138,7 @@ class ChapterLayout(Contents):
         if step > limit:
             return None
         for row in rows:
-            style = self.primary
-            if self.preserve:
-                style = style[0], row["bold"], row["italic"], rgb(row["color"])
+            style = self.row_style(row)
             pad = size*(.24 if style[2] else .05)
             if available-2*pad < size:
                 return None
@@ -150,7 +177,7 @@ class ChapterLayout(Contents):
 
 
 
-def _place_on_clear_margin(page, plan, top):
+def _place_on_clear_margin(page, plan, top, cache):
     """Look for a nearby blank strip using rendered ink, including scanned pages."""
     import numpy as np
     w, h = plan["width"], plan["height"]
@@ -167,12 +194,19 @@ def _place_on_clear_margin(page, plan, top):
     # Search up to 36 pt on either side of the requested baseline. Bound the
     # raster, even on large drawings, and keep clear of the opposite margin.
     scale = min(1.5, 1920/w, 1920/h)
-    room = max(0,min(36, h*.25 - (y1-y0)))
-    clip = fitz.Rect(max(0,x0-2),max(0,y0-room-3),min(w,x1+2),min(h,y1+room+3))
-    pix = page.get_pixmap(matrix=fitz.Matrix(scale,scale), clip=clip, colorspace=fitz.csGRAY, alpha=False)
-    if not pix.width or not pix.height:
+    room = max(0,min(36, h*.33 - (y1-y0)))
+    # Share pixels with compact retry layouts, which may use a wider strip.
+    bounds = fitz.Rect(0,max(0,y0-room-3),w,min(h,y1+room+3))
+    if not cache or not cache["bounds"].contains(bounds):
+        bounds = fitz.Rect(0,max(0,y0-44),w,min(h,y1+44))
+        pix = page.get_pixmap(matrix=fitz.Matrix(scale,scale), clip=bounds, colorspace=fitz.csGRAY, alpha=False)
+        if not pix.width or not pix.height:
+            return False
+        cache.update(bounds=bounds,y=pix.y,pixels=np.frombuffer(pix.samples,dtype=np.uint8).reshape(pix.height,pix.width))
+    start = max(0,math.floor((x0-2)*scale))
+    pixels = cache["pixels"][:,start:math.ceil((x1+2)*scale)]
+    if not pixels.size:
         return False
-    pixels = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height,pix.width)
     # A white or uniformly tinted margin is acceptable, including scan noise.
     # Distinct foreground marks, rules and photo edges count as occupied.
     low, high = pixels.min(axis=1), pixels.max(axis=1)
@@ -184,8 +218,8 @@ def _place_on_clear_margin(page, plan, top):
     for offset in offsets:
         if y0+offset < (2 if offset else -.001) or y1+offset > h-(2 if offset else -.001):
             continue
-        a = max(0,math.floor((y0+offset-3)*scale) - pix.y)
-        b = min(pix.height,math.ceil((y1+offset+3)*scale) - pix.y)
+        a = max(0,math.floor((y0+offset-3)*scale) - cache["y"])
+        b = min(pixels.shape[0],math.ceil((y1+offset+3)*scale) - cache["y"])
         if a>=b or ink[b] != ink[a] or int(high[a:b].max())-int(low[a:b].min())>48:
             continue
         if offset:
@@ -234,6 +268,7 @@ def chapters(pdf, entries, opts, password="", output=None, source=None):
     pages = list(pdf.pages)
     existing = [page.obj for page in pages]
     plans, skipped, present = [], [], []
+    compact = not layout.cover and opts.get("compact") is True
     for number in sorted(groups):
         target = pages[number-1]
         check = number-2 if layout.cover else number-1
@@ -243,6 +278,8 @@ def chapters(pdf, entries, opts, password="", output=None, source=None):
             continue
         geometry_info = geometry(target)
         plan = layout.arrange(geometry_info, groups[number]) if geometry_info else None
+        if not plan and geometry_info and compact:
+            plan = layout.arrange(geometry_info,groups[number],compact=True)
         if plan:
             plans.extend(dict(part, page=number) for part in plan)
         else:
@@ -254,13 +291,27 @@ def chapters(pdf, entries, opts, password="", output=None, source=None):
                 raise ValueError("PDF 密码错误")
             safe = []
             for plan in plans:
-                if _place_on_clear_margin(doc[plan["page"]-1],plan,kind==N.Header):
+                number = plan["page"]
+                page, cache = doc[number-1], {}
+                found = _place_on_clear_margin(page,plan,kind==N.Header,cache)
+                if not found and compact:
+                    box = plan["width"],plan["height"],plan["matrix"]
+                    candidates = [plan["size"]] if len(groups[number])>1 and not plan["compact"] else []
+                    candidates += [s for s in (10,8,6) if s<plan["size"]]
+                    for size in candidates:
+                        parts = layout.arrange(box,groups[number],compact=True,start=size)
+                        if parts and _place_on_clear_margin(page,parts[0],kind==N.Header,cache):
+                            plan = dict(parts[0],page=number)
+                            found = True
+                            break
+                if found:
                     safe.append(plan)
                     moved += int("moved" in plan)
                 else:
-                    occupied.append(plan["page"])
+                    occupied.append(number)
             plans = safe
     result = dict(continuations=len(plans)-len({q["page"] for q in plans}),
+                  compacted=sum(q["compact"] for q in plans),
                   moved=moved, occupied=len(occupied), occupiedPages=occupied[:24],
                   items=sum(q["items"] for q in plans), count=len(plans),
                   smaller=sum(q["size"] < layout.base for q in plans),

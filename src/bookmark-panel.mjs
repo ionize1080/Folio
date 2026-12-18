@@ -701,7 +701,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
-      sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,
+      sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,compact:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
       scope:chosen.size&&["targets","number","print","bates","chapters"].includes(tool)?"selected":"all",
     });

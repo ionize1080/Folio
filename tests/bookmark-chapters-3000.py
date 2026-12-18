@@ -128,6 +128,22 @@ def avoid_overlap(root):
         assert "Head" not in doc[1].get_text()
     result = run(path,"chapters",entries=[entry("Blank page",3)],position="cover")
     assert result["narrower"]==1 and result["count"]==1
+    # One title per line would overlap the dark band. Whole titles can
+    # share the clear area when the user enables compact fallback.
+    compact = root/"dense.pdf"
+    with fitz.open() as doc:
+        pg = doc.new_page()
+        for y in range(45,215,5):
+            pg.draw_line((0,y),(595,y),width=2)
+        doc.save(compact)
+    group = [entry("Topic "+str(i),1) for i in range(5)]
+    opts = dict(position="top",entries=group,margin=18,avoid=True)
+    assert run(compact,"chapters",preview=True,**opts)["occupied"]==1
+    fitted = run(compact,"chapters",compact=True,**opts)
+    assert fitted["compacted"]==1 and fitted["items"]==5 and fitted["occupied"]==0
+    with fitz.open(stream=base64.b64decode(fitted["bytes"]),filetype="pdf") as doc:
+        assert doc[0].get_text().count("Topic")==5
+        assert all(word[3]<45 for word in doc[0].get_text("words"))
     for item in (dict(position="bad"),dict(margin=-10),dict(size=102),dict(color="unknown"),dict(align="bad")):
         try:
             run(path,"chapters",entries=entries,**item)

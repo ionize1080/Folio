@@ -4492,5 +4492,7 @@
   "逆时针旋转 Ctrl+[": "Rotate counterclockwise  Ctrl+[",
   "顺时针旋转 Ctrl+]": "Rotate clockwise  Ctrl+]",
   "复制所选页面 Ctrl+D": "Duplicate selected pages  Ctrl+D",
-  "删除所选页面 Del": "Delete selected pages  Del"
+  "删除所选页面 Del": "Delete selected pages  Del",
+  "留白不足时并排标题或缩小字号": "Fit tight margins by grouping titles or reducing font size",
+  "有 {0} 页改为并排标题": "Grouped titles on {0} pages"
 }

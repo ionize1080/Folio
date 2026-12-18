@@ -772,7 +772,7 @@
 
 
 .bookmark-panel.bp-chapters .bp-subgrid {row-gap:16px;}
-.bookmark-panel.bp-chapters .bp-check:has([data-field="skipExisting"]) {grid-column:1/-1;}
+.bookmark-panel.bp-chapters .bp-check:has([data-field="skipExisting"],[data-field="compact"]) {grid-column:1/-1;}
 .bookmark-panel.bp-chapters .bp-note {overflow-wrap:anywhere;}
 @media (min-width:1000px) {
   .bookmark-panel.bp-chapters .bp-fields {padding-bottom:16px;}

@@ -12,6 +12,7 @@ export function chapterFields({scope,level,input,select,check}) {
     input("color","文字颜色","color",'value="#193956"')+check("rule","显示装饰线")+
     check("bold","粗体")+check("italic","斜体")+
     check("style","沿用书签颜色和字形")+check("avoid","自动避开已有内容")+
+    check("compact","留白不足时并排标题或缩小字号")+
     check("skipExisting","跳过已有的同类标题")+'</div>';
 }
 
@@ -35,7 +36,7 @@ export function chapterEditor({field,value,yes,defaults}) {
         field("rule").checked=preset.rule;
         mode=next;
       }
-      show("labelPrefix",cover);show("avoid",!cover);
+      show("labelPrefix",cover);show("avoid",!cover);show("compact",!cover);
       for (const key of ["bold","italic"])field(key).disabled=yes("style");
       field("color").disabled=yes("style")&&!yes("rule");
       return t(cover?"同页标题合并为一张封面。点击标题跳到原位置，正文页码和书签保持不变。":
@@ -46,7 +47,7 @@ export function chapterEditor({field,value,yes,defaults}) {
       return {operation:"chapters",entries,position:value("position"),align:value("align"),font:value("font"),
         color:value("color"),bold:yes("bold"),italic:yes("italic"),rule:yes("rule"),avoid:yes("avoid"),
         size:Number(value("size")),margin:Number(value("margin")),labelPrefix:value("labelPrefix"),
-        skipExisting:yes("skipExisting"),style:yes("style")};
+        skipExisting:yes("skipExisting"),style:yes("style"),compact:yes("compact")};
     },
   };
 }
@@ -57,6 +58,7 @@ export function chapterWarnings(result,skipped) {
   if(result.signed)warnings.push(t("原文件含签名，修改后的副本需重新签署。"));
   if(result.existing)warnings.push(t("已跳过 {0} 页已有标题",[result.existing]));
   if(result.occupied)warnings.push(t("有 {0} 页留白不足，已跳过。页码 {1}",[result.occupied,numbers(result.occupiedPages)]));
+  if(result.compacted)warnings.push(t("有 {0} 页改为并排标题",[result.compacted]));
   if(result.moved)warnings.push(t("已在 {0} 页调整标题位置",[result.moved]));
   if(result.skipped)warnings.push(t("有 {0} 页无法排下标题，已跳过。页码 {1}",[result.skipped,numbers(result.invalidPages)]));
   if(result.smaller)warnings.push(t("已在 {0} 页缩小字号",[result.smaller]));

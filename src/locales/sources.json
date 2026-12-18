@@ -9277,5 +9277,11 @@
   ],
   "删除所选页面 Del": [
     "src/page-organizer.mjs"
+  ],
+  "留白不足时并排标题或缩小字号": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "有 {0} 页改为并排标题": [
+    "src/bookmark-chapters.mjs"
   ]
 }
