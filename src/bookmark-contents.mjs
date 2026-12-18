@@ -7,7 +7,7 @@ import { t } from "./i18n.mjs";
 
 const units={mm:72/25.4,cm:72/2.54,in:72,pt:1};
 const lengths=["width","height","marginLeft","marginRight","marginTop","marginBottom","indent","itemGap"];
-const fonts=[["noto","思源黑体"],["sans","无衬线体"],["serif","衬线体"],["mono","等宽字体"]];
+export const fonts=[["noto","思源黑体"],["sans","无衬线体"],["serif","衬线体"],["mono","等宽字体"]];
 const parts=[["title","目录标题"],["level1","第 1 级"],["level2","第 2 级"],["level3","第 3 级"],["numbers","页码"]];
 const options={
   classic:["#194b99","#194b99","#192639","#46586e","noto"],
@@ -64,6 +64,20 @@ export function contentsFields(scope,total,{input,select,check}) {
 }
 
 let catalog;
+export async function appendSystemFonts(select) {
+  catalog??=nativeRequest({command:"font-catalog"}).catch(error=>{catalog=null;throw error;});
+  const {fonts}=await catalog;
+  if (!select.isConnected || select.querySelector("optgroup"))return;
+  const group=document.createElement("optgroup");
+  group.label=t("本机字体");
+  for (const f of fonts) {
+    const option=new Option(f.name,"system:"+f.id);
+    option.translate=false;
+    group.append(option);
+  }
+  select.append(group);
+}
+
 export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page,total,writeFile,loadGroups}) {
   const styles=structuredClone(stored?.styles||{});
   let factor=units[value("units")] || 1;
@@ -85,18 +99,8 @@ export function contentsEditor({fieldsBox,field,value,yes,show,depth,stored,page
   let loading;
   const populate=()=>loading??=(async()=>{
     try {
-      catalog??=nativeRequest({command:"font-catalog"}).catch(error=>{catalog=null;throw error;});
-      const {fonts}=await catalog;
-      if (!fontSelect.isConnected) return;
-      const group=document.createElement("optgroup");
-      group.label=t("本机字体");
-      for (const f of fonts) {
-        const option=new Option(f.name,"system:"+f.id);
-        option.translate=false;
-        group.append(option);
-      }
-      fontSelect.append(group);
-      drawStyle();
+      await appendSystemFonts(fontSelect);
+      if (fontSelect.isConnected)drawStyle();
     } catch { loading=null; }
   })();
   const textGroup=fieldsBox.querySelector('[data-section="text"]');

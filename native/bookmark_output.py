@@ -31,6 +31,11 @@ def _entries(opts, count):
         title=compact(entry.get("title"))
         if opts.get("operation")=="contents" and opts.get("compactSpaces") is False:
             title="".join(ch if ch.isprintable() else " " for ch in str(entry.get("title") or "")[:4096]).strip()
+        if opts.get("operation")=="chapters":
+            raw=entry.get("title","")
+            if not isinstance(raw,str) or len(raw)>32768:
+                raise ValueError("书签数据无效")
+            title=" ".join("".join(ch for ch in raw if ch.isspace() or unicodedata.category(ch)!="Cc").split())
         depth=entry.get("level",1)
         fields=dict(title=title,level=depth if type(depth) is int and depth>0 else 1,
                     named=compact(entry.get("named")),color=entry.get("color") or "#192639",
@@ -404,6 +409,9 @@ def process(args):
                 if operation=="collect":
                     return collect(pdf,doc,opts)
                 return link_titles(pdf,doc,list(_entries(opts,len(pdf.pages))),opts,password,output)
+        if operation=="chapters":
+            from bookmark_chapters import chapters
+            return chapters(pdf,list(_entries(opts,len(pdf.pages))),opts,password,output,args["input"])
         if operation=="contents-list":
             from contents_refresh import inventory
             return dict(groups=inventory(pdf))

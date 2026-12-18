@@ -769,3 +769,22 @@
 .bookmark-panel .bates-review li .bates-manual input { min-width:0; }
 .bookmark-panel .bates-review li .bates-manual button { width:26px; padding:2px; min-height:30px; }
 .bookmark-panel .bates-review li:focus-within { background:var(--accent-soft); }
+
+
+.bookmark-panel.bp-chapters .bp-subgrid {row-gap:16px;}
+.bookmark-panel.bp-chapters .bp-check:has([data-field="skipExisting"]) {grid-column:1/-1;}
+.bookmark-panel.bp-chapters .bp-note {overflow-wrap:anywhere;}
+@media (min-width:1000px) {
+  .bookmark-panel.bp-chapters .bp-fields {padding-bottom:16px;}
+}
+
+
+/* Keep the whole sheet visible until the reader explicitly zooms in. */
+.bp-toc .bp-sheet>div.bp-paper {flex:1;}
+.bp-toc .bp-paper img:not(.enlarged) {
+  width:auto;height:auto;max-width:100%;max-height:100%;margin-inline:auto;
+}
+.bp-toc .bp-paper img.enlarged {height:auto;}
+@media (max-width:999px) {
+  .bp-toc .bp-preview .bp-sheet {height:clamp(205px,calc(100dvh - 236px),640px);}
+}

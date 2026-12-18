@@ -7530,7 +7530,8 @@
     "src/bookmark-contents.mjs"
   ],
   "沿用书签颜色和字形": [
-    "src/bookmark-contents.mjs"
+    "src/bookmark-contents.mjs",
+    "src/bookmark-chapters.mjs"
   ],
   "第 1 级": [
     "src/bookmark-contents.mjs"
@@ -9150,5 +9151,83 @@
   ],
   "手动输入…": [
     "src/bookmark-bates-ui.mjs"
+  ],
+  "封面与页边标题": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "在正文页印书签标题": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "标题位置": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "在正文前插入封面": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "正文页眉": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "正文页脚": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "页边距（pt）": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "封面页码前缀": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "显示装饰线": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "自动避开已有内容": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "跳过已有的同类标题": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "同页标题合并为一张封面。点击标题跳到原位置，正文页码和书签保持不变。": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "在书签指向的页面添加可搜索的标题。自动避让时会寻找附近留白，空间不足的页面会跳过。": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "原文件含签名，修改后的副本需重新签署。": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "已跳过 {0} 页已有标题": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "有 {0} 页留白不足，已跳过。页码 {1}": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "已在 {0} 页调整标题位置": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "有 {0} 页无法排下标题，已跳过。页码 {1}": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "已在 {0} 页缩小字号": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "已在 {0} 页缩小边距": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "标题较多，已增加 {0} 张续页": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "有 {0} 种字符缺少字形，请检查预览。": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "请选择可用的标题字体": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "页面预览": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "{0} 个标题 · {1} 页 · 正文第 {2} 页 · {3} pt": [
+    "src/bookmark-chapters.mjs"
+  ],
+  "标题位置无效": [
+    "src/bookmark-chapters.mjs"
   ]
 }

@@ -4970,6 +4970,8 @@ Object.assign(actions, {
   },
   "bookmark-tools":()=>openBookmarkTools("collect"),
   "bookmark-toc":()=>openBookmarkTools("toc"),
+  "bookmark-chapters":()=>openBookmarkTools("chapters"),
+  "bookmark-page-titles":()=>openBookmarkTools("page-titles"),
   "bookmark-master":()=>openBookmarkTools("master"),
   "bookmark-binding":()=>openBookmarkTools("binding"),
   "bookmark-auto":()=>openBookmarkTools("auto"),

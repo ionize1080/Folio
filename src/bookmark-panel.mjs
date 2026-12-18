@@ -5,6 +5,7 @@ import { icon } from "./icons.mjs";
 import { t, getLanguage } from "./i18n.mjs";
 import { makeNode, depths } from "./model.mjs";
 import { topicIndex, joinAdjacent, sortOutline, appendChildTitles, flattenOutline } from "./bookmark-organize.mjs";
+import { chapterFields, chapterEditor, chapterWarnings } from "./bookmark-chapters.mjs";
 import { batesFields, reviewBates } from "./bookmark-bates-ui.mjs";
 import { proofLanguages, reviewTitles } from "./bookmark-proof-ui.mjs";
 import { insertGenerated, pageRange } from "./generation.mjs";
@@ -24,6 +25,7 @@ const tools = [
   ["proof","校对标题","text-lines","拼写建议来自本机词典。中文检查重复标点、多余空格和异常字符。仅应用确认的修正。"],
   ["organize","整理层级","branch","将末级标题提到索引首层，原章节名指向对应小节。原书签保留在前。"],
   ["toc","创建目录页","contents","生成带跳转链接的目录页，原书签和批注随正文移动。"],
+  ["chapters","封面与页边标题","text-lines","同页标题合并为一张封面。点击标题跳到原位置，正文页码和书签保持不变。"],
   ["binding","跨文件导航","folder","在每份 PDF 副本中加入共同书签，点击文件标题即可跳转。按下方顺序保存到新文件夹，原文件不变。"],
   ["links","标题转链接","link","将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。"],
   ["sort","按书签排页","pages","每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。"],
@@ -88,6 +90,7 @@ function fields(tool,total,hasSelection) {
     check("removeAppended","移除已追加的子书签");
   if(tool==="proof")return scope+select("dictionary","拼写词典",[["","仅检查排版"]])+
     check("punctuation","同时检查标点与空格")+check("capitals","检查全大写单词");
+  if(tool==="chapters")return chapterFields({scope,level,input,select,check});
   if(tool==="toc")return contentsFields(scope,total,{input,check,select});
   if(tool==="binding")return input("bindingTitle","导航组及文件夹名称","text",'maxlength="128" required')+
     select("navPosition","插入位置",[["first","书签树开头"],["last","书签树末尾"]])+
@@ -135,7 +138,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const history=new Map();
   const proofDraft={},headingCache={edits:new Map()};
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
-  let contents,contentsState,livePreview=false,debounce,zoomed=false;
+  let contents,contentsState,chapters,livePreview=false,debounce,zoomed=false,previewIndex=1;
   const inventory=()=>names??=rpc("destinations",{includeAliases:true});
   const current=id=>!closed && rev===id;
   const status=s=>{message.textContent=s;message.title=s;};
@@ -171,6 +174,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const pages=()=>pageRange(value("pages"),total,value("parity"));
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
+    if(chapters)q(".hint").textContent=chapters.visibility(show);
     contents?.visibility();
     if(contents){
       const on=master();
@@ -271,7 +275,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       const level=d.get(n.id)+1;
       while(parents.length && parents.at(-1)>=level)parents.pop();
       if (!selected.has(n.id) || level<min || (max && level>max)) continue;
-      const title=tool==="print"?n.title.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"").trim():n.title;
+      const title=tool==="print"||tool==="chapters"?n.title.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"").trim():n.title;
       const head={title,level:parents.length+min,color:n.color,bold:n.bold,italic:n.italic};
       if (!title?.trim()) {skipped++;continue;}
       if (localTarget(n.target,total)) {
@@ -426,14 +430,26 @@ export function bookmarkPanel(ctx,initial="collect") {
     indicator.textContent=result.page+" / "+result.count;
     controls.append(setPage(-1),indicator,setPage(1));
     const image=new Image();
-    image.alt=t("目录预览");image.src="data:image/png;base64,"+result.preview;
+    previewIndex=result.page;
+    image.alt=t(chapters?"页面预览":"目录预览");image.src="data:image/png;base64,"+result.preview;
     const zoom=document.createElement("button");
     const area=document.createElement("div");
     area.className="bp-paper";
+    function positionSheet(){
+      if (!area.isConnected || !image.naturalWidth) return;
+      const vertical=chapters?value("position"):"top";
+      const horizontal=chapters?value("align"):"left";
+      area.scrollTop=zoomed?(area.scrollHeight-area.clientHeight)*(vertical==="cover" ? .5 : vertical==="bottom" ? 1 : 0):0;
+      area.scrollLeft=zoomed?(area.scrollWidth-area.clientWidth)*(horizontal==="center" ? .5 : horizontal==="right" ? 1 : 0):0;
+    }
+    image.onload=positionSheet;
+    image.width=Math.max(1,Math.round(result.width||1));
+    image.height=Math.max(1,Math.round(result.height||1));
     function updateZoom(){
       image.classList.toggle("enlarged",zoomed);
       zoom.innerHTML=icon(zoomed?"zoom-out":"zoom");
-      zoom.title=zoom.ariaLabel=t(zoomed?"适合宽度":"放大预览");
+      zoom.title=zoom.ariaLabel=t(zoomed?"适合页面":"放大预览");
+      positionSheet();
     }
     zoom.onclick=image.onclick=()=>{zoomed=!zoomed;updateZoom();};
     updateZoom();
@@ -444,10 +460,10 @@ export function bookmarkPanel(ctx,initial="collect") {
     area.append(image);box.append(controls,area);out.replaceChildren(box);
     out.classList.remove("bp-stale");
     if (!livePreview && window.innerWidth<1000)
-      out.scrollIntoView({block:"nearest",behavior:"instant"});
+      out.scrollIntoView({block:"start",behavior:"instant"});
     livePreview=true;
   }
-  const needsPreview=()=>["collect","auto","toc","links","binding","bates"].includes(tool);
+  const needsPreview=()=>["collect","auto","toc","links","binding","bates","chapters"].includes(tool);
   function invalidate() {
     rev++;
     headingCache.clear?.();
@@ -457,11 +473,11 @@ export function bookmarkPanel(ctx,initial="collect") {
     clearTimeout(debounce);
     note("");status("");
     if(tool==="binding")bundle.resetDetails();
-    if (contents && livePreview) out.classList.add("bp-stale");
+    if ((contents||chapters) && livePreview) out.classList.add("bp-stale");
     else {
       out.classList.remove("bp-stale");
       out.replaceChildren();
-      if (contents) {
+      if (contents||chapters) {
         const empty=document.createElement("div");
         empty.className="bp-no-sheet";
         empty.innerHTML=icon("contents");
@@ -581,6 +597,23 @@ export function bookmarkPanel(ctx,initial="collect") {
         status(t("将移动 {0} 页",[plan.moved]));
         return;
       }
+      if(chapters) {
+        const {entries,skipped}=selectedEntries();
+        if(!entries.length){status("当前范围没有可用的本地跳转书签");return;}
+        const options=chapters.options(entries);
+        const result=await native({...options,preview:true,previewPage:page});
+        if(!current(id))return;
+        note(chapterWarnings(result,skipped));
+        if(!result.count) {
+          out.replaceChildren();livePreview=false;
+          status(t("当前范围没有可写入的结果"));return;
+        }
+        previewSheet(result);
+        ready(result.items,()=>saveCopy(options,options.position==="cover"?"covers":"titles"));
+        status(t("{0} 个标题 · {1} 页 · 正文第 {2} 页 · {3} pt",
+          [result.items,result.count,result.target,result.usedSize]));
+        return;
+      }
       if(tool==="toc" || tool==="links") {
         const multi=master();
         const {entries,skipped}=multi?{entries:[],skipped:0}:selectedEntries();
@@ -650,10 +683,11 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key))||tools[0];
+    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key))||tools[0];
     tool=entry[0];
-    contents=null;livePreview=false;zoomed=false;
-    dialog.classList.toggle("bp-toc",tool==="toc");
+    contents=chapters=null;livePreview=false;zoomed=false;previewIndex=1;
+    dialog.classList.toggle("bp-toc",tool==="toc"||tool==="chapters");
+    dialog.classList.toggle("bp-chapters",tool==="chapters");
     dialog.classList.toggle("bp-binding",tool==="binding");
     dialog.classList.toggle("bp-auto",tool==="auto");
     dialog.classList.toggle("bp-bates",tool==="bates");
@@ -667,9 +701,9 @@ export function bookmarkPanel(ctx,initial="collect") {
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
-      sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,
+      sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
-      scope:chosen.size&&["targets","number","print","bates"].includes(tool)?"selected":"all",
+      scope:chosen.size&&["targets","number","print","bates","chapters"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
       const v=defaults[el.dataset.field];
@@ -688,12 +722,16 @@ export function bookmarkPanel(ctx,initial="collect") {
         show:(key,on)=>field(key).parentElement.hidden=!on,depth,
         stored:contentsState,page:S.page,total,writeFile,loadGroups:()=>native({operation:"contents-list"})});
     }
+    if(tool==="chapters"){
+      chapters=chapterEditor({field,value,yes,defaults});
+      if(key==="page-titles")field("position").value="top";
+    }
     if(tool==="binding")bundle.bind();
     if(key==="print-list")field("extent").value="list";
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();
-    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort"].includes(tool)?"另存副本…":["collect","auto"].includes(tool)?"生成书签":"应用";
+    apply.textContent=tool==="print"?"打开打印预览":["toc","links","sort","chapters"].includes(tool)?"另存副本…":["collect","auto"].includes(tool)?"生成书签":"应用";
     if(tool==="binding")apply.textContent=t("选择保存位置…");
     invalidate();
     if(tool==="proof"){
@@ -729,10 +767,14 @@ export function bookmarkPanel(ctx,initial="collect") {
       if(tool==="auto"&&headingCache.scan&&!["pages","parity"].includes(event.target.dataset.field))
         debounce=setTimeout(()=>refresh(),120);
       if (contents && livePreview) debounce=setTimeout(()=>refresh(),420);
+      if (chapters && livePreview && startNodes.length<150) debounce=setTimeout(()=>refresh(previewIndex),480);
     }
     else refresh();
   };
-  preview.onclick=()=>refresh();
+  preview.onclick=()=>{
+    if(chapters&&window.innerWidth<1000)livePreview=false;
+    refresh(chapters?previewIndex:1);
+  };
   apply.onclick=async()=>{
     if(writing||!execute)return;
     const run=execute;

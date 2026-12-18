@@ -23,7 +23,7 @@ if not accepted:
     raise RuntimeError('Core acceptance must pass for this exact commit')
 jobs = api(f'runs/{run}/jobs?per_page=100')['jobs']
 expected = {'Build Windows and source archives'}
-expected.update('Windows ZIP / ' + name for name in '1 2 3 4 5 6 documents navigation editor updater review recognition bookmarks prepress languages'.split())
+expected.update('Windows ZIP / ' + name for name in '1 2 3 4 5 6 documents navigation editor updater review recognition bookmarks chapters prepress languages'.split())
 expected.update('Public PDF / ' + name for name in '1 2 3 4 incremental save bookmarks'.split())
 passed = {j['name']: j['html_url'] for j in jobs if j['conclusion'] == 'success'}
 if expected - passed.keys():

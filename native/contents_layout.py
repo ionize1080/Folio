@@ -273,7 +273,7 @@ class Contents:
             y+=gap
         return pages,heading,title_lines
 
-    def paint(self,doc,plan,index):
+    def paint(self,doc,plan,index,*,sheet=False):
         pages,heading,title_lines=plan
         page=doc.new_page(width=self.width,height=self.height)
 
@@ -320,7 +320,7 @@ class Contents:
         _,head=self.style("title")
         label_size,numbers=self.style("numbers")
         y=self.top
-        if not index or self.repeat:
+        if not sheet and (not index or self.repeat):
             for line in title_lines:
                 y+=heading*1.3
                 free=max(0,self.right-self.left-self.width_of(line,heading,head))
@@ -329,7 +329,7 @@ class Contents:
             page.draw_line((self.left,y+11),(self.right,y+11),width=1,color=head[3])
         links=[]
         for row,left,baseline,line,size,style,label,right in pages[index]:
-            rtl=right_first(row["title"])
+            rtl=not sheet and right_first(row["title"])
             length=self.width_of(line,size,style)
             origin=self.right-(left-self.left)-length if rtl else left
             put(origin,baseline,line,size,style)
@@ -342,7 +342,7 @@ class Contents:
                     page.draw_line((start,baseline-1),(end,baseline-1),width=.65,dashes=dash,color=(.52,.60,.7))
             if row["page"]:
                 h=max(size,label_size if label else 0)
-                x1,x2=(self.left,self.right-(left-self.left)) if rtl else (left,self.right)
+                x1,x2=(self.left,self.right-(left-self.left)) if rtl else (left,right if sheet else self.right)
                 rect=[max(0,x1-2),max(0,self.height-baseline-h*.25),
                       min(self.width,x2+2),min(self.height,self.height-baseline+h)]
                 links.append((rect,row))
