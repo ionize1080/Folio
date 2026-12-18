@@ -5,6 +5,8 @@ import {draggedSections, pagePositions, capturePageView, restorePageSelection, v
 import {bookmarkPanel} from "./bookmark-panel.mjs";
 import {textOutlines} from "./text-outlines-ui.mjs";
 import {defaultBookmark, sectionRanges} from "./bookmark-navigation.mjs";
+import {formatPreset} from "./bookmark-presets.mjs";
+import {installBookmarkPresets} from "./bookmark-presets-ui.mjs";
 import {archiveProfile} from "./archive-profile.mjs";
 import { annotationRect } from "./annotation-style.mjs";
 import { replyNote, removeComment } from "./review-model.mjs";
@@ -3150,18 +3152,20 @@ function showTargetMarker() {
     toast("目标已微调，可撤销");
   };
 }
-function createBookmark(where = "after", selection = null) {
+function createBookmark(where = "after", selection = null, preset = null) {
   if (!S.pdf) return;
   const ref = selectedNode(),
     n = makeNode(selection?.text || "新书签", selection?.page || S.page),
     point = selection?.point || visiblePdfPoint();
-  defaultBookmark(n,settings,point,S.scale);
+  const prefs=preset&&preset.zoom!=="default"?{...settings,bookmarkZoom:preset.zoom}:settings;
+  defaultBookmark(n,prefs,point,selection?.scale??S.scale);
+  if(preset)formatPreset(n,preset);
   const out = insertGenerated(S.nodes, [n], where, ref?.id);
   S.selected = new Set([n.id]);
   if (ref) S.collapsed.delete(ref.id);
   commit(out);
   reveal(n.id);
-  renameInline();
+  if(!preset)renameInline();
 }
 function renameInline() {
   const n = selectedNode();
@@ -5872,6 +5876,7 @@ $("#welcome-recents-clear")?.addEventListener("click", () => {
   window.desktop?.removeRecentFile?.("*").then(renderWelcomeRecents).catch(() => {});
 });
 const workspace = installWorkspace({ S, settings, actions, goPage, guarded, getSidebar: () => thumbnailSidebar });
+installBookmarkPresets({S,session:documentSession,surface,actions,add:createBookmark,guarded,modal,closeModal,choose,writeFile,toast});
 void renderWelcomeRecents();
 installTextContextMenu({ guard: guarded });
 

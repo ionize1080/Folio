@@ -9897,5 +9897,104 @@
   ],
   "关联文件": [
     "src/bookmark-match-ui.mjs"
+  ],
+  "摘要": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "总页数": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "文件名": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "页面首行": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "选中文字": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "首行": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "选区": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "页面已切换，请在目标页重试": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "当前页没有可用文字，请先执行 OCR 或选择其他模板": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "已添加书签，可撤销": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "管理常用书签标题": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "常用标题": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "新增模板": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "删除模板": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "同级之后": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "作为子书签": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "根级末尾": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "跟随偏好": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "继承缩放": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "当前缩放": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "指定颜色": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "当前页预览": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "选择左侧标题进行编辑，点击变量插入到光标处。保存后在书签侧栏一键使用。": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "保存模板": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "无法读取常用书签标题文件": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "最多可保存 200 个常用标题": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "已合并 {0} 个新模板，保存后生效。": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "已导出书签模板": [
+    "src/bookmark-presets-ui.mjs"
+  ],
+  "请检查标题模板、样式和插入位置": [
+    "src/bookmark-presets.mjs"
+  ],
+  "常用书签标题": [
+    "src/index.html"
+  ],
+  "管理模板…": [
+    "src/index.html"
+  ],
+  "点击管理模板，添加常用标题。": [
+    "src/index.html"
+  ],
+  "页标签": [
+    "src/bookmark-presets-ui.mjs"
   ]
 }

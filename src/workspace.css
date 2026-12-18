@@ -514,3 +514,71 @@ body .sidebar-mode-tabs > button { padding-inline: 4px; gap: 4px; }
 .comments-footer { justify-content:space-between; border-top:1px solid var(--line); color:var(--muted); font-size:12px; font-variant-numeric:tabular-nums; }
 #reply-source { margin:0 0 14px; border-left:3px solid var(--accent); padding:10px 14px; background:var(--panel2); overflow-wrap:anywhere; max-height:150px; overflow:auto; }
 #reply-text { resize:vertical; min-height:88px; }
+
+/* Saved bookmark titles stay available while reading and scrolling. */
+body .outline-panel .tree-tools .tree-preset-btn {
+  display:inline-grid;place-items:center;color:var(--muted);width:26px;min-width:26px;height:28px;
+  margin:0;padding:0;border-radius:var(--r-sm);
+}
+body .outline-panel .tree-tools .tree-preset-btn[aria-expanded=true] {background:var(--selected);color:var(--accent);}
+.tree-preset-btn svg {width:16px;height:16px;}
+.tree-preset-btn[aria-expanded=true] svg {fill:var(--accent);}
+.outline-panel:not([data-sidebar-mode="bookmarks"]) > #bookmark-presets,
+#bookmark-presets[hidden],#qm-empty[hidden] {display:none!important;}
+#bookmark-presets {flex:none;padding:6px 12px 10px;border-bottom:1px solid var(--line);min-width:0;}
+#bookmark-presets .qm-head {display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;}
+#bookmark-presets :is(.qm-head,b,button,small) {font-size:12px;}
+#bookmark-presets .qm-head b {font-weight:600;color:var(--muted);}
+#qm-manage {min-height:25px;padding:3px 5px;color:var(--accent);}
+#qm-buttons {display:flex;gap:5px;flex-wrap:wrap;overflow:auto;max-height:clamp(60px,16dvh,135px);overscroll-behavior:contain;padding:3px;margin:-3px;}
+#qm-buttons button {max-width:100%;border:1px solid var(--line);background:var(--panel2);font-size:12px;min-height:27px;padding:3px 9px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;}
+#qm-buttons button:hover {background:var(--selected);color:var(--accent);}
+.qm-tinted::before {content:"";background:var(--qm-color);display:inline-block;border-radius:50%;width:.65em;height:.65em;margin-inline-end:6px;box-shadow:0 0 0 1px var(--line);}
+#modal:has(#qm-editor) {width:min(760px,calc(100vw - 32px));}
+#qm-editor {display:grid;grid-template-columns:minmax(155px,30%) minmax(0,1fr);gap:18px;}
+#qm-editor .qm-library {display:flex;flex-direction:column;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;}
+#qm-list {display:flex;flex-direction:column;gap:2px;flex:1 1 0;max-height:390px;overflow:auto;padding:6px;min-height:125px;}
+#qm-list button {flex:none;display:block;text-align:start;min-height:30px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding:5px 9px;font-size:12.5px;}
+#qm-list button[aria-pressed=true] {background:var(--selected);color:var(--accent);box-shadow:inset 2px 0 var(--accent);}
+#qm-editor .qm-move {padding:6px;display:flex;align-items:center;justify-content:space-between;gap:2px;border-top:1px solid var(--line);}
+#qm-editor .qm-move button {width:30px;min-height:28px;padding:4px;display:grid;place-items:center;}
+#qm-editor .qm-form {min-width:0;}
+#qm-editor .qm-form label {font-size:12.5px;display:flex;flex-direction:column;gap:6px;min-width:0;margin:0;}
+#qm-editor :is(input:not([type=checkbox]),select){width:100%;min-width:0;min-height:34px;font-size:13px;}
+#qm-editor .qm-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px;}
+#qm-editor .qm-color{display:flex;align-self:end;align-items:center;gap:6px;justify-content:space-between;}
+#qm-editor .qm-color label{flex-direction:row;align-items:center;}
+#qm-editor input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);margin:0;}
+#qm-editor .qm-color input[type=color]{width:48px;min-width:38px;padding:2px;cursor:pointer;}
+#qm-insert,.qm-manage{display:flex;gap:6px;flex-wrap:wrap;}
+#qm-insert{margin:8px 0 16px;}
+#qm-insert button,.qm-manage button {font-size:12px;padding:4px 8px;min-height:26px;}
+#qm-insert button {color:var(--accent);background:var(--accent-soft);}
+#qm-insert button:hover {background:var(--selected);}
+.qm-manage{margin-top:10px;justify-content:flex-start;}
+.qm-manage button:last-child{margin-left:auto;}
+.qm-sample{margin-top:16px;display:grid;gap:4px;border-top:1px solid var(--line);padding-top:10px;}
+.qm-sample small{color:var(--muted);font-size:12px;}
+#qm-example{font-size:14px;line-height:1.5;overflow-wrap:anywhere;max-height:65px;overflow:auto;}
+#qm-status{margin:8px 0 0;font-size:12px;line-height:1.5;}
+@container (max-width:280px){
+  body .outline-panel .tree-tools {padding-inline:5px;gap:1px;}
+  body .outline-panel .tree-tools button {font-size:11px;padding-inline:4px;}
+  body .outline-panel .tree-add-btn{margin-left:0;}
+  html[lang=en] .tree-tools [data-action=tree-menu] i{display:none;}
+}
+@media(max-width:610px){
+  #qm-editor{grid-template-columns:minmax(0,1fr);}
+  #qm-list{min-height:95px;}
+}
+
+@media(max-height:700px){
+  #modal:has(#qm-editor){max-height:calc(100dvh - 24px);}
+  #modal:has(#qm-editor) :is(.modal-header,#modal-footer){padding-block:10px;}
+  #modal:has(#qm-editor) #modal-body{max-height:calc(100dvh - 156px);padding-block:12px;gap:6px;}
+  #qm-editor .qm-options{gap:8px 14px;}
+  #qm-insert{margin-block:6px 10px;}
+  #qm-editor .qm-sample{margin-top:10px;padding-top:6px;}
+  #modal:has(#qm-editor) .qm-manage{margin-top:4px;}
+  #qm-status{margin-top:3px;}
+}

@@ -281,10 +281,18 @@
           ><button data-action="tree-menu" data-doc>
             整理 <i data-icon="chevron"></i>
           </button
+          ><button type="button" data-action="bookmark-presets" class="tree-preset-btn" title="常用书签标题" aria-label="常用书签标题" aria-controls="bookmark-presets" aria-expanded="false" data-doc>
+            <i data-icon="bookmark-star"></i>
+          </button
           ><button data-action="add" class="tree-add-btn" title="新增同级书签 Ctrl+Shift+B" data-doc>
             <i data-icon="plus"></i>
           </button>
         </div>
+        <section id="bookmark-presets" aria-label="常用书签标题" hidden>
+          <div class="qm-head"><b>常用标题</b><button id="qm-manage" data-doc>管理模板…</button></div>
+          <div id="qm-buttons"></div>
+          <small id="qm-empty" hidden>点击管理模板，添加常用标题。</small>
+        </section>
         <div
           id="tree"
           role="tree"
