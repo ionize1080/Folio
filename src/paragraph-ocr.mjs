@@ -68,26 +68,65 @@ export function suspectEncoding(value) {
   return /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ufffd]/u.test(value||"");
 }
 
-export function paragraphText(blocks) {
+// Track the OCR box for each doubtful word through the same row and
+// spacing decisions as the textarea. Text offsets are UTF-16 throughout.
+export function paragraphProof(blocks) {
   const lines=[];
-  for (const b of blocks) {
-    const text=b.text?.trim();
+  for (const block of blocks) {
+    const text=block.text?.trim();
     if (!text) continue;
-    const xs=b.quad.map(p=>p[0]),ys=b.quad.map(p=>p[1]);
+    const xs=block.quad.map(p=>p[0]),ys=block.quad.map(p=>p[1]);
     const x=Math.min(...xs),y=Math.min(...ys),top=Math.max(...ys);
     const center=(y+top)/2,height=Math.max(1,top-y);
-    const last=lines.at(-1);
+    const last=lines.at(-1), part={x,text,block};
     if (last && Math.abs(last.center-center)<.45*Math.min(last.height,height))
-      last.parts.push({x,text});
-    else lines.push({center,height,parts:[{x,text}]});
+      last.parts.push(part);
+    else lines.push({center,height,parts:[part]});
   }
-  return lines.map(line=>line.parts.sort((a,b)=>a.x-b.x).map(p=>p.text)
-    .reduce((s,next)=>{
-      if (!s) return next;
-      const tight=/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}（【「『(\[/\-]$/u.test(s) ||
-        /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}）】」』、，。！？,.!?:)\]]/u.test(next);
-      return s+(tight?"":" ")+next;
-    },"")).join("\n");
+  const issues=[];
+  let text="";
+  for (const {parts} of lines) {
+    if (text) text+="\n";
+    let previous="";
+    for (const part of parts.sort((a,b)=>a.x-b.x)) {
+      if (previous && !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}（【「『(\[/\-]$/u.test(previous) &&
+          !/^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}）】」』、，。！？,.!?:)\]]/u.test(part.text))
+        text+=" ";
+      const start=text.length, b=part.block;
+      previous=part.text;
+      text+=previous;
+      if (b.needsReview || b.confidence<.85)
+        issues.push({start,end:text.length,quad:b.quad,recovered:b.diagnostic?.reasons?.includes("glyph-retry") ? previous : ""});
+    }
+  }
+  return {text,issues};
+}
+
+export const paragraphText=blocks=>paragraphProof(blocks).text;
+
+// Preserve location after typing before a suspect word. A repeated
+// character may make a minimal diff ambiguous, so prefer the real edit
+// selection when it exactly explains the change. Do not jump to a stale
+// match after a paste across several OCR blocks.
+export function rebaseIssues(issues, before, after, selection) {
+  if (!issues.length || before===after) return issues;
+  const delta=after.length-before.length;
+  let [left,right]=selection || [0,before.length];
+  if (!selection || right+delta<left || !after.startsWith(before.slice(0,left)) ||
+      !after.endsWith(before.slice(right))) {
+    left=0;
+    while (left<before.length && before[left]===after[left]) left++;
+    right=before.length;
+    while (right>left && right+delta>left && before[right-1]===after[right+delta-1]) right--;
+  }
+  return issues.flatMap(issue=>{
+    const {start,end}=issue;
+    if (end<=left) return [issue];
+    if (start>=right) return [{...issue,start:start+delta,end:end+delta}];
+    if (left<=start && right>=end && (left<start || right>end)) return [];
+    const from=Math.min(start,left);
+    return [{...issue,start:from,end:Math.max(from,Math.max(end,right)+delta)}];
+  });
 }
 
 // Use UTF-16 ranges for the textarea, including supplementary glyphs.
@@ -103,18 +142,27 @@ export function reviewRange(value,location){
 }
 
 function selectDifference(input,location){
-  const [start,end]=reviewRange(input.value,location);
+  const [start,end]=location.start==null ? reviewRange(input.value,location) : [location.start,location.end];
   input.focus({preventScroll:true});
   input.setSelectionRange(start,end);
+  centerSelection(input);
+}
+
+function centerSelection(input){
+  if (!input.isConnected || !input.clientHeight || input.scrollHeight<=input.clientHeight) return;
   const probe=input.cloneNode(false);
   probe.removeAttribute("id");
   probe.tabIndex=-1;
   probe.setAttribute("aria-hidden","true");
   probe.style.cssText="position:absolute;visibility:hidden;min-height:0;height:1px;max-height:none;";
-  probe.style.width=input.offsetWidth+"px";
-  probe.value=input.value.slice(0,start);
+  probe.style.width=(input.clientWidth+input.clientLeft*2)+"px";
+  probe.style.overflow="hidden";
   input.after(probe);
-  input.scrollTop=probe.scrollHeight-input.clientHeight/2;
+  probe.value=input.value.slice(0,input.selectionStart);
+  const first=probe.scrollHeight-parseFloat(getComputedStyle(input).lineHeight);
+  probe.value=input.value.slice(0,input.selectionEnd);
+  const last=probe.scrollHeight;
+  input.scrollTop=Math.min(first,(first+last-input.clientHeight)/2);
   probe.remove();
 }
 
@@ -134,7 +182,7 @@ function previewTools(area,result,review){
       (img.clientHeight-2*padY)/img.naturalHeight);
     const w=img.naturalWidth*ratio,h=img.naturalHeight*ratio;
     if(!(w>0&&h>0))return;
-    const x=img.offsetLeft+img.clientLeft+padX+ink.x*w;
+    const x=img.offsetLeft+img.clientLeft+(img.clientWidth-w)/2+ink.x*w;
     const y=img.offsetTop+img.clientTop+(img.clientHeight-h)/2+ink.y*h;
     Object.assign(marker.style,{left:(x-2)+"px",top:(y-2)+"px",
       width:(4+ink.w*w)+"px",height:(4+ink.h*h)+"px"});
@@ -144,56 +192,128 @@ function previewTools(area,result,review){
       viewport.scrollLeft=x+Math.min(ink.w*w,viewport.clientWidth*.8)/2-viewport.clientWidth/2;
     }
   }
-  const enlarge=on=>{
-    viewport.classList.toggle("expanded",on);
-    viewport.tabIndex=on?0:-1;
+  let explicitZoom=null;
+  const enlarge=(on,fitLine=false)=>{
+    viewport.classList.toggle("fit-line",fitLine);
+    viewport.classList.toggle("expanded",on||fitLine);
+    viewport.tabIndex=on||fitLine?0:-1;
     zoom.setAttribute("aria-pressed",String(on));
     zoom.textContent=t(on?"适合选区":"放大原图");
-    if(!on)viewport.scrollTop=viewport.scrollLeft=0;
+    if(!on&&!fitLine)viewport.scrollTop=viewport.scrollLeft=0;
     draw(true);
   };
-  zoom.onclick=()=>enlarge(!viewport.classList.contains("expanded"));
+  zoom.onclick=()=>{
+    explicitZoom=zoom.getAttribute("aria-pressed")!=="true";
+    enlarge(explicitZoom);
+  };
   img.onload=()=>draw(true);
   img.src="data:image/png;base64,"+pic;
   if(result.diagnostics?.excludedTextObjects)
     figure.querySelector("figcaption span").textContent=t("已排除相邻文字");
-  if(!review?.pageBox||!result.regionQuad?.length)return ()=>{};
-  new ResizeObserver(()=>draw()).observe(img);
-  const [left,,,top]=review.pageBox;
+  if(!result.regionQuad?.length)return ()=>{};
+  const resize=new ResizeObserver(()=>draw(true));
+  resize.observe(viewport);
+  resize.observe(img);
   const xs=result.regionQuad.map(q=>q[0]),ys=result.regionQuad.map(q=>q[1]);
-  const x0=Math.min(...xs)-left,y0=top-Math.max(...ys);
-  const width=Math.max(...xs)-left-x0,height=top-Math.min(...ys)-y0;
-  return location=>{
+  const left=Math.min(...xs),top=Math.max(...ys);
+  const width=Math.max(...xs)-left,height=top-Math.min(...ys);
+  return (location,zoomIn=true)=>{
     ink=null;
     marker.hidden=true;
     if(!location||!(width>0&&height>0))return;
-    let line=0;
-    const glyphs=[];
-    for(const g of review.model.originalLayout?.glyphs||[]){
-      if(g.text==="\n")line++;
-      else if(line===location.line&&!g.synthetic)glyphs.push(g);
+    let points=location.quad;
+    if(!points) {
+      if(!review?.pageBox)return;
+      const [l,,,t]=review.pageBox;
+      let line=0;
+      const glyphs=[];
+      for(const g of review.model.originalLayout?.glyphs||[]){
+        if(g.text==="\n")line++;
+        else if(line===location.line&&!g.synthetic)glyphs.push(g);
+      }
+      const chosen=location.glyphIndex==null?glyphs:[glyphs[location.glyphIndex]];
+      if(!chosen.length||chosen.some(g=>!g||!Number.isFinite(g.x+g.y+g.w+g.h)))return;
+      points=chosen.flatMap(g=>[[g.x+l,t-g.y],[g.x+l+g.w,t-g.y-g.h]]);
     }
-    const chosen=location.glyphIndex==null?glyphs:[glyphs[location.glyphIndex]];
-    if(!chosen.length||chosen.some(g=>!g||!Number.isFinite(g.x+g.y+g.w+g.h)))return;
-    const x=Math.min(...chosen.map(g=>g.x)),y=Math.min(...chosen.map(g=>g.y));
-    ink={x:(x-x0)/width,y:(y-y0)/height,
-      w:(Math.max(...chosen.map(g=>g.x+g.w))-x)/width,h:(Math.max(...chosen.map(g=>g.y+g.h))-y)/height};
-    if(img.naturalHeight>viewport.clientHeight*1.5)enlarge(true);
-    else draw(true);
+    const u=points.map(p=>(p[0]-left)/width),v=points.map(p=>(top-p[1])/height);
+    const x=Math.max(0,Math.min(...u)),y=Math.max(0,Math.min(...v));
+    ink={x,y,w:Math.min(1,Math.max(...u))-x,h:Math.min(1,Math.max(...v))-y};
+    if(!(ink.w>0 && ink.h>0)){ink=null;return;}
+    // A long OCR line should be legible in its entirety. Reserve the
+    // natural-size crop for an individual glyph or a manual zoom.
+    if(zoomIn && explicitZoom==null && img.naturalHeight>viewport.clientHeight*1.5) {
+      if(ink.w>.4) enlarge(false,true);
+      else enlarge(true);
+    } else draw(true);
   };
 }
 
+function proofNavigation(area,input,proof,punctuation,focusPreview) {
+  const status=area.querySelector(".hint"), jumps=area.querySelector(".proof-jumps");
+  const prev=area.querySelector("#paragraph-back"), next=area.querySelector("#paragraph-next");
+  const count=jumps.querySelector("span");
+  let index=-1, issues=proof.issues, value=input.value, selection;
+  function refresh(){
+    const n=issues.length;
+    jumps.hidden=!n;
+    prev.hidden=n<2;
+    count.hidden=n<2;
+    count.textContent=index<0 ? "" : (index+1)+" / "+n;
+    next.textContent=n===1?t("对照原图"):t("下一处");
+    status.textContent=(!proof.text ? t("未识别出文字，可对照原图输入。")
+      : !n ? t("请核对识别结果。")
+      : n===1 && issues[0].recovered ? t("请核对单独识别出的“{0}”。",[issues[0].recovered])
+      : t("有 {0} 处建议核对。",[n]))+" "+t("替换后可继续编辑或撤销。");
+  }
+  if (!issues.length) { refresh(); return; }
+  function jump(step){
+    if (!issues.length || input.disabled) return;
+    index=(index<0 ? (step>0?0:issues.length-1) : (index+step+issues.length)%issues.length);
+    const issue=issues[index];
+    selectDifference(input,issue);
+    focusPreview(issue);
+    refresh();
+  }
+  prev.onclick=()=>jump(-1);
+  next.onclick=()=>jump(1);
+  area.addEventListener("keydown",e=>{
+    if (e.key!=="F7" || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !issues.length) return;
+    e.preventDefault();
+    e.stopPropagation();
+    jump(e.shiftKey?-1:1);
+  });
+  input.addEventListener("beforeinput",e=>{
+    value=input.value;
+    let left=input.selectionStart, right=input.selectionEnd;
+    if (left===right && e.inputType==="deleteContentBackward") left=Math.max(0,left-1);
+    if (left===right && e.inputType==="deleteContentForward") right=Math.min(input.value.length,right+1);
+    selection=[left,right];
+  });
+  input.addEventListener("input",()=>{
+    const current=issues[index];
+    issues=input.value===proof.text || input.value===punctuation?.text ? proof.issues :
+      rebaseIssues(issues,value,input.value,selection);
+    index=current ? issues.findIndex(q=>q.quad===current.quad) : -1;
+    value=input.value;
+    selection=null;
+    focusPreview(null);
+    refresh();
+  });
+  refresh();
+  if (issues.length===1) focusPreview(issues[0],false);
+}
+
 export function reviewParagraph({modal,closeModal}, result, apply, review=null) {
-  const lines=result.blocks.filter(b=>b.text?.trim());
-  const uncertain=lines.filter(b=>b.needsReview || b.confidence<.85).length;
-  const value=paragraphText(lines);
+  const proof=paragraphProof(result.blocks), value=proof.text;
   const punctuation=review && reviewPunctuation(review.model,value);
   modal("核对段落文字",
     '<div class="paragraph-ocr"><figure><figcaption><span>原页选区</span>'+
     '<button type="button" id="paragraph-zoom" aria-pressed="false">放大原图</button></figcaption>'+
     '<div class="paragraph-original"><img alt="原页选区"><span class="proof-mark" aria-hidden="true" hidden></span></div></figure>'+
     '<label>识别文字<textarea id="paragraph-text" rows="5" maxlength="32768" dir="auto"></textarea></label>'+
-    '<p class="hint" role="status"></p>'+
+    '<div class="proof-status"><p class="hint" role="status"></p><div class="proof-jumps" hidden>'+
+    '<button type="button" id="paragraph-back" title="上一处（Shift+F7）" aria-keyshortcuts="Shift+F7">上一处</button>'+
+    '<span aria-live="polite"></span><button type="button" id="paragraph-next" title="定位核对处（F7）" aria-keyshortcuts="F7">下一处</button></div></div>'+
     (review?'<div class="transcription-choice"><label hidden><input type="checkbox" id="paragraph-shapes">沿用核对后的原字形</label><p aria-live="polite"></p>'+
       '<button type="button" id="paragraph-widths" hidden></button> <button type="button" id="paragraph-difference" hidden></button> <button type="button" id="paragraph-previous" hidden></button></div>':'')+
     '</div>',[
@@ -224,11 +344,14 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
     (value.split("\n").length>=4 || value.length>120));
   const focusPreview=previewTools(area,result,review);
   const input=area.querySelector("textarea");
+  new ResizeObserver(()=>{
+    if (input.selectionEnd>input.selectionStart) centerSelection(input);
+  }).observe(input);
   input.value=punctuation?.text ?? value;
-  area.querySelector(".hint").textContent=(!lines.length
-    ? t("未识别出文字，可对照原图输入。")
-    : uncertain ? t("有 {0} 处建议核对。",[uncertain]) : t("请核对识别结果。"))+
-    " "+t("替换后可继续编辑或撤销。");
+  if (value && !area.classList.contains("compare-rows")) {
+    const rows=value.split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/25)),0);
+    input.rows=Math.max(2,Math.min(5,rows+1));
+  }
   const button=document.querySelector("#paragraph-apply");
   const shapes=area.querySelector("#paragraph-shapes");
   const widths=area.querySelector("#paragraph-widths");
@@ -296,6 +419,7 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
   };
   input.addEventListener("input",update);
   update();
+  proofNavigation(area,input,proof,punctuation,focusPreview);
   input.focus();
   input.setSelectionRange(0,0);
   input.scrollTop=0;

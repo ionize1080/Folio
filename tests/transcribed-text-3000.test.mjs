@@ -2,9 +2,41 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft,reviewPunctuation} from "../src/transcribed-text.mjs";
 
-import {paragraphSelection,paragraphRegion,reviewRange} from "../src/paragraph-ocr.mjs";
+import {paragraphSelection,paragraphRegion,reviewRange,paragraphProof,rebaseIssues} from "../src/paragraph-ocr.mjs";
 
 import {visualRows,markMarginalOutlines} from "../src/flow-regions.mjs";
+
+
+test("review jumps use the sorted OCR line order and UTF-16 positions after spacing",()=>{
+  const block=(x,y,text,confidence=1,needsReview=false)=>({text,confidence,needsReview,
+    quad:[[x,y],[x+10,y],[x+10,y-10],[x,y-10]]});
+  const digit=block(42,31,"3",1,true);
+  digit.diagnostic={reasons:["glyph-retry"]};
+  const {text,issues}=paragraphProof([block(26,60,"test",.6),block(0,60,"𠮷ID"),
+    block(74,30,"章"),digit,block(5,31,"第"),block(0,11,"  ")]);
+  assert.equal(text,"𠮷ID test\n第3章");
+  assert.deepEqual(issues.map(q=>[q.start,q.end,text.slice(q.start,q.end),q.recovered]),
+    [[5,9,"test",""],[11,12,"3","3"]]);
+  assert.equal(issues[1].quad,digit.quad);
+  const inserted="另起一行\n"+text;
+  const moved=rebaseIssues(issues,text,inserted,[0,0]);
+  assert.deepEqual(moved.map(q=>inserted.slice(q.start,q.end)),["test","3"]);
+  assert.equal(moved[0].start,10);
+  assert.deepEqual(rebaseIssues(issues,text,"新段落",[0,text.length]),[]);
+});
+
+test("review jumps follow replacements, deletions and repeated symbols",()=>{
+  const marks=[{start:1,end:2,quad:[]},{start:4,end:6,quad:[]}];
+  const ranges=items=>items.map(s=>[s.start,s.end]);
+  const next=(s,range)=>ranges(rebaseIssues(marks,"333甲乙丙",s,range));
+  assert.deepEqual(next("3333甲乙丙",[0,0]),[[2,3],[5,7]]);
+  assert.deepEqual(next("3333甲乙丙",[2,2]),[[1,2],[5,7]]);
+  assert.deepEqual(next("33甲乙丙",[0,1]),[[0,1],[3,5]]);
+  assert.deepEqual(next("3𠮷3甲乙丙",[1,2]),[[1,3],[5,7]]);
+  assert.deepEqual(next("333甲第二项",[4,6]),[[1,2],[4,7]]);
+  assert.deepEqual(next("333甲乙",[5,6]),[[1,2],[4,5]]);
+  assert.deepEqual(next("333甲",[4,6]),[[1,2],[4,4]]);
+});
 
 test("a reverse-painted footer number stays independent of the body and the two marks",()=>{
   const at=(index,text,codes,xs,baseline,rule=false)=>({

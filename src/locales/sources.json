@@ -5474,10 +5474,12 @@
     "src/index.html"
   ],
   "上一处": [
-    "src/index.html"
+    "src/index.html",
+    "src/paragraph-ocr.mjs"
   ],
   "下一处": [
-    "src/index.html"
+    "src/index.html",
+    "src/paragraph-ocr.mjs"
   ],
   "每一页，都有章可循。": [
     "src/index.html"
@@ -8702,6 +8704,18 @@
     "src/paragraph-ocr.mjs"
   ],
   "已按原字形统一 {0} 处标点的全半角。": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "对照原图": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "上一处（Shift+F7）": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "定位核对处（F7）": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "请核对单独识别出的“{0}”。": [
     "src/paragraph-ocr.mjs"
   ]
 }

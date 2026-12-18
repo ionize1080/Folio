@@ -4309,5 +4309,9 @@
   "加粗 2 px": "Bold 2 px",
   "还原识别标点": "Restore OCR punctuation",
   "统一标点宽度": "Match punctuation widths",
-  "已按原字形统一 {0} 处标点的全半角。": "Matched punctuation width to repeated glyphs in {0} places."
+  "已按原字形统一 {0} 处标点的全半角。": "Matched punctuation width to repeated glyphs in {0} places.",
+  "对照原图": "Compare with original",
+  "上一处（Shift+F7）": "Previous suggestion (Shift+F7)",
+  "定位核对处（F7）": "Locate suggestion (F7)",
+  "请核对单独识别出的“{0}”。": "Check “{0}”, recognized separately."
 }

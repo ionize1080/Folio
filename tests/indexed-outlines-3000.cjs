@@ -69,7 +69,8 @@ const run=(...args)=>execFileSync(python,args,{windowsHide:true,encoding:"utf8"}
     assert.ok(await jump.isHidden()&&await compare.isHidden()&&await proof.isHidden());
     await shapes.check();
     await apply.click();
-    await input.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.matches(".page-edit-input:enabled") &&
+      !document.querySelector("#modal").open);
     assert.equal(await input.inputValue(),expected);
     await page.waitForFunction(()=>window.testState.flowDraftDirty&&!document.querySelector("#pe-done").disabled);
     await capture("shape-layout.png");
@@ -115,7 +116,8 @@ assert all(g.get('reviewKey') for g in second['glyphs'])
     if(!await page.locator(".page-edit-bar").count())
       await page.locator("[data-action=flow-edit]").first().click();
     await page.locator('.page-edit-hit[title="'+expected+'"]').first().click();
-    await input.waitFor();
+    await page.waitForFunction(()=>document.activeElement?.matches(".page-edit-input:enabled") &&
+      !document.querySelector("#modal").open);
     assert.equal(await input.inputValue(),expected);
     await page.keyboard.press("End");
     assert.equal(await input.evaluate(e=>e.selectionEnd),expected.length);
