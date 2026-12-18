@@ -201,8 +201,8 @@ def verify_selection(raw):
         page = doc[0]
         entries = [[i, *obj.get_bounds()] for i, obj in enumerate(page.get_objects(max_depth=1))]
         scope = dict(count=2, selected=entries[:1], exclude=entries[1:])
-        def render(selection, proof=None):
-            bitmap, hidden = paragraph_bitmap(page, 2, selection, proof)
+        def render(selection, proof=None, line=None):
+            bitmap, hidden = paragraph_bitmap(page, 2, selection, proof, line)
             samples = bytes(bitmap.buffer)
             bitmap.close()
             return samples, hidden
@@ -210,6 +210,9 @@ def verify_selection(raw):
         proof=[]
         assert render(dict(scope,proofSlots=True,exclude=[]),proof)==original
         assert proof==[entries[0][1:]]
+        line=[]
+        assert render(dict(scope,proofLine=6,exclude=[]),line=line)==original
+        assert line==[6,*entries[0][1:]]
         ink, count = render(scope)
         assert ink != original[0] and count == 1
         assert render(None) == original
@@ -224,6 +227,9 @@ def verify_selection(raw):
             proof=[]
             assert render({**scope, **args, 'proofSlots':True},proof)==original
             assert not proof
+            line=[]
+            assert render({**scope, **args, 'proofLine':6},line=line)==original
+            assert not line
         from unittest.mock import patch
         with patch.object(page, 'render', side_effect=RuntimeError('cancel')):
             try:
@@ -267,6 +273,39 @@ def verify_slot_retry():
         engine.recognize_txt=lambda crops:SimpleNamespace(txts=text,scores=[1,score])
         assert missing()==[]
     print('PASS bounded single-glyph retry, independent crop scores and review requirement')
+
+
+def verify_line_retry():
+    from types import SimpleNamespace
+    from ocr_diagnostics import recover_line
+    import numpy as np
+    region = [[110,300],[230,300],[230,240],[110,240]]
+    line = [3,120,250,210,290]
+    image = np.zeros((120,240,3),dtype=np.uint8)
+    engine = SimpleNamespace(load_img=lambda a:a)
+    blocks = [dict(text='2'), dict(text='5'), dict(text='•')]
+    def retry(txts=('2.5','2.5','2.5'),scores=(.98,.93,.99),source=line,original=blocks):
+        def read(crops):
+            assert len(crops)==3 and len({a.shape for a in crops})==3
+            return SimpleNamespace(txts=txts,scores=scores)
+        engine.recognize_txt=read
+        return recover_line(engine, image, region, source, original)
+    a=retry()
+    assert a==dict(text='2.5',agreements=3,confidence=.93,needsReview=True,
+                   quad=[[120,290],[210,290],[210,250],[120,250]])
+    assert retry(('2.5','25','2.5'))['agreements']==2
+    assert [b['text'] for b in blocks]==['2','5','•']
+    assert retry(original=[dict(text='2.5')]) is None
+    for values in (('2.5','2.6','25.'),('25','25','25'),('2.5\n3',)*3,('2\u202e.5',)*3,('2.5',)):
+        assert retry(values) is None
+    for scores in ((.89,.89,.89),(float('nan'),.8,.9),(.9,)):
+        assert retry(scores=scores) is None
+    for invalid in ([], [3,100,250,210,290], [3,120,250,210,301], [3,120,250,120,290],
+                    [True,*line[1:]], [129,*line[1:]]):
+        assert retry(source=invalid) is None
+    engine.recognize_txt=lambda crops:None
+    assert recover_line(engine, image, region, line, blocks) is None
+    print('PASS whole-line agreement, exact source crop, confidence and untouched blocks')
 
 
 def verify_series():
@@ -450,5 +489,6 @@ if __name__=='__main__':
             verify_selection(output.read_bytes())
             verify_interleaved(output)
             verify_slot_retry()
+            verify_line_retry()
             verify_series()
             verify_page_number(Path(folder)/'number.pdf')

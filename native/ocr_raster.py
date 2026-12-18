@@ -32,7 +32,7 @@ def uses_jpx(page):
                for obj in page.get_objects(filter=[raw.FPDF_PAGEOBJ_IMAGE]))
 
 
-def paragraph_bitmap(page, scale, selection, proof_slots=None):
+def paragraph_bitmap(page, scale, selection, proof_slots=None, proof_line=None):
     """Render text in a verified selection without painting nearby labels.
 
     Inspection can expand a Form while OCR works with the original page.
@@ -56,9 +56,12 @@ def paragraph_bitmap(page, scale, selection, proof_slots=None):
     seen, targets = set(), []
     proof = (proof_slots is not None and selection.get('proofSlots') is True
              and isinstance(selection.get('selected'), list) and 1 <= len(selection['selected']) <= 8)
+    length = selection.get('proofLine')
+    line = (proof_line is not None and type(length) is int and 2 <= length <= 128
+            and isinstance(selection.get('selected'), list) and 1 <= len(selection['selected']) <= length)
     for group in ('selected', 'exclude'):
         entries = selection.get(group)
-        if proof and group == 'exclude' and entries == []:
+        if (proof or line) and group == 'exclude' and entries == []:
             continue
         if not isinstance(entries, list) or not 0 < len(entries) <= 4096:
             return render()
@@ -94,6 +97,11 @@ def paragraph_bitmap(page, scale, selection, proof_slots=None):
             if proof:
                 proof_slots.extend([l+left, b+bottom, r+left, t+bottom]
                                    for _, l, b, r, t in selection['selected'])
+            if line:
+                # Use the same PDFium object boxes already checked above.
+                # Do not take a second, arbitrary crop from the caller.
+                _, x, y, r, t = zip(*selection['selected'])
+                proof_line.extend([length, min(x)+left, min(y)+bottom, max(r)+left, max(t)+bottom])
             return bitmap, len(hidden)
     finally:
         for obj in hidden:

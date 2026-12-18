@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft,reviewPunctuation} from "../src/transcribed-text.mjs";
+import {hasSourceShapes,needsTranscription,transcriptionPlan,transcribedDraft,reviewPunctuation,sourceLineCount} from "../src/transcribed-text.mjs";
 
-import {paragraphSelection,paragraphRegion,reviewRange,paragraphProof,rebaseIssues} from "../src/paragraph-ocr.mjs";
+import {paragraphSelection,paragraphRegion,reviewRange,paragraphProof,rebaseIssues,paragraphReadings} from "../src/paragraph-ocr.mjs";
 
 import {visualRows,markMarginalOutlines} from "../src/flow-regions.mjs";
 
@@ -131,6 +131,38 @@ const accept=async(cmd,payload)=>{
   assert.equal(payload.faces.length,1);
   return {keys:[restored]};
 };
+
+test("retry a single verified horizontal row, never infer labels from count alone",()=>{
+  const glyphs=[12,13,14,15].map((code,i)=>slot(code,i,{y:10,h:10,baseline:19}));
+  const model={...raw(glyphs),sources:[{index:0}]};
+  const object={index:0,type:"text",bounds:[0,20,40,30],glyphs,matrix:[1,0,.2,1,0,0]};
+  assert.equal(paragraphSelection(model,{objects:[object]}).proofLine,4);
+  assert.equal(paragraphSelection(model,{objects:[{...object,matrix:[0,1,-1,0,0,0]}]}),undefined);
+  for(const invalid of [{direction:"rtl"},{rotation:90},{text:"一\n二"},
+      {writingMode:"vertical-rl"},raw([...glyphs,slot(16,0,{baseline:19,h:10})]),
+      raw([glyphs[0],{...glyphs[1],baseline:40}]),raw([glyphs[0],{...glyphs[1],reviewKey:null}])])
+    assert.equal(sourceLineCount({...model,...invalid}),0);
+  const quad=[[0,30],[40,30],[40,20],[0,20]];
+  const candidate={text:"第2版)",agreements:3,confidence:.97,needsReview:true,quad};
+  const block={text:"第第2版）",quad,confidence:.9};
+  const readings=(line={},blocks=[block],base=model)=>paragraphReadings({
+    blocks,diagnostics:{lineCandidate:{...candidate,...line}}},base,[0,0,40,40]);
+  const [retried,original]=readings();
+  assert.equal(retried.proof.text,"第2版)");
+  assert.equal(original.proof.text,block.text);
+  assert.deepEqual(retried.proof.issues,[{start:0,end:1,quad:[[0,30],[8,20]]}]);
+  for(const invalid of [{agreements:1},{confidence:NaN},{confidence:.89},{quad:null},{text:"第2版"},
+      {text:"第第版)"},{text:"第\n2版)"},{needsReview:false}])
+    assert.equal(readings(invalid).length,1);
+  // The detector is already consistent. Never override it with a different digit.
+  assert.equal(readings({},[{...block,text:"第1版)"}]).length,1);
+  assert.equal(readings({},[block],{...model,direction:"rtl"}).length,1);
+  const [changed]=readings({text:"𠀀2版)"},[{...block,text:"𠀀𠀀2版）"}]);
+  assert.equal(changed.proof.issues[0].end,2);
+  const [number]=readings({text:"2.5"},[{...block,text:"25"}],raw(glyphs.slice(0,3)));
+  assert.equal(number.proof.text,"2.5");
+  assert.deepEqual([number.proof.issues[0].start,number.proof.issues[0].end],[1,2]);
+});
 
 test("locate count and repeated-letter discrepancies without splitting surrogate pairs",()=>{
   const glyphs=[slot(1,0),slot(2,1),{text:"\n",synthetic:true},slot(3,3),slot(1,4)];

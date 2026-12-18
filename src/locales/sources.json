@@ -8717,5 +8717,17 @@
   ],
   "请核对单独识别出的“{0}”。": [
     "src/paragraph-ocr.mjs"
+  ],
+  "识别方式": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "整行识别": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "分块识别": [
+    "src/paragraph-ocr.mjs"
+  ],
+  "两种识别结果不同，请对照原图。": [
+    "src/paragraph-ocr.mjs"
   ]
 }

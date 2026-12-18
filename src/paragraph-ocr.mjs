@@ -1,5 +1,6 @@
-import { transcriptionPlan, transcribedDraft, reviewPunctuation } from "./transcribed-text.mjs";
+import { transcriptionPlan, transcribedDraft, reviewPunctuation, sourceLineCount } from "./transcribed-text.mjs";
 import {turn} from "./page-coordinates.mjs";
+import {readingHistory} from "./ocr-proof-history.mjs";
 import {t} from "./i18n.mjs";
 
 const paragraphMargin=model=>Math.max(2,Math.min(6,(model.size||10)*0.25));
@@ -10,9 +11,9 @@ const paragraphMargin=model=>Math.max(2,Math.min(6,(model.size||10)*0.25));
 export function paragraphSelection(model,result){
   const wanted=new Set(model?.sources?.map(s=>s.index));
   if(!wanted.size||wanted.size>4096)return;
-  const selected=[],exclude=[];
+  const selected=[],exclude=[],lineGlyphs=[];
   let left=Infinity,bottom=Infinity,right=-Infinity,top=-Infinity;
-  let proofSlots=wanted.size<=8;
+  let proofSlots=wanted.size<=8, proofLine=sourceLineCount(model);
   for(const o of result.objects){
     if(!wanted.has(o.index))continue;
     if(o.type!=="text"||o.renderMode>2||!o.bounds?.every(Number.isFinite))return;
@@ -20,10 +21,22 @@ export function paragraphSelection(model,result){
     selected.push([o.index,x,y,r,t]);
     proofSlots &&= o.glyphs?.length===1 && !!o.glyphs[0].reviewKey &&
       !o.verticalMetrics && !o.matrix?.[1] && !o.matrix?.[2] && o.matrix?.[0]>0 && o.matrix[3]>0;
+    if (proofLine) {
+      if (o.verticalMetrics || o.matrix?.[1] || !(o.matrix?.[0]>0 && o.matrix[3]>0) ||
+          !o.glyphs?.length || lineGlyphs.length+o.glyphs.length>proofLine) proofLine=0;
+      else lineGlyphs.push(...o.glyphs);
+    }
     left=Math.min(left,x);bottom=Math.min(bottom,y);
     right=Math.max(right,r);top=Math.max(top,t);
   }
   if(selected.length!==wanted.size)return;
+  if (proofLine) {
+    const expected=model.originalLayout.glyphs.filter(g=>!g.synthetic && g.reviewKey);
+    lineGlyphs.sort((a,b)=>a.x-b.x);
+    if (lineGlyphs.length!==proofLine || !lineGlyphs.every((g,i)=>
+        g.reviewKey===expected[i].reviewKey && g.reviewCode===expected[i].reviewCode &&
+        Math.abs(g.x-expected[i].x)<.01)) proofLine=0;
+  }
   const pad=paragraphMargin(model);
   for(const o of result.objects){
     if(o.type!=="text"||wanted.has(o.index)||o.renderMode>2||!o.bounds?.every(Number.isFinite))continue;
@@ -34,7 +47,8 @@ export function paragraphSelection(model,result){
   }
   // For isolated unlabelled characters the page renderer can verify the
   // same object boxes and retry a slot missed by the line detector.
-  if(exclude.length||proofSlots)return {count:result.objects.length,selected,exclude,...(proofSlots&&{proofSlots:true})};
+  if(exclude.length||proofSlots||proofLine)return {count:result.objects.length,selected,exclude,
+    ...(proofSlots&&{proofSlots:true}),...(proofLine&&{proofLine})};
 }
 
 // The OCR renderer sees the PDF's own /Rotate, not any temporary viewer turn.
@@ -70,7 +84,7 @@ export function suspectEncoding(value) {
 
 // Track the OCR box for each doubtful word through the same row and
 // spacing decisions as the textarea. Text offsets are UTF-16 throughout.
-export function paragraphProof(blocks) {
+export function paragraphProof(blocks, boxes) {
   const lines=[];
   for (const block of blocks) {
     const text=block.text?.trim();
@@ -95,6 +109,7 @@ export function paragraphProof(blocks) {
       const start=text.length, b=part.block;
       previous=part.text;
       text+=previous;
+      boxes?.push({start,end:text.length,quad:b.quad});
       if (b.needsReview || b.confidence<.85)
         issues.push({start,end:text.length,quad:b.quad,recovered:b.diagnostic?.reasons?.includes("glyph-retry") ? previous : ""});
     }
@@ -103,6 +118,81 @@ export function paragraphProof(blocks) {
 }
 
 export const paragraphText=blocks=>paragraphProof(blocks).text;
+
+// Compare short rows by printed characters. Ignore detector-inserted spaces
+// and punctuation widths for navigation only, never for the stored reading.
+function lineIssues(first, line, model, pageBox, boxes) {
+  const tokens=text=>Array.from(text.matchAll(/\S/gu),m=>({
+    start:m.index, end:m.index+m[0].length,
+    key:"（）［］，：；！？".includes(m[0]) ? String.fromCharCode(m[0].charCodeAt(0)-0xfee0) : m[0],
+  }));
+  const whole=[{start:0,end:line.text.length,quad:line.quad}];
+  if (first.text.length>1024) return whole;
+  const a=tokens(first.text), b=tokens(line.text);
+  if (a.length>512 || !b.length || b.length>128) return whole;
+  const glyphs=model.originalLayout.glyphs.filter(g=>!g.synthetic && g.reviewKey);
+  const located=pageBox?.length===4 && pageBox.every(Number.isFinite) &&
+    glyphs.length===b.length && glyphs.every(g=>Number.isFinite(g.x+g.y+g.w+g.h));
+  const lengths=Array.from({length:a.length+1},()=>new Uint16Array(b.length+1));
+  for(let i=a.length-1;i>=0;i--) for(let j=b.length-1;j>=0;j--) {
+    lengths[i][j]=a[i].key===b[j].key ? 1+lengths[i+1][j+1] :
+      Math.max(lengths[i+1][j],lengths[i][j+1]);
+  }
+  function removed(token,j) {
+    if (b[j-1]?.key===token.key) return j-1;
+    // A short extra detection can be out of reading order, e.g. a stroke
+    // of '>' reported after the number. Locate it by its verified position.
+    if (located) {
+      const box=boxes.find(v=>v.start===token.start && v.end===token.end);
+      if (box) {
+        const center=box.quad.reduce((x,p)=>x+p[0],0)/box.quad.length-pageBox[0];
+        const found=glyphs.findIndex(g=>g.x<=center && g.x+g.w>=center);
+        if(found>=0)return found;
+      }
+    }
+    return Math.min(j,b.length-1);
+  }
+  const marks=new Set();
+  let i=0,j=0;
+  while(i<a.length || j<b.length) {
+    if (i<a.length && j<b.length && a[i].key===b[j].key) { i++; j++; }
+    else if (i<a.length && (j===b.length || lengths[i+1][j]>=lengths[i][j+1])) {
+      marks.add(removed(a[i++],j));
+    } else marks.add(j++);
+  }
+  const issues=[];
+  for(let at=0;at<b.length;at++) {
+    if(!marks.has(at))continue;
+    const start=at;
+    while (marks.has(at+1)) at++;
+    const quad=located ? glyphs.slice(start,at+1)
+      .flatMap(g=>[[pageBox[0]+g.x,pageBox[3]-g.y],[pageBox[0]+g.x+g.w,pageBox[3]-g.y-g.h]]) : line.quad;
+    issues.push({start:b[start].start,end:b[at].end,quad});
+  }
+  return issues.length ? issues : whole;
+}
+
+// Keep the original OCR blocks available. A second reading is only useful
+// when the original fails and every printed source code can be assigned
+// consistently. The caller still has to confirm the transcription.
+export function paragraphReadings(result, model, pageBox) {
+  const boxes=result.diagnostics?.lineCandidate ? [] : null;
+  const first=paragraphProof(result.blocks,boxes);
+  const original={proof:first,punctuation:model && reviewPunctuation(model,first.text)};
+  const line=result.diagnostics?.lineCandidate;
+  if (!model || !line || line.needsReview!==true || original.punctuation ||
+      !Number.isInteger(line.agreements) || line.agreements<2 || line.agreements>3 ||
+      !(line.confidence>=.9 && line.confidence<=1) || !sourceLineCount(model) ||
+      typeof line.text!=="string" || line.text.length>256 || line.text.includes("\n") ||
+      line.text===first.text || !Array.isArray(line.quad) || line.quad.length!==4 ||
+      !line.quad.every(p=>Array.isArray(p) && p.length===2 && p.every(Number.isFinite)) ||
+      transcriptionPlan(model,first.text).count) return [original];
+  const punctuation=reviewPunctuation(model,line.text);
+  if (!transcriptionPlan(model,punctuation?.text ?? line.text).count) return [original];
+
+  const proof={text:line.text,issues:lineIssues(first,line,model,pageBox,boxes),line:true};
+  return [{proof,punctuation},original];
+}
 
 // Preserve location after typing before a suspect word. A repeated
 // character may make a minimal diff ambiguous, so prefer the real edit
@@ -262,10 +352,11 @@ function proofNavigation(area,input,proof,punctuation,focusPreview) {
     next.textContent=n===1?t("对照原图"):t("下一处");
     status.textContent=(!proof.text ? t("未识别出文字，可对照原图输入。")
       : !n ? t("请核对识别结果。")
+      : proof.line && n===1 ? t("两种识别结果不同，请对照原图。")
       : n===1 && issues[0].recovered ? t("请核对单独识别出的“{0}”。",[issues[0].recovered])
       : t("有 {0} 处建议核对。",[n]))+" "+t("替换后可继续编辑或撤销。");
   }
-  if (!issues.length) { refresh(); return; }
+  if (!issues.length) return refresh;
   function jump(step){
     if (!issues.length || input.disabled) return;
     index=(index<0 ? (step>0?0:issues.length-1) : (index+step+issues.length)%issues.length);
@@ -274,10 +365,8 @@ function proofNavigation(area,input,proof,punctuation,focusPreview) {
     focusPreview(issue);
     refresh();
   }
-  prev.onclick=()=>jump(-1);
-  next.onclick=()=>jump(1);
   area.addEventListener("keydown",e=>{
-    if (e.key!=="F7" || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !issues.length) return;
+    if (input.hidden || input.disabled || e.key!=="F7" || e.altKey || e.ctrlKey || e.metaKey || e.isComposing || !issues.length) return;
     e.preventDefault();
     e.stopPropagation();
     jump(e.shiftKey?-1:1);
@@ -299,18 +388,25 @@ function proofNavigation(area,input,proof,punctuation,focusPreview) {
     focusPreview(null);
     refresh();
   });
-  refresh();
-  if (issues.length===1) focusPreview(issues[0],false);
+  return ()=>{
+    prev.onclick=()=>jump(-1);
+    next.onclick=()=>jump(1);
+    refresh();
+    if (issues.length===1) focusPreview(issues[0],false);
+  };
 }
 
 export function reviewParagraph({modal,closeModal}, result, apply, review=null) {
-  const proof=paragraphProof(result.blocks), value=proof.text;
-  const punctuation=review && reviewPunctuation(review.model,value);
+  const readings=paragraphReadings(result,review?.model,review?.pageBox);
+  let {proof,punctuation}=readings[0], value=proof.text;
   modal("核对段落文字",
     '<div class="paragraph-ocr"><figure><figcaption><span>原页选区</span>'+
     '<button type="button" id="paragraph-zoom" aria-pressed="false">放大原图</button></figcaption>'+
     '<div class="paragraph-original"><img alt="原页选区"><span class="proof-mark" aria-hidden="true" hidden></span></div></figure>'+
-    '<label>识别文字<textarea id="paragraph-text" rows="5" maxlength="32768" dir="auto"></textarea></label>'+
+    (readings.length===2 ? '<div class="proof-sources" role="group" aria-label="识别方式">'+
+      '<button type="button" id="paragraph-line" aria-pressed="true">整行识别</button>'+
+      '<button type="button" id="paragraph-blocks" aria-pressed="false">分块识别</button></div>' : '')+
+    '<label for="paragraph-text">识别文字<textarea id="paragraph-text" rows="5" maxlength="32768" dir="auto"></textarea></label>'+
     '<div class="proof-status"><p class="hint" role="status"></p><div class="proof-jumps" hidden>'+
     '<button type="button" id="paragraph-back" title="上一处（Shift+F7）" aria-keyshortcuts="Shift+F7">上一处</button>'+
     '<span aria-live="polite"></span><button type="button" id="paragraph-next" title="定位核对处（F7）" aria-keyshortcuts="F7">下一处</button></div></div>'+
@@ -343,11 +439,10 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
   area.classList.toggle("compare-rows",!!result.diagnostics?.paragraphPreview &&
     (value.split("\n").length>=4 || value.length>120));
   const focusPreview=previewTools(area,result,review);
-  const input=area.querySelector("textarea");
-  new ResizeObserver(()=>{
+  let input=area.querySelector("textarea");
+  const resize=new ResizeObserver(()=>{
     if (input.selectionEnd>input.selectionStart) centerSelection(input);
-  }).observe(input);
-  input.value=punctuation?.text ?? value;
+  });
   if (value && !area.classList.contains("compare-rows")) {
     const rows=value.split("\n").reduce((n,line)=>n+Math.max(1,Math.ceil(line.length/25)),0);
     input.rows=Math.max(2,Math.min(5,rows+1));
@@ -368,6 +463,7 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
     if(!widths.hidden){
       widths.textContent=corrected?t("还原识别标点"):t("统一标点宽度");
       widths.onclick=()=>{
+        if (input.disabled) return;
         const start=input.selectionStart,end=input.selectionEnd;
         const scroll=input.scrollTop;
         input.value=corrected?value:punctuation.text;
@@ -417,10 +513,48 @@ export function reviewParagraph({modal,closeModal}, result, apply, review=null) 
     shapes.onchange=explain;
     explain();
   };
-  input.addEventListener("input",update);
-  update();
-  proofNavigation(area,input,proof,punctuation,focusPreview);
-  input.focus();
-  input.setSelectionRange(0,0);
-  input.scrollTop=0;
+  // Each reading owns a native textarea. Switching readings keeps the
+  // draft, caret, undo stack and review positions in the other one.
+  const buttons=area.querySelectorAll(".proof-sources button");
+  const trackHistory=readings.length===2 ? readingHistory(area,()=>input) : null;
+  let active;
+  function activate(reading) {
+    if (input.disabled || active===reading) return;
+    if (active) {
+      active.checked=shapes.checked;
+      active.scroll=input.scrollTop;
+      input.hidden=true;
+      input.removeAttribute("id");
+    }
+    active=reading;
+    ({input,proof,punctuation}=reading);
+    value=proof.text;
+    input.hidden=false;
+    input.id="paragraph-text";
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(readings[i]===reading)));
+    update();
+    if (reading.checked!=null && !shapes.parentElement.hidden) {
+      shapes.checked=reading.checked;
+      shapes.onchange();
+    }
+    reading.navigation();
+    input.focus({preventScroll:true});
+    input.scrollTop=reading.scroll??0;
+  }
+  readings.forEach((reading,i)=>{
+    const field=reading.input=i ? input.cloneNode(false) : input;
+    if (i) {
+      field.hidden=true;
+      field.removeAttribute("id");
+      input.after(field);
+    }
+    field.value=reading.punctuation?.text ?? reading.proof.text;
+    field.setSelectionRange(0,0);
+    trackHistory?.(field);
+    field.addEventListener("input",update);
+    resize.observe(field);
+    reading.navigation=proofNavigation(area,field,reading.proof,reading.punctuation,focusPreview);
+    if(buttons[i])buttons[i].onclick=()=>activate(reading);
+  });
+  activate(readings[0]);
 }

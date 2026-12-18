@@ -3,12 +3,71 @@ const {execFileSync}=require("node:child_process");
 const python=process.env.FOLIO_PYTHON||path.resolve("native/runtime/python.exe");
 const run=(...args)=>execFileSync(python,args,{windowsHide:true,encoding:"utf8"});
 
+async function checkReadingDrafts(page,capture) {
+  // Replay a detector that read the two quotation marks twice. The live
+  // engine below tests the full document pipeline independently of this
+  // deliberately ambiguous fixture.
+  await page.evaluate(async()=>{
+    const {reviewParagraph}=await import("./paragraph-ocr.mjs");
+    const modal=document.querySelector("#modal");
+    const glyphs=Array.from("“窗口”",(text,i)=>({
+      text,x:10*i,y:10,w:9,h:10,baseline:19,reviewKey:"7".repeat(32),reviewCode:100+i,
+    }));
+    const quad=[[0,30],[40,30],[40,20],[0,20]];
+    const model={text:"“窗口”",originalLayout:{glyphs}};
+    const closeModal=()=>modal.close();
+    reviewParagraph({
+      closeModal,
+      modal(title,body,buttons){
+        modal.querySelector("#modal-title").textContent=title;
+        modal.querySelector("#modal-body").innerHTML=body;
+        const footer=modal.querySelector("#modal-footer");
+        footer.replaceChildren(...buttons.map(b=>{
+          const button=document.createElement("button");
+          button.textContent=b.text;
+          if(b.id)button.id=b.id;
+          button.onclick=b.run;
+          return button;
+        }));
+        modal.showModal();
+      },
+    },{
+      blocks:[{text:"““窗口””",quad,confidence:.9}],
+      diagnostics:{lineCandidate:{text:"“窗口”",needsReview:true,agreements:2,confidence:.94,quad}},
+    },()=>{}, {model,pageBox:[0,0,40,40]});
+  });
+  const input=page.locator("#paragraph-text"), blocks=page.locator("#paragraph-blocks");
+  const line=page.locator("#paragraph-line"), shapes=page.locator("#paragraph-shapes");
+  const selected=()=>input.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd));
+  assert.equal(await input.inputValue(),"“窗口”");
+  assert.ok(await shapes.isChecked());
+  await page.keyboard.press("F7");assert.equal(await selected(),"“");
+  await page.keyboard.press("F7");assert.equal(await selected(),"”");
+  await page.keyboard.press("Shift+F7");assert.equal(await selected(),"“");
+  await page.keyboard.press("Control+End");await page.keyboard.insertText("复核");
+  await blocks.click();assert.equal(await input.inputValue(),"““窗口””");
+  await page.keyboard.press("Control+Home");await page.keyboard.insertText("原稿");
+  await line.click();assert.equal(await input.inputValue(),"“窗口”复核");
+  await page.keyboard.press("Control+z");assert.equal(await input.inputValue(),"“窗口”");
+  await page.keyboard.press("Control+y");assert.equal(await input.inputValue(),"“窗口”复核");
+  await page.keyboard.press("Control+z");assert.equal(await input.inputValue(),"“窗口”");
+  await blocks.click();assert.equal(await input.inputValue(),"原稿““窗口””");
+  await page.keyboard.press("Control+z");assert.equal(await input.inputValue(),"““窗口””");
+  await line.click();await shapes.uncheck();
+  await blocks.click();await line.click();assert.equal(await shapes.isChecked(),false);
+  await shapes.check();await capture("separate-readings.png");
+  await page.locator("#modal-footer button").first().click();
+  await page.locator("#modal").waitFor({state:"hidden"});
+  console.log("PASS OCR drafts, per-reading undo/redo and independent punctuation jumps");
+}
+
 (async()=>{
   const {app,page,out,openPDF,errors,capture,close}=await require("./ui-audit-support.cjs")("indexed-outlines-3000");
   page.setDefaultTimeout(40000);
   const file=path.join(out,"unlabelled.pdf"),dest=path.join(out,"readable-"+Date.now()+".pdf");
   const expected="文字识别测试";
   try{
+    await checkReadingDrafts(page,capture);
     run("tests/indexed-outlines-3000.py",file);
     const original=fs.readFileSync(file);
     await page.evaluate(async()=>{

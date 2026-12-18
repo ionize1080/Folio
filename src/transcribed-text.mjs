@@ -16,6 +16,20 @@ function splitRows(glyphs){
 
 const printedGlyphs=row=>row.filter(g=>!g.synthetic&&!(!g.reviewKey&&/^\s$/u.test(g.text)));
 
+// Only ask for a second reading of a horizontal row with a verifiable
+// number of printed, unlabelled glyphs. Whitespace is not a shape.
+export function sourceLineCount(model) {
+  if (!hasSourceShapes(model) || model.rotation || model.direction==="rtl" ||
+      model.writingMode?.startsWith("vertical") || model.text?.includes("\n")) return 0;
+  const glyphs=printedGlyphs(model.originalLayout.glyphs);
+  if (glyphs.length<2 || glyphs.length>128) return 0;
+  const first=glyphs[0];
+  if (!glyphs.every((g,i)=>g.reviewKey && Number.isInteger(g.reviewCode) &&
+      Number.isFinite(g.x) && g.w>0 && g.h>0 && (!i || g.x>glyphs[i-1].x) &&
+      Math.abs(g.baseline-first.baseline)<=.55*Math.max(first.h,g.h))) return 0;
+  return glyphs.length;
+}
+
 // OCR can alternate between '(' and '（' for exactly the same printed
 // glyph. Only reconcile observed punctuation variants of the same code
 // in the same source face. Never normalize a user's edits or the rest of

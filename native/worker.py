@@ -286,7 +286,7 @@ def recognize(pdf,r,args):
   loaded=time.perf_counter()
   from ocr_raster import resolution,uses_jpx,jpx_image
   scale=resolution(page,number(args.get('dpi',180),72,300))
-  jpx=uses_jpx(page);recovered=False;excluded=0;proof_slots=[]
+  jpx=uses_jpx(page);recovered=False;excluded=0;proof_slots=[];proof_line=[]
   if jpx and args.get('_readerBitmap'):
    from ocr_raster import verified_bitmap
    img=verified_bitmap(page,scale,args['_readerBitmap']);recovered=True
@@ -301,7 +301,7 @@ def recognize(pdf,r,args):
   else:
    from ocr_raster import paragraph_bitmap
    selection=args.get('paragraphSelection') if args.get('region') and args.get('paragraphPreview') is True else None
-   bmp,excluded=paragraph_bitmap(page,scale,selection,proof_slots)
+   bmp,excluded=paragraph_bitmap(page,scale,selection,proof_slots,proof_line)
    img=bmp.to_pil().convert('RGB')
   w,h=img.size;rx=ry=0;region=args.get('region')
   if region:
@@ -360,6 +360,11 @@ def recognize(pdf,r,args):
    seen.append(b);unique.append(b)
   from ocr_reading_order import reading_order
   ordered=reading_order(unique)
+  if proof_line:
+   from ocr_diagnostics import recover_line
+   candidate=recover_line(ENGINES[key],np.asarray(img),region_quad,proof_line,ordered)
+   if candidate:diagnostics['lineCandidate']=candidate
+   recognized=time.perf_counter()
   if preview and not angle and not jpx and args.get('maskBoxes'):
    try:
     from bitmap_font import restore_line

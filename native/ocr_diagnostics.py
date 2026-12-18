@@ -108,6 +108,56 @@ def recover_slots(engine, image, region, slots, evidence):
     return recovered
 
 
+def recover_line(engine, image, region, line, blocks):
+    """Offer a separate, review-only transcript when the detector splits a row."""
+    import unicodedata
+    if not region or len(line) != 5:
+        return None
+    count, left, bottom, right, top = line
+    if type(count) is not int or not 2 <= count <= 128:
+        return None
+    if len(blocks) == 1 and len(''.join(blocks[0]['text'].split())) == count:
+        return None
+    h, w = image.shape[:2]
+    x, y = region[0]
+    x1, y1 = region[2]
+    if (not (x <= left < right <= x1 and y1 <= bottom < top <= y)
+            or w*h > 4_000_000 or max(w, h) > 8192):
+        return None
+    sx, sy = w/(x1-x), h/(y-y1)
+    l, t = max(0, int((left-x)*sx)-2), max(0, int((y-top)*sy)-2)
+    r, b = min(w, int((right-x)*sx)+3), min(h, int((y-bottom)*sy)+3)
+    if b-t < 9 or b-t > 1024 or not .6 <= (r-l)/(b-t) <= 80:
+        return None
+    try:
+        data = engine.load_img(image)
+        tight = data[t:b, l:r].copy()
+        pad = max(2, round((b-t)*.13))
+        padded = np.pad(tight, ((pad,pad), (pad,pad), (0,0)), constant_values=255)
+        crops = [tight, padded]
+        if data.shape != tight.shape and (data.shape != padded.shape or not np.array_equal(data,padded)):
+            crops.insert(0, data)
+        result = engine.recognize_txt(crops)
+        if len(result.txts) != len(crops) or len(result.scores) != len(crops):
+            return None
+        votes = {}
+        for value, score in zip(result.txts, result.scores):
+            text = value.strip()
+            if (not .9 <= float(score) <= 1 or len(text) > 256
+                    or len(''.join(text.split())) != count or
+                    any(c not in ' \u3000' and unicodedata.category(c)[0] in 'CMZ' for c in text)):
+                continue
+            votes.setdefault(text, []).append(float(score))
+    except (AttributeError, TypeError, ValueError, RuntimeError, ArithmeticError):
+        # A failed optional pass must leave the detector's readings intact.
+        return None
+    for text, scores in votes.items():
+        if len(scores) >= 2:
+            return dict(text=text, confidence=min(scores), agreements=len(scores),
+                        needsReview=True, quad=[[left,top],[right,top],[right,bottom],[left,bottom]])
+    return None
+
+
 def recognize_with_evidence(engine, image):
     from rapidocr.utils.process_img import map_boxes_to_original
     started=time.perf_counter()

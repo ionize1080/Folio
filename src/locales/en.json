@@ -4313,5 +4313,9 @@
   "对照原图": "Compare with original",
   "上一处（Shift+F7）": "Previous suggestion (Shift+F7)",
   "定位核对处（F7）": "Locate suggestion (F7)",
-  "请核对单独识别出的“{0}”。": "Check “{0}”, recognized separately."
+  "请核对单独识别出的“{0}”。": "Check “{0}”, recognized separately.",
+  "识别方式": "OCR results",
+  "整行识别": "Whole line",
+  "分块识别": "Text blocks",
+  "两种识别结果不同，请对照原图。": "The readings differ. Check the original image."
 }
