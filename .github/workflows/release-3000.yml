@@ -40,6 +40,7 @@ jobs:
         run: python scripts/restore-release-291.py dependencies.zip --rebuild-chatbox && python scripts/patch-pdf-mcp.py && npm run build:win && npm run test:package
       - run: native/runtime/python.exe tests/editor-precision-290.py
       - run: native/runtime/python.exe tests/pdf-boundaries-2100.py
+      - run: native/runtime/python.exe tests/page-geometry-3000.py
       - run: native/runtime/python.exe tests/audit-fixes-2101.py
       - run: native/runtime/python.exe tests/pdf-standards-2110.py
       - run: native/runtime/python.exe tests/standards-boundaries-2120.py

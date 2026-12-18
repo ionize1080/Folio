@@ -180,7 +180,9 @@ def render(args):
             page=doc[number-1];r=page.rect;clip=fitz.Rect(r.x0+x*r.width,r.y0+y*r.height,r.x0+(x+w)*r.width,r.y0+(y+h)*r.height)
             if math.ceil(clip.width*dpi/72)*math.ceil(clip.height*dpi/72)>12_000_000:raise ValueError('单次渲染最多 1200 万像素，请降低 DPI 或缩小区域')
             pix=page.get_pixmap(matrix=fitz.Matrix(dpi/72,dpi/72),clip=clip,alpha=False,annots=o.get('annotations',True) is not False)
-            data=pix.tobytes('png');matrix=fitz.Matrix(72/dpi,0,0,72/dpi,pix.x*72/dpi,pix.y*72/dpi)*page.derotation_matrix*~page.transformation_matrix
+            from page_geometry import display_to_pdf
+            data=pix.tobytes('png')
+            matrix=fitz.Matrix(72/dpi,0,0,72/dpi,pix.x*72/dpi,pix.y*72/dpi)*display_to_pdf(page)
             return {'image':base64.b64encode(data).decode(),'mimeType':'image/png','page':number,'dpi':dpi,'width':pix.width,'height':pix.height,'region':region,'imageToPdf':list(matrix),'renderer':'MuPDF'}
         finally:
             if doc is not source:doc.close()

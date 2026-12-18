@@ -341,6 +341,7 @@ for (const f of [
   "image_edit.py",
   "creative_graphics.py",
   "page_organization.py",
+  "page_geometry.py",
   "table_render.py",
   "table_geometry.py",
   "vendor/fontTools/__init__.py",

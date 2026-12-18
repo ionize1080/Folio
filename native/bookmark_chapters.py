@@ -13,27 +13,7 @@ from bookmark_output import _add_link, _destination, _labels
 from contents_bidi import finish_maps
 from contents_layout import Contents, number, rgb
 from pdf_standards import _save_pikepdf
-
-
-def geometry(page):
-    """Map the upright visible rectangle in points back to default user space."""
-    media = list(map(float, page.mediabox))
-    crop = list(map(float, page.cropbox))
-    x, y = max(media[0], crop[0]), max(media[1], crop[1])
-    r, t = min(media[2], crop[2]), min(media[3], crop[3])
-    unit = float(page.obj.get("/UserUnit", 1))
-    angle = int(page.obj.get("/Rotate", 0)) % 360
-    if not 0 < unit <= 75000 or angle % 90:
-        return None
-    width, height = (r-x)*unit, (t-y)*unit
-    if angle % 180:
-        width, height = height, width
-    if not (36 <= width <= 14400 and 36 <= height <= 14400):
-        return None
-    u = 1/unit
-    matrix = {0:(u, 0, 0, u, x, y), 90:(0, u, -u, 0, r, y),
-              180:(-u, 0, 0, -u, r, t), 270:(0, -u, u, 0, x, t)}[angle]
-    return width, height, matrix
+from page_geometry import geometry, place_sheet
 
 
 def _existing(page, kind, target):
@@ -218,25 +198,8 @@ def _place_on_clear_margin(page, plan, top):
 
 
 def _overlay(pdf, target, sheet, plan, kind):
-    # Build a Form XObject in the destination's own resource dictionary.
-    # Other pages may share both /Resources and the /XObject subdictionary.
-    resources = D(target.resources)
-    old = resources.get("/XObject")
-    items = D(old) if isinstance(old, D) else D()
-    name, i = "/FolioTitle", 0
-    while name in items:
-        i += 1
-        name = "/FolioTitle" + str(i)
-    items[name] = pdf.copy_foreign(sheet.as_form_xobject())
-    resources.XObject = items
-    target.obj.Resources = resources
-    matrix = " ".join(f"{v:.12f}".rstrip("0").rstrip(".") or "0" for v in plan["matrix"])
-    end = (f"\nQ\nq\n/Artifact <</Type /Pagination /Subtype {kind}>> BDC\n"
-           f"{matrix} cm\n{name} Do\nEMC\nQ\n").encode("ascii")
-    # Private array even when several pages share the original stream array.
-    contents = target.obj.get("/Contents")
-    body = list(contents) if isinstance(contents, p.Array) else [contents] if isinstance(contents,p.Stream) else []
-    target.obj.Contents = p.Array([pdf.make_stream(b"q\n"), *body, pdf.make_stream(end)])
+    props = f"/Type /Pagination /Subtype {kind}".encode("ascii")
+    place_sheet(pdf, target, sheet, plan["matrix"], props)
     _stamp(target, kind)
 
 

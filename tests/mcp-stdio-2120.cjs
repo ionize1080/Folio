@@ -10,7 +10,7 @@ const {execFileSync} = require("node:child_process");
   const {app,page,out,openPDF,capture} = h;
   const python = process.env.FOLIO_PYTHON || path.resolve("native/runtime/python.exe");
   const file = path.join(out,"source.pdf"), saved = path.join(out,"edited.pdf");
-  const {PDFDocument} = await import("../src/vendor/pdf-lib.js");
+  const {PDFDocument,PDFName,PDFNumber,degrees} = await import("../src/vendor/pdf-lib.js");
   const {PdfEngine} = await import("../src/pdf-core.mjs");
   let approve = true;
   page.on("dialog",dialog=>approve ? dialog.accept() : dialog.dismiss());
@@ -21,6 +21,13 @@ const {execFileSync} = require("node:child_process");
       const p=doc.addPage([480,640]);
       p.drawText("Route A / Route A",{x:38,y:510,size:15});
       p.drawText("Reference 1234",{x:38,y:410,size:15});
+    }
+    for (const rotation of [0,90,180,270]) {
+      const p=doc.addPage([600,760]);
+      p.setCropBox(15,21,525,679);
+      p.setRotation(degrees(rotation));
+      p.node.set(PDFName.of("UserUnit"),PDFNumber.of(2));
+      p.drawText("View "+rotation,{x:96,y:410,size:13});
     }
     const engine = new PdfEngine();
     await engine.open(await doc.save());
@@ -66,6 +73,22 @@ const {execFileSync} = require("node:child_process");
       assert.deepEqual(JSON.parse(reply.content[0].text),reply.structuredContent);
       return reply.structuredContent;
     };
+    const image=async args=>{
+      const reply=await app.evaluate(async(_,args)=>globalThis.testClient.callTool({name:"folio_render",arguments:args}),args);
+      assert.ok(!reply.isError,reply.content[0].text);
+      assert.equal(reply.content[1].mimeType,"image/png");
+      const info=JSON.parse(reply.content[0].text),png=Buffer.from(reply.content[1].data,"base64");
+      assert.deepEqual([info.width,info.height],[png.readUInt32BE(16),png.readUInt32BE(20)]);
+      return info;
+    };
+    const matrices=[[.5,0,0,-.5,15,700],[0,.5,.5,0,15,21],[-.5,0,0,.5,540,21],[0,-.5,-.5,0,540,700]];
+    for (const [i,expected] of matrices.entries()) {
+      const rendered=await image({page:i+3,dpi:72});
+      assert.deepEqual(rendered.imageToPdf,expected);
+    }
+    const clip=await image({page:4,dpi:144,region:[.25,.2,.5,.4]});
+    assert.deepEqual(clip.imageToPdf,[0,.25,.25,0,120,190.75]);
+    console.log("PASS MCP rotated full and clipped pixel-to-PDF mappings with crop and UserUnit");
     const review=await call("folio_review",{page:2});
     assert.equal(review.rows.length,1);
     const comment={replyTo:review.rows[0].id,text:"Checked\u2028in review\u2029第二段 😀"};

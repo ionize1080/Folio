@@ -40,13 +40,11 @@ def paper_size(opts,first):
     if key=="source":
         # The visible size includes /Rotate and /UserUnit. Keep a non-zero
         # crop origin out of the new page's local coordinate system.
-        media=list(map(float,first.mediabox))
-        crop=list(map(float,first.cropbox))
-        unit=float(first.obj.get("/UserUnit",1))
-        width=(min(crop[2],media[2])-max(crop[0],media[0]))*unit
-        height=(min(crop[3],media[3])-max(crop[1],media[1]))*unit
-        if int(first.obj.get("/Rotate",0))%180==90:
-            width,height=height,width
+        from page_geometry import geometry
+        visible=geometry(first,minimum=72)
+        if not visible:
+            raise ValueError("原页面尺寸不适合目录，请选择其他纸张")
+        width,height,_=visible
     elif key=="custom":
         width=number(opts,"width",0,72,14400)
         height=number(opts,"height",0,72,14400)

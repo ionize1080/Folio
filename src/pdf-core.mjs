@@ -13,6 +13,7 @@ import {
   degrees,
   StandardFonts,
 } from "./vendor/pdf-lib.js";
+import { normalizedBox } from "./page-organization-geometry.mjs";
 import { pdfObjectBatch } from "./pdf-scheduling.mjs";
 import { MODES, validate, uid } from "./model.mjs";
 import { indexedView, linkOutlines } from "./outline-links.mjs";
@@ -88,8 +89,8 @@ export class PdfEngine {
       pageCount: this.pages.length,
       ...(!this.incrementalSafe && misplacedIndex(bytes) ? { misplacedIndex:true } : {}),
       pages: this.pages.map((p) => {
-        const media = p.getMediaBox(),
-          crop = p.getCropBox();
+        const media = normalizedBox(p.getMediaBox()),
+          crop = normalizedBox(p.getCropBox());
         const x1 = Math.max(media.x, crop.x),
           y1 = Math.max(media.y, crop.y);
         const x2 = Math.min(media.x + media.width, crop.x + crop.width),

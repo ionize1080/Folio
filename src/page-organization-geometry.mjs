@@ -1,16 +1,21 @@
 import {PDFDocument,PDFName} from './vendor/pdf-lib.js';
 
+// ISO 32000-2 §7.9.5 allows any two diagonally opposite corners.
+export function normalizedBox({x,y,width,height}) {
+  return {x:width<0?x+width:x,y:height<0?y+height:y,width:Math.abs(width),height:Math.abs(height)};
+}
+
 // PDF.js exposes only the visible box. Retain the actual MediaBox and CropBox
 // so a media-size change can use the same scale factors as the PDF writer.
 export async function readPageBoxes(bytes) {
   const pdf=await PDFDocument.load(bytes,{ignoreEncryption:true,updateMetadata:false});
-  return pdf.getPages().map(page=>({media:page.getMediaBox(),crop:page.getCropBox(),rotation:page.getRotation().angle,
+  return pdf.getPages().map(page=>({media:normalizedBox(page.getMediaBox()),crop:normalizedBox(page.getCropBox()),rotation:page.getRotation().angle,
     userUnit:page.node.lookup(PDFName.of('UserUnit'))?.asNumber?.()||1}));
 }
 
 export function organizerGeometry(item,info) {
   const base=info||{media:{x:0,y:0,width:item.width,height:item.height},crop:{x:0,y:0,width:item.width,height:item.height},rotation:0,userUnit:1};
-  const {media,crop}=base,userUnit=base.userUnit||1;
+  const media=normalizedBox(base.media),crop=normalizedBox(base.crop),userUnit=base.userUnit||1;
   if(![media.width,media.height,userUnit].every(n=>Number.isFinite(n)&&n>0))throw Error('页面尺寸无效');
   if(item.size&&(item.resize?.keepAspect||item.resize?.canvasOnly)){
     const [nw,nh]=item.size,canvasOnly=item.resize.canvasOnly,s=canvasOnly?1:Math.min(nw/media.width,nh/media.height);

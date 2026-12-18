@@ -9229,5 +9229,53 @@
   ],
   "标题位置无效": [
     "src/bookmark-chapters.mjs"
+  ],
+  "空间不足时缩小标记和边距": [
+    "src/page-organizer.mjs"
+  ],
+  "请选择要替换的目标页面": [
+    "src/page-organizer.mjs"
+  ],
+  "逐页替换要求来源和目标页数相同": [
+    "src/page-organizer.mjs"
+  ],
+  "已提取选中页面，原文档保持不变。": [
+    "src/page-organizer.mjs"
+  ],
+  "页面顺序尚无更改": [
+    "src/page-organizer.mjs"
+  ],
+  "当前环境不支持应用到当前文档，请使用“另存为新 PDF”": [
+    "src/page-organizer.mjs"
+  ],
+  "整理失败，文档未改动": [
+    "src/page-organizer.mjs"
+  ],
+  "整理结果已保存，包含当前 PDF 的全部已应用编辑。": [
+    "src/page-organizer.mjs"
+  ],
+  "请设置有效份数，每次最多 100 份": [
+    "src/page-organizer.mjs"
+  ],
+  "已保存 {0} 份": [
+    "src/page-organizer.mjs"
+  ],
+  "请输入四个非负边距": [
+    "src/page-organizer.mjs"
+  ],
+  "预览页面 Space": [
+    "src/page-organizer.mjs"
+  ],
+  "逆时针旋转 Ctrl+[": [
+    "src/page-organizer.mjs"
+  ],
+  "顺时针旋转 Ctrl+]": [
+    "src/page-organizer.mjs"
+  ],
+  "复制所选页面 Ctrl+D": [
+    "src/page-organizer.mjs"
+  ],
+  "删除所选页面 Del": [
+    "src/page-organizer.mjs"
   ]
 }

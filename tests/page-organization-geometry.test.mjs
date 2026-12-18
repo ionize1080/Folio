@@ -19,3 +19,24 @@ test('visible inheritance intersects CropBox with MediaBox and handles blank-pag
   assert.deepEqual(organizerGeometry({blank:true,width:300,height:400,size:[600,800],crop:[10,20,30,40],rotation:90}).displayedSize,[740,560]);
   assert.throws(()=>organizerGeometry({blank:true,width:300,height:400,crop:[150,0,150,0]}),/保留/);
 });
+
+
+test('reversed rectangle corners preserve the visible page and crop axes',async()=>{
+  const {PdfEngine}=await import('../src/pdf-core.mjs');
+  const doc=await PDFDocument.create();
+  for(const [media,crop] of [
+    [[0,792,612,0],[600,752,10,22]],
+    [[612,0,0,792],[10,752,600,22]],
+    [[612,792,0,0],[600,22,10,752]],
+  ]){
+    const page=doc.addPage();
+    page.node.set(PDFName.of('MediaBox'),doc.context.obj(media));
+    page.node.set(PDFName.of('CropBox'),doc.context.obj(crop));
+  }
+  const bytes=await doc.save(),boxes=await readPageBoxes(bytes);
+  const {pages}=await new PdfEngine().open(bytes);
+  for(const [i,box] of boxes.entries()){
+    assert.deepEqual(pages[i].box,{x:10,y:22,width:590,height:730});
+    assert.deepEqual(organizerGeometry({crop:[10,20,30,40],rotation:90},box).displayedSize,[670,550]);
+  }
+});

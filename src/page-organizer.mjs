@@ -179,7 +179,7 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
         size: Number(q('[data-mark-size]').value), color: q('[data-mark-color]').value,
         start: Number(q('[data-mark-start]').value), digits: Number(q('[data-mark-digits]').value),
         margin: Number(q('[data-mark-margin]').value), align: q('[data-mark-align]').value,
-        opacity: Number(q('[data-mark-opacity]').value) / 100,
+        opacity: Number(q('[data-mark-opacity]').value) / 100, fit: q('[data-mark-fit]').checked,
         pages: order.flatMap((o, i) => selected.has(o.key) ? [i + 1] : []),
       };
       // Rank once per selection instead of searching the page list for every tile.
@@ -218,12 +218,23 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
         ctx.setTransform(scale, 0, 0, scale, 0, 0);
         const width = turned ? h : w, height = turned ? w : h;
         ctx.globalAlpha = mark.opacity;
-        ctx.font = mark.size + 'px sans-serif';
-        ctx.textAlign = mark.align;
-        ctx.textBaseline = 'top';
-        const y = mark.kind === 'header' ? mark.margin : mark.kind === 'watermark' ? height / 2 - mark.size : height - mark.margin - mark.size * 1.5;
-        const x = mark.align === 'left' ? mark.margin : mark.align === 'right' ? width - mark.margin : width / 2;
-        ctx.fillText(markText(mark, position), x, y, Math.max(1, width - 2 * mark.margin));
+        const text=markText(mark,position);
+        const wide=/[^\u0000-\u00ff]/.test(text);
+        let pt=mark.size,pad=mark.margin;
+        if (mark.fit) {
+          ctx.font='100px Arial, sans-serif';
+          const advance=Math.max(1,wide?Array.from(text).length:ctx.measureText(text).width/100);
+          if(width-2*pad<advance*pt || height-2*pad<pt*2) {
+            pad=Math.min(pad,Math.min(width,height)*.1);
+            pt=Math.min(pt,(width-2*pad)/(advance+.04),(height-2*pad)/2);
+          }
+        }
+        ctx.font=pt+'px Arial, sans-serif';
+        ctx.textAlign=mark.align;
+        ctx.textBaseline='alphabetic';
+        const y=mark.kind==='header'?pad:mark.kind==='watermark'?height/2-pt:height-pad-pt*1.5;
+        const x=mark.align==='left'?pad:mark.align==='right'?width-pad:width/2;
+        ctx.fillText(text,x,y+pt*(wide?1:1.075),Math.max(.1,width-2*pad));
       }
     }
 
@@ -234,7 +245,7 @@ export function installPageOrganizer({S, session, run, exportPDF, replaceDocumen
     function signature(item, position, mark) {
       const marked = mark && markRanks.get(mark).has(position);
       return JSON.stringify([item.source, item.page, item.blank ? [item.width, item.height] : 0, item.rotation, item.size, item.resize, item.crop,
-        marked ? [mark.kind, markText(mark, position), mark.size, mark.color, mark.margin, mark.align, mark.opacity] : 0]);
+        marked ? [mark.kind, markText(mark, position), mark.size, mark.color, mark.margin, mark.align, mark.opacity, mark.fit] : 0]);
     }
     function makeTile(item) {
       const el = document.createElement('div');
@@ -936,6 +947,7 @@ function template() {
       <label><input data-marks type="checkbox">输出时应用到选中页面</label>
       <label>类型<select data-mark-kind><option value="footer">页脚 / 页码</option><option value="header">页眉</option><option value="watermark">水印</option><option value="background">背景色</option></select></label>
       <label data-text-mark>文字（{page} / {pages}）<input data-mark-text value="{page} / {pages}"></label>
+      <label data-text-mark><input data-mark-fit type="checkbox" checked>空间不足时缩小标记和边距</label>
       <button type="button" data-text-mark data-add-serial>插入贝茨编号</button>
       <div class="form-grid" data-serial-fields hidden>
         <label>起始编号<input data-mark-start type="number" min="0" max="999999999" value="1"></label>

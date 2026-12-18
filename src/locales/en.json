@@ -4476,5 +4476,21 @@
   "请选择可用的标题字体": "Select an available font for the titles",
   "页面预览": "Page preview",
   "{0} 个标题 · {1} 页 · 正文第 {2} 页 · {3} pt": "Titles {0} · Pages {1} · Original page {2} · {3} pt",
-  "标题位置无效": "Invalid title placement"
+  "标题位置无效": "Invalid title placement",
+  "空间不足时缩小标记和边距": "Reduce the mark and margins to fit",
+  "请选择要替换的目标页面": "Select pages to replace.",
+  "逐页替换要求来源和目标页数相同": "Select the same number of source and destination pages.",
+  "已提取选中页面，原文档保持不变。": "Selected pages extracted. The original is unchanged.",
+  "页面顺序尚无更改": "The page order has not changed.",
+  "当前环境不支持应用到当前文档，请使用“另存为新 PDF”": "Use “Save as new PDF” to keep these changes.",
+  "整理失败，文档未改动": "Could not organize the pages. The document is unchanged.",
+  "整理结果已保存，包含当前 PDF 的全部已应用编辑。": "Saved the organized PDF with all applied edits.",
+  "请设置有效份数，每次最多 100 份": "Enter a valid number of files, up to 100.",
+  "已保存 {0} 份": "Files saved ({0})",
+  "请输入四个非负边距": "Enter four margins of zero or more.",
+  "预览页面 Space": "Preview page  Space",
+  "逆时针旋转 Ctrl+[": "Rotate counterclockwise  Ctrl+[",
+  "顺时针旋转 Ctrl+]": "Rotate clockwise  Ctrl+]",
+  "复制所选页面 Ctrl+D": "Duplicate selected pages  Ctrl+D",
+  "删除所选页面 Del": "Delete selected pages  Del"
 }

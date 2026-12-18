@@ -1,6 +1,7 @@
 """Preserve untouched content operators; isolate generated content in form XObjects."""
 import io,hashlib,base64,time
 from bisect import bisect_left, bisect_right
+from page_geometry import visible_bounds
 from pypdf import PdfReader, PdfWriter
 from pypdf.generic import (ContentStream,DecodedStreamObject,NameObject,ArrayObject,
     FloatObject,NumberObject,DictionaryObject,ByteStringObject,TextStringObject,IndirectObject,StreamObject)
@@ -16,15 +17,6 @@ def _page_resources(page):
     res=page.get('/Resources')
     res=res.get_object() if hasattr(res,'get_object') else res
     return res if isinstance(res,dict) else {}
-
-def visible_bounds(page):
-    """PDF rectangles are opposite corners. Match PDFium's visible extent."""
-    def edges(box):
-        x,y,u,v=map(float,box)
-        return min(x,u),min(y,v),max(x,u),max(y,v)
-    l,b,r,t=edges(page.mediabox);x,y,u,v=edges(page.cropbox)
-    crop=max(l,x),max(b,y),min(r,u),min(t,v)
-    return crop if crop[0]<crop[2] and crop[1]<crop[3] else (l,b,r,t)
 
 def visible_owned_groups(mapped, descriptions, crop):
     """Keep a partly cropped saved paragraph a single text selection.

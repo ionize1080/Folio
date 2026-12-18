@@ -151,6 +151,10 @@ def finish_pages(writer,readers,order,marks):
             page[NameObject('/Annots')]=ArrayObject(kept)
         if type(rotation)!=int or rotation%90:raise ValueError('页面旋转须为 90° 的倍数')
         if rotation:page.rotate(rotation)
+        if item.get('size') or item.get('crop'):
+            from page_geometry import edges
+            page.mediabox=RectangleObject(edges(page.mediabox))
+            page.cropbox=RectangleObject(edges(page.cropbox))
         if item.get('size'):
             width,height=map(dimension,item['size']);resize=item.get('resize') or {}
             if resize.get('canvasOnly'):
@@ -188,47 +192,80 @@ def finish_pages(writer,readers,order,marks):
     return write_result(data,order,marks,version)
 
 
+def apply_marks(data, marks, version):
+    """Isolate numbering, backgrounds and watermarks from shared page state."""
+    import fitz
+    import pikepdf as p
+    from page_geometry import geometry, place_sheet
+
+    with p.open(io.BytesIO(data)) as pdf:
+        pages=marks.get('pages',list(range(1,len(pdf.pages)+1)))
+        if not isinstance(pages,list) or not pages or any(type(n)!=int or not 1<=n<=len(pdf.pages) for n in pages):
+            raise ValueError('标记页码无效')
+        start=marks.get('start',1);digits=marks.get('digits',6)
+        if type(start)!=int or not 0<=start<=999999999 or type(digits)!=int or not 1<=digits<=12:
+            raise ValueError('请检查编号起始值和位数')
+        alignment={'left':0,'center':1,'right':2}.get(marks.get('align','center'))
+        if alignment is None:raise ValueError('标记对齐方式无效')
+        template=str(marks.get('text','{page}'))
+        size=dimension(marks.get('size',12));margin=float(marks.get('margin',24))
+        kind=marks.get('kind','footer')
+        color=str(marks.get('color','#667085')).lstrip('#')
+        if len(color)!=6:raise ValueError('颜色须为 #RRGGBB')
+        rgb=tuple(int(color[j:j+2],16)/255 for j in (0,2,4))
+        opacity=float(marks.get('opacity',.2 if kind=='watermark' else 1))
+        if not 0<=opacity<=1:raise ValueError('不透明度应为 0–1')
+        props=mark_properties(version,kind,template)
+        plans=[]
+        # Use a separate, upright page per visible crop. Resource names such
+        # as /helv in the input may refer to unrelated subset fonts.
+        with fitz.open() as sheets:
+            for offset,number in enumerate(sorted(set(pages))):
+                target=pdf.pages[number-1]
+                # Only a transient Form XObject uses the physical dimensions.
+                # Large-format drawings may exceed 14,400 points via /UserUnit.
+                placement=geometry(target,minimum=1,maximum=14400*75000)
+                if not placement:
+                    raise ValueError('页面尺寸必须为 1–14400 pt')
+                width,height,matrix=placement
+                sheet=sheets.new_page(width=width,height=height)
+                if kind=='background':
+                    sheet.draw_rect(sheet.rect,color=None,fill=rgb)
+                else:
+                    if not math.isfinite(margin) or margin<0:
+                        raise ValueError('标记边距无效')
+                    text=(template.replace('{page}',str(number)).replace('{pages}',str(len(pdf.pages)))
+                          .replace('{bates}',str(start+offset).zfill(digits)))
+                    if not text.strip():raise ValueError('请填写标记文字')
+                    font='china-s' if any(ord(c)>255 for c in text) else 'helv'
+                    pt,pad=size,margin
+                    fit=marks.get('fit') is True
+                    if fit:
+                        advance=max(1,fitz.get_text_length(text,fontname=font,fontsize=1))
+                        if width-2*pad<advance*pt or height-2*pad<pt*2:
+                            pad=min(pad,min(width,height)*.1)
+                            pt=min(pt,(width-2*pad)/(advance+.04),(height-2*pad)/2)
+                    if pad>=min(width,height)/2:raise ValueError('标记边距无效')
+                    for _ in range(10 if fit else 1):
+                        y=pad if kind=='header' else height/2-pt if kind=='watermark' else height-pad-pt*1.5
+                        rect=fitz.Rect(pad,y,width-pad,min(height,y+pt*2))
+                        if y>=0 and not rect.is_empty and sheet.insert_textbox(rect,text,fontsize=pt,
+                                color=rgb,align=alignment,fontname=font,fill_opacity=opacity)>=0:
+                            break
+                        pt*=.92
+                    else:
+                        raise ValueError('标记文字放不下，请缩小字号或减少文字')
+                plans.append((target,matrix))
+            extra=sheets.tobytes(deflate=True)
+        with p.open(io.BytesIO(extra)) as forms:
+            for i,(target,matrix) in enumerate(plans):
+                place_sheet(pdf,target,forms.pages[i],matrix,props,behind=kind=='background',key='/FolioMark')
+        output=io.BytesIO()
+        pdf.save(output,min_version='1.4',fix_metadata_version=False,stream_decode_level=p.StreamDecodeLevel.none)
+        return output.getvalue()
+
+
 def write_result(data,order,marks,version):
     if marks:
-        import fitz
-        with fitz.open(stream=data,filetype='pdf') as doc:
-            pages=marks.get('pages',list(range(1,len(doc)+1)))
-            if not isinstance(pages,list) or not pages or any(type(n)!=int or not 1<=n<=len(doc) for n in pages):
-                raise ValueError('标记页码无效')
-            start=marks.get('start',1);digits=marks.get('digits',6)
-            if type(start)!=int or not 0<=start<=999999999 or type(digits)!=int or not 1<=digits<=12:
-                raise ValueError('请检查编号起始值和位数')
-            alignment={'left':0,'center':1,'right':2}.get(marks.get('align','center'))
-            if alignment is None:raise ValueError('标记对齐方式无效')
-            for offset,number in enumerate(sorted(set(pages))):
-                p=doc[number-1]
-                template=str(marks.get('text','{page}'))
-                text=(template.replace('{page}',str(number))
-                      .replace('{pages}',str(len(doc))).replace('{bates}',str(start+offset).zfill(digits)))
-                size=dimension(marks.get('size',12));margin=float(marks.get('margin',24));kind=marks.get('kind','footer')
-                if not math.isfinite(margin) or not 0<=margin<min(p.rect.width,p.rect.height)/2:raise ValueError('标记边距无效')
-                color=str(marks.get('color','#667085')).lstrip('#')
-                if len(color)!=6:raise ValueError('颜色须为 #RRGGBB')
-                rgb=tuple(int(color[j:j+2],16)/255 for j in (0,2,4))
-                # Keep the source graphics-state guards outside the artifact.
-                p.wrap_contents()
-                existing=set(p.get_contents())
-                if kind=='background':p.draw_rect(p.rect*p.derotation_matrix,color=None,fill=rgb,overlay=False)
-                else:
-                    if not text.strip():raise ValueError('请填写标记文字')
-                    y=margin if kind=='header' else (p.rect.height/2-size if kind=='watermark' else p.rect.height-margin-size*1.5)
-                    rect=fitz.Rect(margin,y,p.rect.width-margin,min(p.rect.height,y+size*2))
-                    if y<0 or rect.is_empty:raise ValueError('标记文字放不下，请缩小字号或减少文字')
-                    opacity=float(marks.get('opacity',.2 if kind=='watermark' else 1))
-                    if not 0<=opacity<=1:raise ValueError('不透明度应为 0–1')
-                    # Place in the visible page's axes. MuPDF expects coordinates
-                    # before /Rotate and a counterclockwise text angle.
-                    remaining=p.insert_textbox(rect*p.derotation_matrix,text,fontsize=size,fontname='china-s' if any(ord(c)>255 for c in text) else 'helv',color=rgb,align=alignment,rotate=p.rotation,overlay=True,fill_opacity=opacity)
-                    if remaining<0:raise ValueError('标记文字放不下，请缩小字号或减少文字')
-                props=mark_properties(version,kind,template)
-                for ref in set(p.get_contents())-existing:
-                    doc.update_stream(ref,b'/Artifact << '+props+b' >> BDC\n'+doc.xref_stream(ref)+b'\nEMC\n')
-            # Drop unreachable objects, without comparing all pairs of objects
-            # for deduplication or merging distinct but identical PDF objects.
-            data=doc.tobytes(garbage=1,deflate=True)
+        data=apply_marks(data,marks,version)
     return {'bytes':base64.b64encode(data).decode(),'extension':'pdf','pageCount':len(order),'size':len(data)}
