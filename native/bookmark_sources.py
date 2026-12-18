@@ -84,7 +84,7 @@ def view_args(obj, mode):
         return
 
 
-def _resolve_destinations(pdf):
+def _resolve_destinations(pdf, catalog=None):
     page_ids={page.objgen:i for i,page in enumerate(pdf.pages,1)}
     legacy=pdf.Root.get("/Dests")
     legacy={str(k)[1:]:v for k,v in legacy.items()} if isinstance(legacy,p.Dictionary) else {}
@@ -116,6 +116,20 @@ def _resolve_destinations(pdf):
         values=view_args(obj,mode)
         if values is not None:
             return {"kind":"dest","page":number,"mode":mode,"args":values}
+    if catalog is not None and len(legacy)+len(pairs) <= 100000:
+        # Keep conflicting names visible to resolveXMLNames. A /Dests
+        # dictionary name can be different from the same name tree string.
+        total = 0
+        for group in (legacy.items(), pairs):
+            for key, value in group:
+                if len(key) > 4096:
+                    continue
+                name = str(p.String(key)) if isinstance(key,bytes) else key
+                total += len(name)
+                if total > 4194304:
+                    catalog.clear()
+                    return target
+                catalog.append({"name":name, **(target(value) or {})})
     return target
 
 

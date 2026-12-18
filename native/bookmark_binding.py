@@ -219,6 +219,41 @@ def _write(pdf, args, info, top):
     return {**result, "updated":updated, "links":len(children)-1}
 
 
+def _control_targets(pdf, args, info):
+    if args.get("labels") is True and "/PageLabels" in pdf.Root:
+        # No guessing physical page numbers when a logical label tree is
+        # malformed or too large to transfer with a batch preview.
+        info["labels"] = False
+        try:
+            from pdf_standards import _read_page_label_ranges, format_page_label
+            ranges = _read_page_label_ranges(pdf)
+            if ranges and len(pdf.pages) <= 200000:
+                labels, index, total = [], 0, 0
+                for page in range(1, len(pdf.pages)+1):
+                    while index+1 < len(ranges) and ranges[index+1]["startPage"] <= page:
+                        index += 1
+                    entry = ranges[index]
+                    delta = page - entry["startPage"]
+                    label = str(page) if delta < 0 else format_page_label(
+                        entry["style"], entry["start"] + delta, entry["prefix"])
+                    total += len(label)
+                    if total > 4194304:
+                        break
+                    labels.append(label)
+                else:
+                    info["labels"] = labels
+        except (p.PdfError, ValueError, TypeError, OverflowError, RuntimeError):
+            pass
+    if args.get("resolveNames") is True and ("/Dests" in pdf.Root or "/Names" in pdf.Root):
+        from bookmark_sources import _resolve_destinations
+        catalog = []
+        try:
+            _resolve_destinations(pdf, catalog)
+            info["reserved"] = catalog
+        except (p.PdfError, ValueError, TypeError, OverflowError, RuntimeError):
+            pass
+
+
 def process(args):
     preview = "output" not in args
     repair = args.get("repairXref") is True and (preview or "imported" in args)
@@ -234,6 +269,8 @@ def process(args):
             if repair:
                 info["repaired"] = True
             if preview:
+                if info["status"] == "ready":
+                    _control_targets(pdf, args, info)
                 return info
             if info["status"] != "ready":
                 raise ValueError("源文件已更改，请重新预览")

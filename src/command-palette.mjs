@@ -129,7 +129,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
     add("calibrate-pages", "逐条校准目录页码", "书签", () => actions["calibrate-pages"]?.(), { doc: true, symbol: "page-target", keywords: "calibrate pages" });
     add("whitespace", "批量调整跳转留白", "书签", () => actions.whitespace?.(), { doc: true, symbol: "spacing", keywords: "whitespace margin offset" });
     add("batch", "书签批量规则（查找替换 / 样式）", "书签", () => actions.batch?.(), { doc: true, symbol: "rules", keywords: "batch replace" });
-    add("exchange", "书签导入 / 导出（PDF-XChange、CSV、JSON、TXT、HTML）", "书签", () => actions.exchange?.(), { doc: true, symbol: "exchange", keywords: "import export xcbkm pdf-xchange csv excel json txt html" });
+    add("exchange", "书签导入 / 导出（PDF、XML、TXT 等）", "书签", () => actions.exchange?.(), { doc: true, symbol: "exchange", keywords: "import export xcbkm pdf-xchange autobookmark xml csv excel json txt html" });
 
     add("page-organizer", "组织页面（排序 / 旋转 / 插入 / 裁剪）", "组织", clickEl("#page-organizer"), { doc: true, symbol: "page-grid", keywords: "organize reorder rotate crop" });
     add("insert-blank-page", "插入空白页", "组织", clickEl("#insert-blank-page"), { doc: true, symbol: "new-page", keywords: "blank page" });

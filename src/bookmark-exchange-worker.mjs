@@ -10,7 +10,7 @@ function decode(bytes) {
   catch { throw Error("请将文本保存为 UTF-8 或带字节序标记的 UTF-16"); }
 }
 
-async function read(kind, bytes) {
+async function read(kind, bytes, control) {
   if (kind === "outline-pdf") {
     if (bytes.byteLength > 768 * 1024 ** 2) throw Error("当前版本单文件上限为 768 MB");
     return (await import("./bookmark-pdf.mjs")).readPDFBookmarks(bytes,true);
@@ -18,6 +18,7 @@ async function read(kind, bytes) {
   if (bytes.byteLength > exchangeBudget) throw Error("书签文件过大，请分支导出");
   if (kind === "xcbkm") return (await import("./bookmark-xchange.mjs")).readXChange(bytes);
   const text = decode(bytes);
+  if (kind === "abtxt") return (await import("./bookmark-control.mjs")).readBookmarkControl(text,control);
   if (kind === "xml") return (await import("./bookmark-xml.mjs")).readBookmarkXML(text);
   if (kind === "csv") return readBookmarkCSV(text);
   if (kind === "json") return importJSON(text);
@@ -50,7 +51,9 @@ async function write({kind,nodes,source,labels}) {
 self.onmessage = async ({data}) => {
   try {
     if (data.bytes) {
-      const result = await read(data.kind,data.bytes);
+      const result = await read(data.kind,data.bytes,data.control);
+      if (data.pair && result.references?.length && data.reserved?.length)
+        (await import("./bookmark-xml.mjs")).resolveXMLNames(result,data.reserved);
       postMessage(data.pair ? (await import("./bookmark-pairs.mjs")).pairData(result) : result);
     } else {
       const bytes = await write(data);

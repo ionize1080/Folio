@@ -4724,5 +4724,18 @@
   "常用书签标题": "Quick bookmark titles",
   "管理模板…": "Manage…",
   "点击管理模板，添加常用标题。": "Select Manage to add a title.",
-  "页标签": "Page label"
+  "页标签": "Page label",
+  "TXT 格式": "TXT format",
+  "普通 TXT": "Plain TXT",
+  "AutoBookmark · 逗号": "AutoBookmark · Comma",
+  "AutoBookmark · 制表符": "AutoBookmark · Tab",
+  "AutoBookmark · 分号": "AutoBookmark · Semicolon",
+  "AutoBookmark · 空格": "AutoBookmark · Space",
+  "控制文件分隔符": "Control file delimiter",
+  "逗号": "Comma",
+  "制表符": "Tab",
+  "分号": "Semicolon",
+  "从控制文件读取层级、页码、样式和视图。忽略脚本和菜单命令。": "Import levels, pages, styles and views. Scripts and menu commands are ignored.",
+  "请检查控制文件的分隔符和字段": "Check the control file delimiter and fields.",
+  "书签导入 / 导出（PDF、XML、TXT 等）": "Import or export bookmarks · PDF, XML, TXT and more"
 }

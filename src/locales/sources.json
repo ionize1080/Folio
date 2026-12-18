@@ -6110,7 +6110,8 @@
     "src/bookmark-panel.mjs"
   ],
   "空格": [
-    "src/bookmark-panel.mjs"
+    "src/bookmark-panel.mjs",
+    "src/bookmark-exchange-ui.mjs"
   ],
   "句点和空格": [
     "src/bookmark-panel.mjs"
@@ -9996,5 +9997,44 @@
   ],
   "页标签": [
     "src/bookmark-presets-ui.mjs"
+  ],
+  "TXT 格式": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "普通 TXT": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "AutoBookmark · 逗号": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "AutoBookmark · 制表符": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "AutoBookmark · 分号": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "AutoBookmark · 空格": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "控制文件分隔符": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "逗号": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "制表符": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "分号": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "从控制文件读取层级、页码、样式和视图。忽略脚本和菜单命令。": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "请检查控制文件的分隔符和字段": [
+    "src/bookmark-control.mjs"
+  ],
+  "书签导入 / 导出（PDF、XML、TXT 等）": [
+    "src/command-palette.mjs"
   ]
 }

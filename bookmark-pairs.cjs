@@ -70,7 +70,7 @@ class BookmarkPairs {
     for (const row of rows) row.choices.sort((a,b)=>a.name.localeCompare(b.name));
     return {previewId:scan.id,rows};
   }
-  async read({previewId,token,repair}) {
+  async read({previewId,token,repair,control}) {
     const scan=this.scan, pair=scan?.entries.get(token);
     if (!pair || previewId!==scan.id || this.job || !this.active(scan)) throw Error(invalid);
     pair.info=null;
@@ -78,17 +78,19 @@ class BookmarkPairs {
     if (before.size>budget) throw Error("书签文件过大，请分支导出");
     const repairXref=repair===true && pair.repairable===before.stamp;
     if (repair===true && !repairXref) throw Error(stale);
-    const info=await this.owner.request({command:"bookmark-binding",input:pair.pdf.path,checkIndex:true,repairXref});
+    const labels=control===true && pair.kind==="txt";
+    const info=await this.owner.request({command:"bookmark-binding",input:pair.pdf.path,checkIndex:true,
+      repairXref,labels,resolveNames:labels||pair.kind==="xml"});
     if (!this.active(scan)) throw Error(invalid);
     const {status,pages,bookmarks}=info;
-    pair.repairable=info.canRepair===true ? before.stamp : null;
+    pair.repairable=info.canRepair===true || (repairXref&&info.repaired) ? before.stamp : null;
     if (status!=="ready") return {status,pages,canRepair:!!pair.repairable};
     const bytes=await fs.readFile(pair.sidecar.path);
     if (bytes.length!==before.size || (await versions(pair)).stamp!==before.stamp) throw Error(stale);
     if (!this.active(scan)) throw Error(invalid);
     const repaired=info.repaired===true;
     pair.info={stamp:before.stamp,pages,bookmarks,repaired};
-    return {status,pages,bookmarks,bytes,kind:pair.kind,repaired};
+    return {status,pages,bookmarks,bytes,kind:pair.kind,repaired,labels:info.labels,reserved:info.reserved};
   }
   async save({previewId,selections,position,show,title,buttonLabel}) {
     const scan=this.scan;

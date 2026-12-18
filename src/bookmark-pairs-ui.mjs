@@ -6,7 +6,11 @@ const api=payload=>window.desktop.contentsBundle(payload);
 const checkbox=(id,title)=>'<label class="bx-filter"><input type="checkbox" id="pair-'+id+'">'+title+'</label>';
 const markup='<div class="bx-panel bx-pairs">'+
   '<div class="pair-folders"><button id="pair-browse"><i data-icon="folder"></i>选择 PDF 文件夹…</button>'+
-  checkbox("separate","书签文件在另一文件夹")+checkbox("tree","包含子文件夹")+'</div>'+
+  checkbox("separate","书签文件在另一文件夹")+checkbox("tree","包含子文件夹")+
+  '<select id="pair-txt" aria-label="TXT 格式" title="TXT 格式">'+
+  '<option value="">普通 TXT</option><option value="comma">AutoBookmark · 逗号</option>'+
+  '<option value="tab">AutoBookmark · 制表符</option><option value="semicolon">AutoBookmark · 分号</option>'+
+  '<option value="space">AutoBookmark · 空格</option></select></div>'+
   '<div class="pair-settings"><label>插入位置<select id="pair-position">'+
   '<option value="append">追加到末尾</option><option value="prepend">插入到开头</option>'+
   '<option value="replace">替换全部书签</option></select></label>'+
@@ -59,7 +63,7 @@ export function pairDialog(ctx,exchangeTask,back) {
     all.disabled=busy||!available.length;
     $("save").disabled=busy||!total||invalid||many||!!detail;
     $("back").textContent=t(busy?"取消":detail?"返回文件列表":"返回");
-    for (const id of ["browse","separate","tree"]) $(id).disabled=busy||!!detail;
+    for (const id of ["browse","separate","tree","txt"]) $(id).disabled=busy||!!detail;
     for (const el of [offset,position,$("show")]) el.disabled=busy;
     for (const row of rows) {
       row.check.disabled=busy||!row.enabled;
@@ -170,7 +174,8 @@ export function pairDialog(ctx,exchangeTask,back) {
     row.note.textContent=t("正在处理书签…");row.recover=null;
     if (!token) {row.note.textContent=t("有多个匹配项");return;}
     try {
-      const result=await api({op:"read-pair",previewId,token,repair});
+      const separator=$("txt").value;
+      const result=await api({op:"read-pair",previewId,token,repair,control:!!separator});
       if (signal.aborted) return;
       if(result.status!=="ready") {
         const reason={signed:"含签名，已跳过",locked:"已加密，已跳过",outline:"书签树异常，已跳过"};
@@ -184,7 +189,10 @@ export function pairDialog(ctx,exchangeTask,back) {
         return;
       }
       row.pages=result.pages;row.bookmarks=result.bookmarks;row.repaired=result.repaired;
-      row.data=await exchangeTask({bytes:result.bytes,kind:result.kind,pair:true},signal);
+      const control=result.kind==="txt"&&separator ?
+        {separator,labels:result.labels,pageCount:result.pages}:undefined;
+      row.data=await exchangeTask({bytes:result.bytes,kind:control?"abtxt":result.kind,
+        pair:true,control,reserved:result.reserved},signal);
       if (!signal.aborted) plan(row,true);
     } catch(e) {
       if (!signal.aborted) {
@@ -240,6 +248,15 @@ export function pairDialog(ctx,exchangeTask,back) {
     else update();
   }
   $("browse").onclick=()=>guarded(()=>run(scan));
+  $("txt").onchange=()=>guarded(()=>run(async()=>{
+    for(const row of rows){
+      if(signal.aborted)return;
+      if(!row.token||!row.choices.some(c=>c.token===row.token&&c.kind==="txt"))continue;
+      const excluded=row.manual&&!row.checked;
+      await read(row,row.token,!!row.repaired);
+      if(excluded){row.manual=true;row.checked=false;}
+    }
+  }));
   offset.oninput=position.onchange=replan;
   update();
 }

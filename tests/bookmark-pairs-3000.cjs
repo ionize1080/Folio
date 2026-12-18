@@ -42,6 +42,8 @@ const fs=require("node:fs");
   try {
     const doc=await PDFDocument.create();
     for (let i=0;i<3;i++) doc.addPage([420,600]).drawText("Volume "+i);
+    doc.catalog.set(PDFName.of("PageLabels"),doc.context.obj({Nums:[0,{S:"r"}]}));
+    doc.catalog.set(PDFName.of("Dests"),doc.context.obj({Location:[doc.getPage(1).ref,"FitH",350]}));
     const engine=new PdfEngine();
     await engine.open(await doc.save());
     const source=await engine.save({nodes:[makeNode("Original",3)]});
@@ -135,6 +137,23 @@ const fs=require("node:fs");
       assert.equal(e.doc.catalog.get(PDFName.of("PageMode")),PDFName.of("UseOutlines"));
     }
     for (const name of names) assert.deepEqual(fs.readFileSync(path.join(pdf,name+".pdf")),Buffer.from(source));
+    const batch=path.join(dir,"Control"),target=path.join(dir,"Result");
+    fs.mkdirSync(batch);fs.mkdirSync(target);
+    fs.writeFileSync(path.join(batch,"A.pdf"),source);
+    fs.writeFileSync(path.join(batch,"A.txt"),"First;plabel:iii;bold;close\n  Second;@Location;italic");
+    await pick([batch,target]);await open();await q("#pair-browse").click();
+    await q("#pair-txt:enabled").waitFor();
+    await q("#pair-txt").selectOption("semicolon");
+    await q("#pair-save:enabled").waitFor();
+    assert.equal(await q("#pair-list input:checked").count(),1);
+    await shot("control-file");
+    await q("#pair-save").click();await q("#modal").waitFor({state:"hidden"});
+    const reopened=await new PdfEngine().open(fs.readFileSync(path.join(target,"已导入书签","A.pdf")));
+    assert.deepEqual(reopened.nodes.map(n=>n.target.page),[3,3,2]);
+    assert.deepEqual(reopened.nodes[2].target.args,[350]);
+    assert.equal(reopened.nodes[2].parent,reopened.nodes[1].id);
+    assert.equal(reopened.nodes[1].bold&&reopened.nodes[2].italic,true);
+    assert.equal(reopened.nodes[1].open,false);
     await app.evaluate(({BrowserWindow})=>BrowserWindow.getAllWindows()[0].setSize(800,600));
     for (const language of ["en","zh-Hant"]) {
       await page.evaluate(async lang=>{

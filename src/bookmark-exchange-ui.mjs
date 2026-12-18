@@ -12,6 +12,7 @@ const formats = [
   ["csv", "CSV", "在电子表格中批量编辑层级、标题、页码、颜色和坐标。", "table"],
   ["json", "Folio JSON", "保留层级、样式、命名目标和视图参数。", "export"],
   ["txt", "TXT", "用缩进表示层级，以制表符分隔标题和页码。", "contents"],
+  ["abtxt", "AutoBookmark TXT", "从控制文件读取层级、页码、样式和视图。忽略脚本和菜单命令。", "branch"],
   ["html", "HTML", "将目录与同名 PDF 放在一起，可在浏览器中跳转。", "globe"],
 ];
 const $ = selector => document.querySelector(selector);
@@ -52,11 +53,13 @@ export function exchangeDialog(ctx) {
   const cancel = new AbortController();
   const range = label("all","全部书签") + (S.selected.size ?
     label("selected","所选书签")+label("branch","所选书签及子项") : "");
+  const delimiter='<select id="xchg-delimiter" aria-label="控制文件分隔符" title="控制文件分隔符">'+
+    label("comma","逗号")+label("tab","制表符")+label("semicolon","分号")+label("space","空格")+'</select>';
   const rows = formats.map(([kind,title,help,icon])=>
     '<div class="bx-format"><i data-icon="'+icon+'"></i><div><b>'+title+'</b>'+
     (kind==="xcbkm"?'<code>.xcbkm</code>':'')+'<small>'+help+'</small></div>'+
     (kind==="html"?'':'<button id="import-'+kind+'" aria-label="'+t("导入 {0}",[title])+'">导入…</button>')+
-    (kind==="outline-pdf"?'':'<button id="export-'+kind+'" aria-label="'+t("导出 {0}",[title])+'">导出…</button>')+'</div>').join("");
+    (kind==="abtxt"?delimiter:kind==="outline-pdf"?'':'<button id="export-'+kind+'" aria-label="'+t("导出 {0}",[title])+'">导出…</button>')+'</div>').join("");
   modal("导入 / 导出与工作工程",
     '<div class="bx-panel"><div class="bx-head"><label>导出范围<select id="xchg-range">'+range+
     '</select></label><span id="xchg-count"></span></div><div class="bx-formats">'+rows+'</div>'+
@@ -113,7 +116,7 @@ export function exchangeDialog(ctx) {
     });
   }
   for (const [kind] of formats) {
-    if (kind!=="outline-pdf") $("#export-"+kind).onclick = handle(async()=>{
+    if (kind!=="outline-pdf" && kind!=="abtxt") $("#export-"+kind).onclick = handle(async()=>{
       const source = String(S.name||"document.pdf").split(/[\\/]/).pop();
       const include=linkOption.checked&&bundle.links?.length&&(kind==="xml"||kind==="html");
       const nodes=include ? withExchangeLinks(bundle.nodes,bundle.links) : bundle.nodes;
@@ -129,11 +132,14 @@ export function exchangeDialog(ctx) {
     });
     if (kind==="html") continue;
     $("#import-"+kind).onclick = handle(async()=>{
-      const file = await choose(kind);
+      const file = await choose(kind==="abtxt"?"txt":kind);
       if (!file || cancel.signal.aborted) return;
       if (kind!=="outline-pdf" && file.bytes.byteLength > exchangeBudget)
         throw Error("书签文件过大，请分支导出");
-      const result = await exchangeTask({kind,bytes:file.bytes},cancel.signal);
+      const control = kind==="abtxt" ? {
+        separator:$("#xchg-delimiter").value,labels:S.labels,pageCount:S.info.pageCount,
+      } : undefined;
+      const result = await exchangeTask({kind,bytes:file.bytes,control},cancel.signal);
       if (!result || cancel.signal.aborted) return;
       if (!result.nodes?.length) throw Error(kind==="outline-pdf"
         ? "来源 PDF 没有书签" : "文件中没有可导入的书签");
