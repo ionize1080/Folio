@@ -20,6 +20,7 @@ export const MENU_META = {
   "撤销": ["undo", ""], "重做": ["redo", ""],
   "标记为范围起点": ["target", ""], "标记为范围终点": ["target", ""], "为该页新建书签": ["bookmark-plus", "accent"],
   "组织页面…": ["page-grid", ""], "页面操作…": ["sliders", ""],
+  "打印所在页…": ["print", ""], "打印整节…": ["print", ""], "打印书签清单…": ["print", ""], "书签工具…": ["bookmark", ""],
   "编辑标题": ["pen", ""], "新增同级书签": ["bookmark-plus", "accent"], "新增子书签": ["bookmark-child", "accent"],
   "剪切": ["cut", ""], "复制": ["copy", ""], "粘贴为子书签": ["paste", ""], "粘贴到前面": ["paste", ""], "粘贴到后面": ["paste", ""],
   "更改书签缩放…": ["zoom", ""], "切换标题大小写…": ["case", ""], "设置当前视图为目标": ["target", "accent"],

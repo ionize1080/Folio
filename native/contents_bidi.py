@@ -72,8 +72,14 @@ def extra_face(faces,ch):
     return None
 
 
+# Some outline producers use ETX and EOT around individual words. Font
+# fallback can paint these C0 controls as unrelated visible characters.
+# Strip them only in typeset copies. Preserve bidi marks and join controls.
+NONPRINTING = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
+
 def logical(text):
-    return PRESENTATION.sub(lambda m:unicodedata.normalize("NFKC",m[0]),text)
+    return PRESENTATION.sub(lambda m:unicodedata.normalize("NFKC",m[0]),NONPRINTING.sub("",text))
 
 
 def right_first(text):

@@ -145,6 +145,41 @@ def render_contents(layout,plan,items,opts,removed=0):
         data=result.tobytes(deflate=True,garbage=4)
     return dict(missing=len(layout.missing),**summary),links,data
 
+def print_bookmark_list(options):
+    """Render a standalone, searchable list. No source PDF or action is read."""
+    from contents_layout import Contents, PAPER
+    opts = options if isinstance(options, dict) else {}
+    rows = opts.get("entries")
+    if not isinstance(rows, list) or not 0 < len(rows) <= 200000:
+        raise ValueError("书签数量无效（最多 200,000 条）")
+    entries = []
+    for item in rows:
+        if (not isinstance(item, dict) or type(item.get("level")) is not int
+                or not 1 <= item["level"] <= 200000 or not isinstance(item.get("title"), str)
+                or len(item["title"]) > 32768 or not isinstance(item.get("label", ""), str)):
+            raise ValueError("书签数据无效")
+        label = compact(item.get("label"))
+        title = " ".join(item["title"].replace("\x00","").split())
+        if title:
+            entries.append(dict(level=item["level"], title=title, page=1 if label else None,
+                                remoteLabel=label, color=item.get("color","#263449"),
+                                bold=item.get("bold") is True, italic=item.get("italic") is True))
+    if not entries:
+        raise ValueError("没有符合条件的书签")
+    paper = opts.get("paper","a4")
+    if paper not in PAPER:
+        raise ValueError("目录纸张类型无效")
+    settings = dict(paper=paper, title=compact(opts.get("title")) or "Bookmarks",
+                    size=opts.get("size",11), useBookmarkStyles=opts.get("style") is True,
+                    footer=True, indent=15, leading=1.38, itemGap=3, leaderStyle="dots")
+    layout = Contents(settings, None)
+    plan = layout.plan(entries, None)
+    summary, _, data = render_contents(layout, plan, len(entries), settings)
+    if len(data) > 160 * 1024**2:
+        raise ValueError("所选书签过多，请分批保存。")
+    return {**summary, "bytes":base64.b64encode(data).decode("ascii")}
+
+
 def contents(pdf,entries,opts,password,output=None):
     from contents_layout import Contents
     from contents_refresh import locate, check_shrink, insert_pages, stamp, refresh_outline

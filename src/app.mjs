@@ -4980,6 +4980,7 @@ Object.assign(actions, {
   "bookmark-links":()=>openBookmarkTools("links"),
   "bookmark-order-pages":()=>openBookmarkTools("sort"),
   "bookmark-print":()=>openBookmarkTools("print"),
+  "bookmark-print-list":()=>openBookmarkTools("print-list"),
   "bookmark-reading":()=>openBookmarkTools("reading"),
   "table-structure": () =>
     tableDialog({
@@ -5135,6 +5136,7 @@ $("#tree").addEventListener("contextmenu", (e) => {
     ["书签工具…", actions["bookmark-tools"]],
     ["打印所在页…", ()=>printBookmarks(false), empty],
     ["打印整节…", ()=>printBookmarks(true), empty],
+    ["打印书签清单…", ()=>openBookmarkTools("print-list"), !S.nodes.length],
     null,
     ["剪切", () => copyTree(true), empty],
     ["复制", () => copyTree(), empty],

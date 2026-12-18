@@ -4,7 +4,7 @@ import { pdfLoadingOptions } from "./pdf-loading.mjs";
 import { MM, planPrint } from "./print-layout.mjs";
 import { paintPrintSheet } from "./print-render.mjs";
 
-export function installPrinting({ S, pdfjs, exportPDF, session }) {
+export function installPrinting({ S:source, pdfjs, exportPDF, session }) {
   const button = document.createElement("button");
   button.id = "print-document";
   button.dataset.doc = "";
@@ -13,8 +13,11 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
   document.querySelector(".toolbar .toolgroup").append(button);
   button.hidden = !window.desktop?.printDocument;
   let dialog = null;
-  const open = (range) => {
-    if (!S.pdf || S.busy || dialog) return;
+  const open = (range, list) => {
+    if (!source.pdf || source.busy || dialog) return;
+    // A bookmark list has its own paper sizes, range and page count.
+    // Never fall back to exporting the open document when printing a list.
+    const S = list ? { name:list.name, page:1, info:{pageCount:list.count} } : source;
     const d = document.createElement("dialog");
     dialog = d;
     d.className = "print-dialog";
@@ -75,6 +78,7 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
       value = (key) => q("[data-" + key + "]").value,
       number = (key) => Number(value(key)),
       checked = (key) => q("[data-" + key + "]").checked;
+    q("[data-name]").translate = false;
     q("[data-name]").textContent = S.name;
     document.body.append(d);
     d.showModal();
@@ -820,7 +824,7 @@ export function installPrinting({ S, pdfjs, exportPDF, session }) {
       .catch(() => {});
     (async () => {
       try {
-        const bytes = await exportPDF();
+        const bytes = list ? list.bytes : await exportPDF();
         if (cancelled) return;
         pdf = await pdfjs.getDocument({ ...pdfLoadingOptions, data: bytes })
           .promise;

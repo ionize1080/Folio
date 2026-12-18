@@ -4400,5 +4400,16 @@
   "书签数据无效": "Invalid bookmark data",
   "按文件名批量导入…": "Import by filename…",
   "索引修复已验证，请核对后勾选": "Index repair verified. Review before selecting.",
-  "尝试修复副本": "Try repairing a copy"
+  "尝试修复副本": "Try repairing a copy",
+  "打印书签与章节": "Print outlines and sections",
+  "书签清单": "Bookmark list",
+  "清单标题": "List title",
+  "输出方式": "Output",
+  "可搜索的 PDF": "Searchable PDF",
+  "保存清单 PDF…": "Save list as PDF…",
+  "按书签层级缩进。无页码的标题也会列出，外部动作不会执行。正文保持不变。": "Indent by level and keep headings without page numbers. External actions stay inactive. The document is unchanged.",
+  "有 {0} 个字符缺少字形，请核对清单。": "Missing glyphs ({0}). Review the list.",
+  "已保存 {0} 页书签清单": "Saved bookmark list · {0} pages",
+  "打印书签清单": "Print bookmark list",
+  "打印书签清单…": "Print bookmark list…"
 }

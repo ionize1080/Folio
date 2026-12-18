@@ -111,6 +111,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
       ["links","标题转链接","bookmark links"],
       ["order-pages","按书签排页","sort pages"],
       ["print","打印章节","print section chapter bookmark"],
+      ["print-list","打印书签清单","print bookmarks outline list hierarchy export PDF 缩进列表 书签目录"],
       ["reading","书签偏好","bookmark style size zoom"],
     ])add("bookmark-"+key,name,"书签",()=>actions["bookmark-"+key]?.(),{doc:true,symbol:"bookmark",keywords});
     add("calibrate", "按标题校准书签目标", "书签", () => actions.calibrate?.(), { doc: true, symbol: "crosshair", keywords: "calibrate target" });

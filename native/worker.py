@@ -446,6 +446,9 @@ def run(args, *, _preview=False, _tagged_preview_page=None, _column_ids=None, _p
  if args.get('command')=='font-label-outlines':
   from indexed_outlines import process
   return process(args)
+ if args.get('command')=='bookmark-list':
+  from bookmark_output import print_bookmark_list
+  return print_bookmark_list(args.get('options'))
  if args.get('command')=='bookmark-spelling':
   from bookmark_spelling import process
   return process(args)

@@ -241,6 +241,37 @@ class Contents(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.run_toc(rows,preview=True,**bad)
 
+    def test_searchable_list_does_not_copy_actions_or_map_control_bytes_to_other_letters(self):
+        from bookmark_output import print_bookmark_list
+        rows = [
+            dict(level=1,title="Part One",label="",action={"S":"URI","URI":"https://example.org/"}),
+            dict(level=2,title="Date \x032025年6月30日\x04",label="iv",color="#265994"),
+            dict(level=3,title="Deep section",label="A-13",italic=True),
+        ]
+        rows.extend(dict(level=1,title="Item %d"%i,label=str(i+1)) for i in range(95))
+        result = print_bookmark_list(dict(entries=rows,style=True,title="清单",paper="a5"))
+        self.assertGreater(result["count"],3)
+        self.assertEqual(result["untargeted"],1)
+        self.assertEqual(result["missing"],0)
+        raw=base64.b64decode(result["bytes"])
+        with fitz.open(stream=raw,filetype="pdf") as doc:
+            page=doc[0]
+            text=page.get_text()
+            self.assertIn("2025年6月30日",text)
+            self.assertIn("A-13",text)
+            self.assertNotIn("\u05cd",text)
+            self.assertNotIn("\u05ce",text)
+            self.assertLess(page.search_for("Part One")[0].x0,page.search_for("Date")[0].x0)
+            self.assertLess(page.search_for("Date")[0].x0,page.search_for("Deep section")[0].x0)
+            self.assertIn("Item 94",doc[-1].get_text())
+        with p.open(io.BytesIO(raw),attempt_recovery=False) as doc:
+            self.assertNotIn("/OpenAction",doc.Root)
+            self.assertNotIn("/Outlines",doc.Root)
+            self.assertTrue(all("/Annots" not in pg.obj for pg in doc.pages))
+        for opts in [dict(paper="source"),dict(size=-1),dict(entries=[]),dict(entries=[{"level":-1}])]:
+            with self.assertRaises(ValueError):
+                print_bookmark_list({"entries":rows, **opts})
+
     def test_parent_stays_with_first_child(self):
         rows=[entry(f"Item {i}") for i in range(4)]+[entry("Next part"),entry("First child",2,2)]
         result=self.run_toc(rows,paper="custom",width=380,height=224,

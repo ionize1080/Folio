@@ -8994,5 +8994,41 @@
   ],
   "尝试修复副本": [
     "src/bookmark-pairs-ui.mjs"
+  ],
+  "打印书签与章节": [
+    "src/bookmark-panel.mjs"
+  ],
+  "书签清单": [
+    "src/bookmark-panel.mjs"
+  ],
+  "清单标题": [
+    "src/bookmark-panel.mjs"
+  ],
+  "输出方式": [
+    "src/bookmark-panel.mjs"
+  ],
+  "打印预览": [
+    "src/bookmark-panel.mjs"
+  ],
+  "可搜索的 PDF": [
+    "src/bookmark-panel.mjs"
+  ],
+  "保存清单 PDF…": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按书签层级缩进。无页码的标题也会列出，外部动作不会执行。正文保持不变。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "有 {0} 个字符缺少字形，请核对清单。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已保存 {0} 页书签清单": [
+    "src/bookmark-panel.mjs"
+  ],
+  "打印书签清单": [
+    "src/command-palette.mjs"
+  ],
+  "打印书签清单…": [
+    "src/app.mjs"
   ]
 }

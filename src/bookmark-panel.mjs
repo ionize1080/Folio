@@ -25,7 +25,7 @@ const tools = [
   ["binding","跨文件导航","folder","在每份 PDF 副本中加入共同书签，点击文件标题即可跳转。按下方顺序保存到新文件夹，原文件不变。"],
   ["links","标题转链接","link","将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。"],
   ["sort","按书签排页","pages","每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。"],
-  ["print","打印章节","print","在打印预览中检查页码和纸张，或另存为 PDF。"],
+  ["print","打印书签与章节","print","在打印预览中检查页码和纸张，或另存为 PDF。"],
   ["reading","书签偏好","settings","设置书签栏的显示和新增书签的默认外观。"],
 ];
 const input = (key,label,type="text",attrs="") =>
@@ -92,7 +92,15 @@ function fields(tool,total,hasSelection) {
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
   if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"');
-  if(tool==="print")return scope+select("extent","打印范围",[["whole","书签及整节"],["page","仅书签所在页"]]);
+  if(tool==="print")return scope+select("extent","打印范围",[
+    ["whole","书签及整节"],["page","仅书签所在页"],["list","书签清单"]])+
+    input("listTitle","清单标题","text",'maxlength="160"')+
+    select("listDestination","输出方式",[["preview","打印预览"],["pdf","可搜索的 PDF"]])+
+    select("listLabels","条目显示",[["logical","逻辑页码"],["original","原始页序"],["none","不显示页码"]])+
+    select("listPaper","纸张",[["a4","A4"],["a3","A3"],["a5","A5"],["b5","B5"],["letter","Letter"],["legal","Legal"]])+
+    input("depth","结束层级（0 为全部）","number",'min="0" step="1" value="0" required')+
+    input("listSize","基础字号（pt）","number",'min="6" max="36" value="11" required')+
+    check("listStyle","沿用书签颜色和字形");
   return select("bookmarkSize","书签文字大小",[[11,"小 · 11 px"],[12,"标准 · 12 px"],[14,"中 · 14 px"],[16,"大 · 16 px"]])+
     select("bookmarkZoom","新书签默认缩放",[["inherit","继承当前缩放"],["current","记住当前比例"],["actual","实际大小"],["Fit","适合页面"],["FitH","适合宽度"],["FitV","适合高度"]])+
     check("wrap","长书签标题换行")+check("bookmarkCurrent","高亮当前书签")+check("bookmarkHide","跳转后隐藏书签栏")+
@@ -174,6 +182,14 @@ export function bookmarkPanel(ctx,initial="collect") {
     show("prefix",value("operation")==="name");
     show("strip",value("numbering")==="number");show("separator",value("numbering")==="number");
     if(tool==="auto")field("offset").disabled=value("zoomMode")==="Fit";
+    if(tool==="print"){
+      const list=value("extent")==="list";
+      for(const k of ["listTitle","listDestination","listLabels","listPaper","depth","listSize","listStyle"])show(k,list);
+      apply.textContent=t(list&&value("listDestination")==="pdf"?"保存清单 PDF…":"打开打印预览");
+      q(".hint").textContent=t(list?
+        "按书签层级缩进。无页码的标题也会列出，外部动作不会执行。正文保持不变。":
+        tools.find(row=>row[0]==="print")[3]);
+    }
     if(tool==="proof"){
       show("punctuation",!!value("dictionary"));
       show("capitals",!!value("dictionary"));
@@ -248,12 +264,13 @@ export function bookmarkPanel(ctx,initial="collect") {
       const level=d.get(n.id)+1;
       while(parents.length && parents.at(-1)>=level)parents.pop();
       if (!selected.has(n.id) || level<min || (max && level>max)) continue;
-      const title=n.title,head={title,level:parents.length+min,color:n.color,bold:n.bold,italic:n.italic};
+      const title=tool==="print"?n.title.replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g,"").trim():n.title;
+      const head={title,level:parents.length+min,color:n.color,bold:n.bold,italic:n.italic};
       if (!title?.trim()) {skipped++;continue;}
       if (localTarget(n.target,total)) {
         const {page,mode,args,named}=n.target;
         entries.push({...head,page,mode,args,named});
-      } else if (value("invalid")==="heading") entries.push({...head,headingOnly:true});
+      } else if (tool==="print"||value("invalid")==="heading") entries.push({...head,headingOnly:true});
       else {skipped++;continue;}
       parents.push(level);
     }
@@ -507,6 +524,34 @@ export function bookmarkPanel(ctx,initial="collect") {
         return;
       }
       if(tool==="print") {
+        if (value("extent")==="list") {
+          const {entries,skipped}=selectedEntries();
+          const numbering=value("listLabels"), style=yes("listStyle");
+          const items=entries.map(({title,level,page,color,bold,italic})=>({
+            title,level,color,bold,italic,
+            label:!page||numbering==="none"?"":numbering==="logical"&&S.labels?.[page-1]!=null ?
+              S.labels[page-1] : String(page),
+          }));
+          rows(items,r=>[r.title,"",r.label,r.level-1,style?r.color:null]);
+          const options={entries:items,title:value("listTitle").trim()||t("书签清单"),
+            paper:value("listPaper"),size:Number(value("listSize")),style};
+          const save=value("listDestination")==="pdf";
+          ready(items.length,async()=>{
+            const result=await nativeRequest({command:"bookmark-list",options});
+            checkSession();
+            const name=S.name.replace(/\.pdf$/i,"")+"-"+t("书签清单")+".pdf";
+            const bytes=fromBase64(result.bytes);
+            if (result.missing)toast(t("有 {0} 个字符缺少字形，请核对清单。",[result.missing]));
+            if (!save) {
+              ctx.printRange(null,{name,bytes,count:result.count});
+              return true;
+            }
+            if (!await writeFile(name,bytes,"pdf"))return false;
+            if(!result.missing)toast(t("已保存 {0} 页书签清单",[result.count]));
+            return true;
+          },skipped);
+          return;
+        }
         const selected=scope().filter(n=>localTarget(n.target,total));
         const range=sectionRanges(startNodes,new Set(selected.map(n=>n.id)),total,value("extent")==="whole");
         if(range){
@@ -596,7 +641,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key))||tools[0];
+    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key))||tools[0];
     tool=entry[0];
     contents=null;livePreview=false;zoomed=false;
     dialog.classList.toggle("bp-toc",tool==="toc");
@@ -611,7 +656,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     const defaults=history.get(tool)||(tool==="reading"?settings:{
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       fileHeadings:true,masterOutline:true,newWindow:true,
-      indexTitle:t("主题索引"),combine:true,
+      indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
       sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
       scope:chosen.size&&["targets","number","print"].includes(tool)?"selected":"all",
@@ -634,6 +679,7 @@ export function bookmarkPanel(ctx,initial="collect") {
         stored:contentsState,page:S.page,total,writeFile,loadGroups:()=>native({operation:"contents-list"})});
     }
     if(tool==="binding")bundle.bind();
+    if(key==="print-list")field("extent").value="list";
     fieldsBox.scrollTop=0;
     q(".document-tool-detail").scrollTop=0;
     preview.hidden=!needsPreview();
@@ -664,7 +710,9 @@ export function bookmarkPanel(ctx,initial="collect") {
     if(contents&&event.target.dataset.field==="position")livePreview=false;
     contents?.change(event.target.dataset.field);
     if (contents && ["stylePart","units"].includes(event.target.dataset.field)) return;
-    if(tool==="organize" && (startNodes.length>8000 || event.target===field("indexTitle"))) {
+    if(tool==="print" && value("extent")==="list" && startNodes.length>8000) {
+      invalidate();debounce=setTimeout(()=>refresh(),140);
+    } else if(tool==="organize" && (startNodes.length>8000 || event.target===field("indexTitle"))) {
       invalidate();debounce=setTimeout(()=>refresh(),160);
     } else if(needsPreview()) {
       invalidate();
