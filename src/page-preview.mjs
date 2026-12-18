@@ -12,6 +12,19 @@ export function changedPreviewPages(previous, keys) {
   return changed;
 }
 
+// A restored project, recovery draft or history checkpoint has a complete
+// rendered PDF. Only its edited pages are overrides. Keep the original PDF
+// as the base so undoing the last change on a page reveals its original text.
+export function restoredPreview(original, composed, pageKeys) {
+  if (!pageKeys.size || original.numPages !== composed.numPages ||
+      [...pageKeys.keys()].some(n=>!Number.isInteger(n)||n<1||n>original.numPages))
+    throw Error("内容预览页码无效");
+  const shared={refs:pageKeys.size}, promise=Promise.resolve(composed);
+  const pages=new Map();
+  for(const [number,key] of pageKeys)pages.set(number,{key,number,shared,promise,refs:1});
+  return createPreview({pdf:original,refs:1},pageKeys,pages,null,()=>composed.getData());
+}
+
 export function pagePreview(previous, pageKeys, renderPage, materialize) {
   let old = versions.get(previous);
   if (!old) {
@@ -20,13 +33,18 @@ export function pagePreview(previous, pageKeys, renderPage, materialize) {
   }
   const root = old.root;
   root.refs++;
-  const state = { root, keys: pageKeys, pages: new Map(), closed: false, bytes: null };
+  const pages = new Map();
   for (const [number, entry] of old.pages) {
     if (pageKeys.get(number) === entry.key) {
       entry.refs++;
-      state.pages.set(number, entry);
+      pages.set(number, entry);
     }
   }
+  return createPreview(root,pageKeys,pages,renderPage,materialize);
+}
+
+function createPreview(root,pageKeys,pages,renderPage,materialize) {
+  const state = {root,keys:pageKeys,pages,closed:false,bytes:null};
   const data = () => state.bytes ||= Promise.resolve().then(materialize).catch((error) => {
     state.bytes = null;
     throw error;
@@ -46,7 +64,7 @@ export function pagePreview(previous, pageKeys, renderPage, materialize) {
       }
       const doc = await entry.promise;
       if (state.closed) throw Error("页面预览已关闭");
-      const page = await doc.getPage(1);
+      const page = await doc.getPage(entry.number||1);
       return new Proxy(page, {
         get(target, property) {
           if (property === "pageNumber") return number;
@@ -85,7 +103,7 @@ export async function disposePreview(pdf) {
   state.closed = true;
   const pending = [];
   for (const entry of state.pages.values()) {
-    if (--entry.refs === 0)
+    if (--entry.refs === 0 && (!entry.shared || --entry.shared.refs===0))
       pending.push(
         entry.promise.then(
           (doc) => doc.destroy(),

@@ -111,7 +111,8 @@ function fields(tool,total,hasSelection) {
     check("pdfOnly","仅处理 PDF 文件")+check("keepTarget","保留目标页或命名目标");
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
-  if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"');
+  if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"')+
+    select("orderDestination","输出方式",[["copy","另存副本"],["current","调整当前文档（可撤销）"]]);
   if(tool==="print")return scope+select("extent","打印范围",[
     ["whole","书签及整节"],["page","仅书签所在页"],["list","书签清单"]])+
     input("listTitle","清单标题","text",'maxlength="160"')+
@@ -125,6 +126,7 @@ function fields(tool,total,hasSelection) {
     select("bookmarkZoom","新书签默认缩放",[["inherit","继承当前缩放"],["current","记住当前比例"],["actual","实际大小"],["Fit","适合页面"],["FitH","适合宽度"],["FitV","适合高度"]])+
     check("wrap","长书签标题换行")+check("bookmarkCurrent","高亮当前书签")+check("bookmarkHide","跳转后隐藏书签栏")+
     check("bookmarkLabels","显示逻辑页码")+
+    (window.desktop?.native?check("bookmarkMovePages","移动同级书签时同步移动章节"):"")+
     '<div class="bp-long bp-divider"></div>'+check("bookmarkStyle","设定新增书签外观")+input("bookmarkColor","默认文字颜色","color")+
     check("bookmarkBold","粗体")+check("bookmarkItalic","斜体");
 }
@@ -193,6 +195,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const pages=()=>pageRange(value("pages"),total,value("parity"));
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
+    if(tool==="sort")apply.textContent=t(value("orderDestination")==="current"?"调整页序":"另存副本…");
     if(tool==="web-links")show("fileRoot",value("pathMode")!=="flat");
     if(chapters)q(".hint").textContent=chapters.visibility(show);
     contents?.visibility();
@@ -663,7 +666,11 @@ export function bookmarkPanel(ctx,initial="collect") {
         rows(plan.sections,row=>[row.title,row.start+"–"+row.end,"→ "+row.at]);
         if(plan.duplicates)note(t("同页的 {0} 个额外书签随该页移动。",[plan.duplicates]));
         if(!plan.moved){status("页序已匹配或没有可移动的章节");return;}
-        ready(plan.moved,()=>saveCopy({operation:"reorder",order:plan.pages},"ordered"));
+        const current=value("orderDestination")==="current";
+        if(current&&(S.nativeEdits.length||S.ocr.length))
+          note([q(".bp-note").textContent,t("排页时将合入正文编辑和 OCR 文字，撤销排页可恢复原编辑记录。")].filter(Boolean).join(" "));
+        ready(plan.moved,()=>current?ctx.applyBookmarkOrder(startNodes,plan.pages):
+          saveCopy({operation:"reorder",order:plan.pages},"ordered"));
         status(t("将移动 {0} 页",[plan.moved]));
         return;
       }
@@ -734,6 +741,7 @@ export function bookmarkPanel(ctx,initial="collect") {
           label.style.color=value("bookmarkColor");
         }
         example.innerHTML=icon("bookmark-plus");example.append(label);out.append(example);
+        if(yes("bookmarkMovePages"))note(t("同级书签的起始页明确时才移动整节，按 Ctrl+Z 可撤销。"));
         execute=()=>{
           for(const el of all("[data-field]")) {
             const k=el.dataset.field;

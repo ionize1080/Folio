@@ -1,6 +1,7 @@
 import {filterRecord} from "./bookmark-filter.mjs";
 import {filterAttributes,filterFeedback,installAttributeFilter} from "./bookmark-filter-ui.mjs";
 import {bookmarkRowLayout} from "./bookmark-row-layout.mjs";
+import {draggedSections, pagePositions, capturePageView, restorePageSelection, verifyMovedOutline} from "./bookmark-move.mjs";
 import {bookmarkPanel} from "./bookmark-panel.mjs";
 import {textOutlines} from "./text-outlines-ui.mjs";
 import {defaultBookmark, sectionRanges} from "./bookmark-navigation.mjs";
@@ -36,7 +37,7 @@ import { selectedPageBands } from "./selection-rects.mjs";
 import { installObjectSelection } from "./object-selection-ui.mjs";
 import { installPageImages } from "./image-page-ui.mjs";
 import { updateDialog } from "./update-ui.mjs";
-import { pagePreview, disposePreview, changedPreviewPages } from "./page-preview.mjs";
+import { pagePreview, restoredPreview, disposePreview, changedPreviewPages } from "./page-preview.mjs";
 import { openLargeWorkspace } from "./large-workspace.mjs";
 import DOMPurify from "./vendor/purify.es.mjs";
 import { nativeRequest, releaseSource, flowPageRequest } from "./native-source.mjs";
@@ -130,6 +131,7 @@ const settings = readSettings(
     bookmarkHide: false,
     bookmarkCurrent: true,
     bookmarkLabels: false,
+    bookmarkMovePages: false,
     gaps: true,
     cover: true,
     shortcuts: {},
@@ -358,7 +360,17 @@ async function restoreHistory(direction) {
     future = [...S.history.future],
     assets = new Map(S.history.assets.values);
   try {
-    await restore(S.history[direction](snapshot()));
+    const crossing=(direction==="undo"?past:future).at(-1)?.pageRevision;
+    if(!crossing)return await restore(S.history[direction](snapshot()));
+    setBusy(true,"正在恢复页序…");
+    try {
+      const composed=S.nativeEdits.length||S.ocr.length
+        ? new Uint8Array(await S.pdf.getData()) : null;
+      const {pageRevision,...state}=S.history[direction](pageSnapshot(composed));
+      const opened=await loadPDF(pageRevision.bytes,S.name,S.handle,state,
+        pageRevision.composed,undefined,{view:pageRevision.view});
+      if(!opened)throw Error("文档已变化，本次结果未应用");
+    } finally { setBusy(false); }
   } catch (e) {
     S.history.past = past;
     S.history.future = future;
@@ -637,6 +649,7 @@ async function loadPDF(
   restoredState = null,
   composedBytes = null,
   requestEpoch = ++loadEpoch,
+  transition = null,
 ) {
   if (/\.folio$/i.test(name)) {
     setBusy(true, "正在校验工作工程…");
@@ -710,6 +723,17 @@ async function loadPDF(
             ...pdfLoadingOptions,
             data:new Uint8Array(composedBytes || data),
           }).promise;
+          if(composedBytes) {
+            let original;
+            try {
+              original=await pdfjs.getDocument({...pdfLoadingOptions,data:new Uint8Array(data)}).promise;
+              const keys=previewKeys(restoredState.nativeEdits||[],restoredState.ocr||[]);
+              return {...candidate,pdf:restoredPreview(original,pdf,keys)};
+            } catch(e) {
+              await Promise.allSettled([original?.destroy(),pdf.destroy()]);
+              throw e;
+            }
+          }
           return {...candidate,pdf};
         } catch (error) {
           temp.terminate();
@@ -719,7 +743,7 @@ async function loadPDF(
           throw error;
         }
       },
-      repair: !restoredState && window.desktop?.qpdf ? async (data) => {
+      repair: !restoredState && !transition && window.desktop?.qpdf ? async (data) => {
         if (requestEpoch !== loadEpoch) return null;
         setBusy(false);
         if (!(await confirmDialog(
@@ -749,9 +773,11 @@ async function loadPDF(
       name = name.replace(/\.pdf$/i, "") + "-recovered.pdf";
     }
     bytes = prepared.bytes;
-    if (restoredState) {
+    if (restoredState || transition?.expected) {
       try {
-        validate(restoredState.nodes, info.pageCount);
+        if(restoredState)validate(restoredState.nodes, info.pageCount);
+        if(transition?.expected)
+          verifyMovedOutline(transition.expected,info,transition.positions);
       } catch (e) {
         temp.terminate();
         await pdf.destroy();
@@ -774,7 +800,13 @@ async function loadPDF(
     void releaseSource(S.bytes);
     cancelDrawing?.();
     documentSession.replace();
-    S.sessionId = documentSession.id;
+    if(!transition)S.sessionId = documentSession.id;
+    else {
+      if(transition.signed||S.info?.signatureCopy)info.signatureCopy=true;
+      if(S.info?.repaired)info.repaired=true;
+      if(S.info?.misplacedIndex)info.misplacedIndex=true;
+      if(S.info?.reviewKind)info.reviewKind=S.info.reviewKind;
+    }
     S.flowEdit?.destroy();
     S.imageEdit?.destroy();
     S.objectSelection?.destroy();
@@ -804,8 +836,8 @@ async function loadPDF(
       bytes,
       name,
       handle,
-      working: false,
-      openedEncrypted,
+      working: transition ? S.working : false,
+      openedEncrypted: transition ? S.openedEncrypted : openedEncrypted,
       nodes: info.nodes,
       selected: new Set(),
       collapsed: new Set(info.nodes.filter((n) => !n.open).map((n) => n.id)),
@@ -826,7 +858,8 @@ async function loadPDF(
       hitIndex: -1,
       filter: "",
     });
-    S.history.clear();
+    if(!transition)S.history.clear();
+    else if(transition.before)S.history.push(transition.before);
     clipboardNodes = null;
     clipboardCut = null;
     $("#filter").value = "";
@@ -857,8 +890,10 @@ async function loadPDF(
       $("#doc-name").title = `${info.metadata.title} (${name})`;
     }
     S.fingerprint = pdf.fingerprints[0];
-    S.baseline = stateKey();
-    openedStates.set(S.bytes,S.baseline);
+    const fresh=stateKey();
+    if(!transition)S.baseline=fresh;
+    if(!openedStates.has(S.bytes))openedStates.set(S.bytes,fresh);
+    if(transition?.overlays)Object.assign(S,transition.overlays);
     if (restoredState)
       Object.assign(S, restoredState, {
         nativeEdits: immutableEdits(restoredState.nativeEdits),
@@ -869,12 +904,13 @@ async function loadPDF(
     surface.layout = settings.layout;
     surface.cover = settings.cover;
     surface.gaps = settings.gaps;
-    setDirty(!!restoredState);
+    if(transition?.view)restorePageSelection(S,surface,transition.view);
+    setDirty(transition?stateKey()!==S.baseline:!!restoredState);
     rebuild();
     thumbnailSidebar?.syncDocument({ resetScroll: true });
-    const remembered = restoreView
+    const remembered = transition?.view?.anchor || (restoreView
       ? safeJSON(localStorage.getItem("folio-view-" + S.fingerprint))
-      : null;
+      : null);
     if (remembered) {
       S.page = Math.min(info.pageCount, remembered.page);
       S.zoom = remembered.zoom;
@@ -929,7 +965,7 @@ async function loadPDF(
       // frame reach the user first. Large PDFs register on first native use.
       const sessionId = S.sessionId;
       setTimeout(() => {
-        if (S.sessionId === sessionId && !document.body.classList.contains("inactive-document-view"))
+        if (S.sessionId === sessionId && S.bytes===bytes && !document.body.classList.contains("inactive-document-view"))
           void nativeRequest({ command: 'font-warm-document', bytes: S.bytes, page: S.page }).catch(() => {});
       }, 650);
     }
@@ -986,7 +1022,7 @@ async function savePDF(forceAs = false, skipSummary = false) {
       return;
   }
   const protect = settings.protect || !!S.openedEncrypted || !!S.info?.archiveProfile ||
-    !!S.info?.repaired || !!S.info?.misplacedIndex;
+    !!S.info?.repaired || !!S.info?.misplacedIndex || !!S.info?.signatureCopy;
   const name =
     !S.working && (protect || forceAs)
       ? S.name.replace(/\.pdf$/i, "").replace(/-edited$/i, "") + "-edited.pdf"
@@ -3213,6 +3249,58 @@ function expandSubtree(open) {
     open ? S.collapsed.delete(id) : S.collapsed.add(id);
   rebuild();
 }
+function pageSnapshot(composed = null) {
+  return {...snapshot(),pageRevision:{
+    bytes:S.bytes,composed,view:capturePageView(S,surface),
+  }};
+}
+async function applyBookmarkOrder(nodes,pages) {
+  if(S.busy)throw Error("正在处理文档，请稍候");
+  await S.flowEdit?.flush();
+  await S.imageEdit?.flush();
+  validate(nodes,S.info.pageCount);
+  const positions=pagePositions(pages);
+  const token=documentSession.capture();
+  setBusy(true,"正在按书签调整页序…");
+  try {
+    const input=await buildExportSnapshot(S,settings,documentSession);
+    const before=pageSnapshot(input.contentBytes);
+    const view=capturePageView(S,surface,nodes,pages);
+    // Keep overlays live. Including them in this intermediate PDF as well
+    // would duplicate annotations on the next save.
+    const source=await rpc("save",{...input,nodes,annotations:[],rotations:{}});
+    let result;
+    try {
+      result=await nativeRequest({command:"document-utilities",action:"bookmark-tools",
+        options:{operation:"reorder",order:pages},applyOrder:true,bytes:source});
+    } finally { await releaseSource(source); }
+    documentSession.assert(token);
+    if(!result?.bytes?.length)throw Error("当前范围没有可写入的结果");
+    const remap=a=>({...a,page:positions[a.page]});
+    const overlays={
+      annotations:S.annotations.map(remap),structures:(S.structures||[]).map(remap),
+      rotation:Object.fromEntries(Object.entries(S.rotation).map(([p,r])=>[positions[p],r])),
+    };
+    const opened=await loadPDF(result.bytes,S.name,S.handle,null,null,undefined,
+      {view,before,expected:nodes,positions,overlays,signed:result.signed});
+    if(!opened)throw Error("文档已变化，本次结果未应用");
+    toast(result.signed?"已调整页序。检测到签名，副本需重新签署。":"已调整页序，可撤销");
+    return true;
+  } finally { setBusy(false); }
+}
+async function moveBookmarks(ids,targetId,where) {
+  if(S.busy)return;
+  await S.flowEdit?.flush();
+  await S.imageEdit?.flush();
+  const next=move(S.nodes,ids,targetId,where);
+  if(next.every((n,i)=>n.id===S.nodes[i].id&&n.parent===S.nodes[i].parent))return;
+  const sync=settings.bookmarkMovePages && window.desktop?.native;
+  const plan=sync && draggedSections(S.nodes,ids,targetId,where,S.info.pageCount);
+  if(plan?.moved)return applyBookmarkOrder(next,plan.pages);
+  if(targetId&&where==="inside")S.collapsed.delete(targetId);
+  commit(next);
+  toast(sync&&!plan?"已移动书签。章节范围不明确，页序未变。":"书签已移动，可撤销");
+}
 function moveSibling(dir) {
   const n = selectedNode();
   if (!n) return;
@@ -3220,7 +3308,7 @@ function moveSibling(dir) {
     i = siblings.findIndex((x) => x.id === n.id),
     target = siblings[i + dir];
   if (target)
-    commit(move(S.nodes, S.selected, target.id, dir < 0 ? "before" : "after"));
+    return moveBookmarks(S.selected, target.id, dir < 0 ? "before" : "after");
 }
 function treeNavigate(e) {
   const n = selectedNode();
@@ -4724,13 +4812,7 @@ $("#tree").addEventListener("drop", (e) => {
   const ids = dragIds,
     target = dropState;
   clearDrag();
-  if (target)
-    guarded(() => {
-      commit(move(S.nodes, ids, target.id, target.where));
-      if (target.id) S.collapsed.delete(target.id);
-      rebuild();
-      toast("书签已移动，可撤销");
-    });
+  if (target)guarded(()=>moveBookmarks(ids,target.id,target.where));
 });
 $("#tree").addEventListener("dragend", clearDrag);
 // The dragged row can be re-rendered mid-drag (auto-expand, scroll), which swallows its own
@@ -4783,6 +4865,14 @@ $("#file-input").onchange = async (e) => {
     );
 };
 
+function previewKeys(edits,ocr) {
+  const keys=new Map();
+  for(const list of [edits,ocr])for(const entry of list){
+    const key=editIdentity(entry);
+    keys.set(entry.page,(keys.get(entry.page)||"")+":"+key);
+  }
+  return keys;
+}
 let previewWorker;
 async function refreshNative(
   edits = S.nativeEdits,
@@ -4798,11 +4888,7 @@ async function refreshNative(
     const source = S.bytes,
       versionEdits = immutableEdits(edits),
       versionOCR = ocr;
-    const keys = new Map();
-    for (const entry of [...versionEdits, ...versionOCR]) {
-      const key = editIdentity(entry);
-      keys.set(entry.page, (keys.get(entry.page) || "") + ":" + key);
-    }
+    const keys=previewKeys(versionEdits,versionOCR);
     // Share a PDF.js worker across single-page previews. Each PDF document
     // still owns and releases its own fonts, images and render resources.
     previewWorker ||= new pdfjs.PDFWorker({ name: "Folio page previews" });
@@ -4959,7 +5045,7 @@ async function openBookmarkTools(tool) {
   await S.imageEdit?.flush();
   bookmarkPanel({S,surface,settings,writeFile,session:documentSession,rpc,
     exportPDF:toolInput,
-    selectedNode,commit,reveal,toast,applySettings,printRange},tool);
+    selectedNode,commit,reveal,toast,applySettings,printRange,applyBookmarkOrder},tool);
 }
 function printBookmarks(whole) {
   const range=sectionRanges(S.nodes,S.selected,S.info.pageCount,whole);

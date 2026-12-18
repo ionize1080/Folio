@@ -275,12 +275,18 @@ class NativeBridge {
         delete args.target;
         const copy = command === "document-utilities" && typeof savePDF === "function" &&
           ["bookmark-tools", "text-outlines"].includes(args.action);
-        if (copy || ["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
+        const reorder = !copy && command==="document-utilities" && args.action==="bookmark-tools" &&
+          args.options?.operation==="reorder" && args.applyOrder===true;
+        if (copy || reorder || ["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
         else delete args.output;
         const result = await this.request(
           { ...args, progress: !!onProgress },
           onProgress,
         );
+        if (reorder && result.pdfCopy===true) {
+          if(result.size>768*1024**2)throw Error("当前版本单文件上限为 768 MB");
+          return {pages:result.pages,signed:!!result.signed,bytes:await fs.readFile(output)};
+        }
         if (copy && result.pdfCopy === true) {
           const saved = await savePDF(output, result.size);
           return { ...result, saved: !!saved };

@@ -452,10 +452,13 @@ export class History {
   }
   pack(value) {
     if (value && !Array.isArray(value) && Array.isArray(value.ocr)) {
-      const { ocr, nativeEdits, ...small } = value;
+      const { ocr, nativeEdits, pageRevision, ...small } = value;
       return {
         json: JSON.stringify(small),
         ocr: shareOCR(ocr),
+        // Whole-document transitions own an immutable PDF, not a JSON array
+        // of every byte. Ordinary edits still retain only the model data.
+        ...(pageRevision ? {pageRevision} : {}),
         ...(nativeEdits ? { editId: this.assets.put(nativeEdits) } : {}),
       };
     }
@@ -464,16 +467,19 @@ export class History {
   unpack(entry) {
     const v = JSON.parse(entry.json);
     if (entry.ocr) v.ocr = entry.ocr;
+    if (entry.pageRevision) v.pageRevision=entry.pageRevision;
     if (entry.editId) v.nativeEdits = this.assets.get(entry.editId);
     return v;
   }
   trim() {
     let bytes = this.past.reduce((n, e) => n + e.json.length * 2, 0);
-    const assetBytes = () =>
-      [...new Set([...this.past, ...this.future].map((e) => e.ocr))].reduce(
-        (n, ocr) => n + ocrSize(ocr),
-        0,
-      );
+    const assetBytes = () => {
+      const entries=[...this.past,...this.future];
+      const pdfs=new Set(entries.flatMap(e=>e.pageRevision?
+        [e.pageRevision.bytes,e.pageRevision.composed]:[]));
+      const size=[...pdfs].reduce((n,b)=>n+(b?.byteLength||0),0);
+      return [...new Set(entries.map(e=>e.ocr))].reduce((n,ocr)=>n+ocrSize(ocr),size);
+    };
     // Keep at least the most recent operation, even for an unusually large node tree.
     while (
       this.past.length > Math.max(1, this.limit) ||

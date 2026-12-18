@@ -9527,5 +9527,50 @@
   ],
   "没有可转换的结构书签": [
     "src/bookmark-panel.mjs"
+  ],
+  "正在按书签调整页序…": [
+    "src/app.mjs"
+  ],
+  "已调整页序，可撤销": [
+    "src/app.mjs"
+  ],
+  "已移动书签。章节范围不明确，页序未变。": [
+    "src/app.mjs"
+  ],
+  "正在恢复页序…": [
+    "src/app.mjs"
+  ],
+  "排序必须包含全部页面且不能重复": [
+    "src/bookmark-move.mjs"
+  ],
+  "排页后的页数或书签数不符": [
+    "src/bookmark-move.mjs"
+  ],
+  "排页后书签目标校验失败": [
+    "src/bookmark-move.mjs"
+  ],
+  "调整当前文档（可撤销）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "移动同级书签时同步移动章节": [
+    "src/bookmark-panel.mjs"
+  ],
+  "调整页序": [
+    "src/bookmark-panel.mjs"
+  ],
+  "排页时将合入正文编辑和 OCR 文字，撤销排页可恢复原编辑记录。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "同级书签的起始页明确时才移动整节，按 Ctrl+Z 可撤销。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "另存副本": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已调整页序。检测到签名，副本需重新签署。": [
+    "src/app.mjs"
+  ],
+  "内容预览页码无效": [
+    "src/page-preview.mjs"
   ]
 }

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { editWarnings } from "../src/edit-warnings.mjs";
-import { pagePreview, disposePreview, changedPreviewPages } from "../src/page-preview.mjs";
+import { pagePreview, restoredPreview, disposePreview, changedPreviewPages } from "../src/page-preview.mjs";
 import { pageCandidates } from "../src/flow-page-model.mjs";
 import { fastLayout, FastFonts, canFast } from "../src/fast-layout.mjs";
 
@@ -117,6 +117,38 @@ test("preview invalidation includes reverted pages and export preparation is rev
   assert.deepEqual([...(await b.getData())], [8]);
   assert.equal(builds, 3);
   await Promise.all([a.destroy(), b.destroy(), disposePreview(root)]);
+});
+
+test("restored edits use the original document underneath each modified page",async()=>{
+  const destroyed=[];
+  const doc=name=>({
+    numPages:4,
+    async getPage(n){return {value:name+n,pageNumber:n,async getAnnotations(){return [name,n];}};},
+    async destroy(){destroyed.push(name);},
+    async getData(){return new Uint8Array([name==="composed"?2:1]);},
+  });
+  const original=doc("base"),composed=doc("composed");
+  const start=restoredPreview(original,composed,new Map([[2,"text"],[4,"ocr"]]));
+  assert.deepEqual([...(await start.getData())],[2]);
+  assert.equal((await start.getPage(2)).value,"composed2");
+  assert.equal((await start.getPage(3)).value,"base3");
+  assert.deepEqual(await (await start.getPage(4)).getAnnotations(),["base",4]);
+  const keys=new Map([[4,"ocr"]]);
+  assert.deepEqual([...changedPreviewPages(start,keys)],[2]);
+  const one=pagePreview(start,keys,()=>assert.fail("unchanged page rendered again"),null);
+  await start.destroy();
+  assert.deepEqual(destroyed,[]);
+  assert.equal((await one.getPage(2)).value,"base2");
+  assert.equal((await one.getPage(4)).value,"composed4");
+  const none=pagePreview(one,new Map(),null,()=>original.getData());
+  await one.destroy();
+  assert.deepEqual(destroyed,["composed"]);
+  assert.equal((await none.getPage(4)).value,"base4");
+  assert.deepEqual([...(await none.getData())],[1]);
+  await none.destroy();
+  assert.deepEqual(destroyed,["composed","base"]);
+  assert.throws(()=>restoredPreview(original,composed,new Map([[5,"outside"]])));
+  assert.throws(()=>restoredPreview(original,{numPages:3},keys));
 });
 
 const object = (index, text, x, base, width, fontName = "FreeMono") => ({

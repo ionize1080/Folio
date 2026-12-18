@@ -390,7 +390,9 @@ def reorder(pdf,order,password,output=None):
         node.Parent=root
     root.Kids=A(kids)
     root.Count=n
-    return _save_pikepdf(pdf,password=password,output=output,count=n)
+    from bookmark_binding import _possible_signature
+    signed = _possible_signature(pdf)
+    return _save_pikepdf(pdf,password=password,output=output,count=n,signed=signed,keep_streams=True)
 
 
 def process(args):
