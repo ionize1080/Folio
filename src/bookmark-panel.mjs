@@ -104,7 +104,7 @@ function fields(tool,total,hasSelection) {
   if(tool==="binding")return input("bindingTitle","导航组及文件夹名称","text",'maxlength="128" required')+
     select("navPosition","插入位置",[["first","书签树开头"],["last","书签树末尾"]])+
     bundleFields({check,binding:true});
-  if(tool==="match")return matchFields({scope,level,select,check});
+  if(tool==="match")return matchFields({scope,level,select,check,input});
   if(tool==="web-links")return select("scope","处理范围",[
     ["both","书签和页面链接"],["bookmarks","仅书签"],["links","仅页面链接"]])+
     select("pathMode","文件路径",[["relative","保留子目录"],["flat","只取文件名"]])+
@@ -203,6 +203,14 @@ export function bookmarkPanel(ctx,initial="collect") {
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
     if(tool==="pages")pageFieldsVisible({field,value,show,apply});
+    if(tool==="match"){
+      const create=value("matchTask")==="create";
+      for(const k of ["scope","level","matchMode","replaceMode"])show(k,!create);
+      for(const k of ["folderGroups","fileGroup","keepExt"])show(k,create);
+      q(".hint").textContent=t(create?
+        "按文件名新建书签，附加到原有书签之后。可修改标题、排除文件或指定 PDF 目标页。":
+        tools.find(row=>row[0]==="match")[3]);
+    }
     if(tool==="sort")apply.textContent=t(value("orderDestination")==="current"?"调整页序":"另存副本…");
     if(tool==="web-links")show("fileRoot",value("pathMode")!=="flat");
     if(chapters)q(".hint").textContent=chapters.visibility(show);
@@ -781,7 +789,8 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===(key==="remove-pages"?"pages":key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key==="plain"?"targets":key))||tools[0];
+    const aliases={"remove-pages":"pages",master:"toc","print-list":"print","page-titles":"chapters",plain:"targets","from-files":"match"};
+    const entry=tools.find(row=>row[0]===(aliases[key]||key))||tools[0];
     tool=entry[0];
     contents=chapters=null;livePreview=false;zoomed=false;previewIndex=1;
     dialog.classList.toggle("bp-web-links",tool==="web-links");
@@ -800,6 +809,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     const defaults=history.get(tool)||(tool==="reading"?settings:{
       compactSpaces:true,repeatTitle:true,footer:true,includeBookmark:true,whole:true,strip:true,keepColor:true,title:t("目录"),
       matchPDF:true,pdfOnly:true,keepTarget:true,fileHeadings:true,masterOutline:true,newWindow:true,
+      matchTask:startNodes.length?"match":"create",folderGroups:true,fileGroup:t("相关文件"),
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
       sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,compact:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
@@ -828,7 +838,10 @@ export function bookmarkPanel(ctx,initial="collect") {
       if(key==="page-titles")field("position").value="top";
     }
     if(tool==="binding")bundle.bind();
-    if(tool==="match")matcher.bind();
+    if(tool==="match"){
+      if(key==="from-files")field("matchTask").value="create";
+      matcher.bind();
+    }
     if(key==="print-list")field("extent").value="list";
     if(key==="plain")field("operation").value="plain";
     fieldsBox.scrollTop=0;

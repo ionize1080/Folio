@@ -113,6 +113,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
       ["proof","校对标题","bookmark spelling check proofread title punctuation 拼写检查 书签标题 标点 校对"],
       ["organize","整理层级","bookmark reverse index invert swap levels sort merge adjacent append child titles flatten 反向索引 层级互换 同级排序 合并同名 追加子标题 展平层级 扁平化"],
       ["match","书签关联文件","link bookmarks to files match names folder 关联文件 外部文件 指定文件"],
+      ["from-files","从文件和文件夹新建书签","create bookmarks files folders directory 生成书签 文件夹目录 子文件夹"],
       ["web-links","文件链接转网址","bookmark convert external file links launch remote URI URL 网页 替换路径 跨文件"],
       ["links","标题转链接","bookmark links"],
       ["order-pages","按书签排页","sort pages reorder chapters drag 移动章节"],
@@ -152,7 +153,7 @@ export function installCommandPalette({ S, actions, guarded, goPage, goBookmark,
 
     const desktopOnly = new Set(["print", "office-import", "web-pdf", "font-tools", "ai", "document-assembly", "photo-studio", "vector-studio", "save-project", "export-word", "export-excel", "document-utilities", "page-organizer", "insert-blank-page", "redact", "attachments", "page-labels", "viewer-preferences", "annotations-report", "signatures", "flatten"]);
     return items.filter(item => (!item.doc || S.pdf) && (!desktopOnly.has(item.id) || window.desktop?.aiOpen)
-      && (!["bookmark-binding","bookmark-master","bookmark-match"].includes(item.id) || window.desktop?.contentsBundle)
+      && (!["bookmark-binding","bookmark-master","bookmark-match","bookmark-from-files"].includes(item.id) || window.desktop?.contentsBundle)
       && (item.id !== "focus-reading" || !document.querySelector('[data-action="focus-reading"]').hidden));
   }
 

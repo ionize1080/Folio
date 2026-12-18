@@ -7773,7 +7773,8 @@
     "src/contents-bundle.mjs"
   ],
   "源文件": [
-    "src/contents-bundle.mjs"
+    "src/contents-bundle.mjs",
+    "src/bookmark-match-ui.mjs"
   ],
   "移除文件": [
     "src/contents-bundle.mjs"
@@ -9838,5 +9839,63 @@
   ],
   "字体 ({0})": [
     "src/document-info.mjs"
+  ],
+  "关联已有书签": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "从文件和文件夹新建书签": [
+    "src/bookmark-match-ui.mjs",
+    "src/command-palette.mjs"
+  ],
+  "分组标题（可留空）": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "保留文件夹层级": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "保留 PDF 扩展名": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已选文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已排除": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "重置选择与标题": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "请填写所选文件的书签标题": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "将新增 {0} / {1} 条文件书签": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "包含文件 · {0}": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "书签标题 · {0}": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "相关文件": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按文件名新建书签，附加到原有书签之后。可修改标题、排除文件或指定 PDF 目标页。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "1 份文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "共 1 页": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "已跳过 1 份无法读取的文件。": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "选择当前筛选结果中的全部文件": [
+    "src/bookmark-match-ui.mjs"
+  ],
+  "关联文件": [
+    "src/bookmark-match-ui.mjs"
   ]
 }

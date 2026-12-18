@@ -67,16 +67,20 @@ class BookmarkMatch {
         pages:f.pages||0,locked:!!f.locked,invalid:!!f.invalid};
     });
   }
-  async save({sourceHandle,handle,copyTitle,name,rows,total,nameOnly,newWindow}) {
+  async save({sourceHandle,handle,copyTitle,name,rows,total,nameOnly,newWindow,append,folders,group}) {
     const b=this.bundle,epoch=this.generation,active=()=>b.active()&&epoch===this.generation;
-    if(!Array.isArray(rows)||!rows.length||!Number.isSafeInteger(total)||total>200000||rows.length>total)
+    const creating=append===true;
+    const validTitle=s=>typeof s==="string"&&s.length<=1024&&!/[\x00-\x1f\x7f-\x9f]/.test(s);
+    if(!Array.isArray(rows)||!rows.length||!Number.isSafeInteger(total)||total<0||total>200000||
+        (creating?(rows.length>1000||!validTitle(group)):rows.length>total))
       throw Error(stale);
     const selected=[],indices=new Map(),seen=new Set();
     const targets=rows.map(({index,token,page,title})=>{
       const f=this.grants.get(token);
-      if(!f||f.invalid||!Number.isInteger(index)||index<0||index>=total||seen.has(index)||
+      if(!f||f.invalid||!Number.isInteger(index)||index<0||index>=(creating?1000:total)||seen.has(index)||
           typeof title!=="string"||title.length>32768||!Number.isInteger(page)||page<1||page>(f.pages||1))
         throw Error(stale);
+      if(creating&&(!validTitle(title)||!title.trim()||indices.has(token)))throw Error(stale);
       seen.add(index);
       if(!indices.has(token)){indices.set(token,selected.length);selected.push(f);}
       return {index,fileIndex:indices.get(token),page,title};
@@ -103,12 +107,16 @@ class BookmarkMatch {
             throw Error("原文件保护已开启，请选择不同的副本文件名");
           if(path.isAbsolute(relative))throw Error("请将副本保存到关联文件所在磁盘，或仅使用文件名");
           if(!allowed(relative,documents)||relative.length>2048)throw Error("关联文件路径无效或过长");
-          return {file:relative.split(path.sep).join("/"),pages:f.pages||1};
+          const entry={file:relative.split(path.sep).join("/"),pages:f.pages||1};
+          // Only use the labels exposed by the picker, never the user's
+          // absolute directory or the relative traversal to the destination.
+          if(creating&&folders===true)entry.folders=f.relative.split("/").slice(0,-1);
+          return entry;
         });
         await verify();
         await fs.rm(output,{force:true});
         const generated=await b.request({command:"bookmark-match",mode:"save",input:lease.file,output,files,
-          targets,total,newWindow:newWindow===true});
+          targets,total,newWindow:newWindow===true,append:creating,group:creating?group.trim():""});
         if(generated.count!==targets.length)throw Error("关联数量校验失败");
         await verify();
         return generated.size;

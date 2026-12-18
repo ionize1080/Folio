@@ -5088,6 +5088,7 @@ Object.assign(actions, {
   "bookmark-organize":()=>openBookmarkTools("organize"),
   "bookmark-links":()=>openBookmarkTools("links"),
   "bookmark-match":()=>openBookmarkTools("match"),
+  "bookmark-from-files":()=>openBookmarkTools("from-files"),
   "bookmark-web-links":()=>openBookmarkTools("web-links"),
   "bookmark-order-pages":()=>openBookmarkTools("sort"),
   "bookmark-pages":()=>openBookmarkTools("pages"),

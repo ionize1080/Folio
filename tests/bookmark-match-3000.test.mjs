@@ -102,3 +102,15 @@ test("changed links fail before publication and the source lease is released",as
   await assert.rejects(submit(),/源文件已更改/);
   assert.equal(saved.length,1);
 });
+
+test("creating file bookmarks uses picker-owned paths and handles an empty outline",async t=>{
+  const {rows,submit,saved}=await fixture(t);
+  const plan={append:true,folders:true,total:0,group:"  Folder  ",rows:rows.map(row=>({...row,folders:["untrusted"]}))};
+  assert.deepEqual(await submit(plan),{saved:true});
+  assert.equal(saved[0].group,"Folder");
+  assert.deepEqual(saved[0].files.slice(0,2).map(f=>f.folders),[["A"],["B"]]);
+  assert(saved[0].targets.every(t=>!("folders" in t)));
+  await assert.rejects(submit({...plan,rows:[{...rows[0],title:" "}]}));
+  await assert.rejects(submit({...plan,rows:[rows[0],{...rows[0],index:1}]}));
+  await assert.rejects(submit({...plan,group:"a".repeat(1025)}));
+});
