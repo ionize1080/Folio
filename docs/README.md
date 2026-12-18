@@ -1,6 +1,6 @@
 # Folio PDF Studio 3.0.0 documentation
 
-Download the complete Windows x64 portable ZIP, or use **Check for updates** in Folio. The release also includes the source ZIP, checksums and the build’s validation report. [Folio 2.11.0 downloads](https://github.com/ionize1080/Folio/releases/tag/v2.11.0).
+Download the complete Windows x64 portable ZIP, or use **Check for updates** in Folio. The release also includes the source ZIP, checksums and the build’s validation report. [Folio 3.0.0 downloads](https://github.com/ionize1080/Folio/releases/tag/v3.0.0).
 
 | Start here | English | 简体中文 | 繁體中文 |
 | --- | --- | --- | --- |

@@ -4,9 +4,9 @@
 
 Folio PDF Studio 3.0.0 是 Windows x64 上的本地 PDF 工作台。可以同时打开多份文档，整理长篇书签、编辑页面文字与图片，或把扫描件处理成可检索 PDF。需要模型协助时，从工具栏打开 Chatbox。
 
-**Folio 3.0.0** 可从七种来源生成书签，创建可点击的目录页，按章节打印，或对比文本转曲前后的效果。OCR 预览支持 Ctrl 加滚轮围绕指针缩放。文件被其他程序修改后，可以保留草稿继续编辑或另存副本。[历史版本](docs/HISTORY.md)
+**Folio 3.0.0** 的文字编辑框增加了缩放和旋转控制点，可以只改框大小，也可以让文字随框缩放。书签支持从标题、批注和文件夹生成，可与其他编辑器交换目录，按选定章节打印。OCR 预览支持 Ctrl 加滚轮围绕指针缩放。[历史版本](docs/HISTORY.md)
 
-[下载 Windows x64 稳定版便携包（2.11.0）](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-portable-win-x64.zip) · [本版说明](docs/RELEASE-3.0.0.zh-Hans.md) · [AI 使用指南](docs/AI.md) · [文档索引](docs/README.md)
+[下载 Windows x64 稳定版便携包（3.0.0）](https://github.com/ionize1080/Folio/releases/download/v3.0.0/Folio-PDF-Studio-3.0.0-portable-win-x64.zip) · [本版说明](docs/RELEASE-3.0.0.zh-Hans.md) · [AI 使用指南](docs/AI.md) · [文档索引](docs/README.md)
 
 ![Folio 2.9.0 阅读界面，左侧是书签，底部可切换页面](docs/images/2.9.0/read.png)
 
@@ -23,7 +23,7 @@ Folio PDF Studio 3.0.0 是 Windows x64 上的本地 PDF 工作台。可以同时
 
 打开「关于与使用说明 → 检查更新」，下载完成后选择「安装并重启」。手动升级时，退出 Folio，把新版 ZIP 完整解压到单独的文件夹，运行其中的 `Folio.exe`，在「关于」中核对版本。
 
-同一发布页也提供[源码包](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-source.zip)、[校验值](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-SHA256.txt)和[验收报告](https://github.com/ionize1080/Folio/releases/download/v2.11.0/Folio-PDF-Studio-2.11.0-validation.json)。
+同一发布页也提供[源码包](https://github.com/ionize1080/Folio/releases/download/v3.0.0/Folio-PDF-Studio-3.0.0-source.zip)、[校验值](https://github.com/ionize1080/Folio/releases/download/v3.0.0/Folio-PDF-Studio-3.0.0-SHA256.txt)和[验收报告](https://github.com/ionize1080/Folio/releases/download/v3.0.0/Folio-PDF-Studio-3.0.0-validation.json)。
 
 ## 用 AI 阅读与编辑
 

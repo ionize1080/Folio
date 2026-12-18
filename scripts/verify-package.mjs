@@ -89,6 +89,8 @@ for (const f of [
   "src/bookmark-pdf.mjs",
   "src/bookmark-page-editor.mjs",
   "src/bookmark-csv.mjs",
+  "src/bookmark-control.mjs",
+  "src/bookmark-xml.mjs",
   "src/bookmark-exchange-ui.mjs",
   "src/pdf-scheduling.mjs",
   "src/bookmark-filter-ui.mjs",
@@ -411,6 +413,7 @@ assert.equal(
 );
 assert.equal(chatboxProvenance.build, "pinned-source");
 const tools = (await import("../integrations/chatbox/tool-schema.cjs")).default;
+assert.ok(tools.some(t=>t.name==="folio_fonts" && t.inputSchema),"missing font inspection tool");
 for (const name of ["folio_review","folio_review_add","folio_paragraphs","folio_replace_text"])
   assert.ok(tools.some(t=>t.name===name && t.outputSchema),`missing structured tool ${name}`);
 for (const patch of chatboxProvenance.patches)

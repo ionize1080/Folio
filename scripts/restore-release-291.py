@@ -22,7 +22,8 @@ def restore(archive, *, rebuild_chatbox=False):
             raise ValueError('Unexpected dependency archive')
     # These sources are compiled from this commit when requested. All upstream
     # pins, lockfiles, native engines and copied dependencies remain identical.
-    compiled = ('continuation.js','instructions.txt','services.ts','profile.cjs','stdio.cjs','tool-schema.cjs')
+    compiled = ('continuation.js','controls.js','instructions.txt','services.ts',
+                'profile.cjs','stdio.cjs','tool-schema.cjs')
     exclusions = [f':(exclude)integrations/chatbox/{name}' for name in compiled] if rebuild_chatbox else []
     subprocess.run(['git','diff','--exit-code',base,'HEAD','--','integrations',
                     'native/runtime-lock.json', *[p for p in folders if p.startswith('native/')], *exclusions],
