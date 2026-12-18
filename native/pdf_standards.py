@@ -116,7 +116,8 @@ def format_page_label(style, value, prefix=""):
     return prefix + num
 
 
-def _save_pikepdf(pdf, password="", *, min_version="", output=None, keep_streams=False, **info):
+def _save_pikepdf(pdf, password="", *, min_version="", output=None, keep_streams=False, expected_pages=None, **info):
+    count = len(pdf.pages) if expected_pages is None else expected_pages
     options = {"encryption": bool(pdf.is_encrypted)}
     if keep_streams:
         # Outline-only operations must not repair or reserialize a source
@@ -134,22 +135,22 @@ def _save_pikepdf(pdf, password="", *, min_version="", output=None, keep_streams
         if size > 1024**3:
             raise ValueError("保存文件大小无效")
         with pikepdf.open(path, password=password) as check:
-            if len(check.pages) != len(pdf.pages):
+            if len(check.pages) != count:
                 raise ValueError("页数校验失败")
-        return {"pdfCopy": True, "extension": "pdf", "size": size, "pages": len(pdf.pages), **info}
+        return {"pdfCopy": True, "extension": "pdf", "size": size, "pages": count, **info}
     buf = io.BytesIO()
     pdf.save(buf, **options)
     data = buf.getvalue()
     if len(data) > MAX_OUTPUT_PDF_BYTES:
         raise ValueError("结果超过 160 MB")
     with pikepdf.open(io.BytesIO(data), password=password) as check:
-        if len(check.pages) != len(pdf.pages):
+        if len(check.pages) != count:
             raise ValueError("页数校验失败")
     return {
         "bytes": base64.b64encode(data).decode("ascii"),
         "extension": "pdf",
         "size": len(data),
-        "pages": len(pdf.pages),
+        "pages": count,
         **info,
     }
 

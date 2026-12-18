@@ -422,6 +422,11 @@ def process(args):
             return dict(groups=inventory(pdf))
         if operation=="contents":
             return contents(pdf,list(_entries(opts,len(pdf.pages))),opts,password,output)
+        if operation in ("page-inventory","subset"):
+            from bookmark_pages import survey, subset
+            if operation=="page-inventory":
+                return survey(pdf)
+            return subset(pdf,opts.get("order"),password,output)
         if operation=="reorder":
             return reorder(pdf,opts.get("order"),password,output)
     raise ValueError("未知书签操作")

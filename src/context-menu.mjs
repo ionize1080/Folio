@@ -25,7 +25,7 @@ export const MENU_META = {
   "剪切": ["cut", ""], "复制": ["copy", ""], "粘贴为子书签": ["paste", ""], "粘贴到前面": ["paste", ""], "粘贴到后面": ["paste", ""],
   "更改书签缩放…": ["zoom", ""], "切换标题大小写…": ["case", ""], "设置当前视图为目标": ["target", "accent"],
   "展开所选子树": ["unfold", ""], "折叠所选子树": ["fold", ""],
-  "删除所选与子项": ["trash", "danger"], "仅删除所选，保留子项": ["trash", "danger"], "仅删除子书签": ["trash", "danger"],
+  "删除书签及对应页…": ["pages", "danger"], "删除所选与子项": ["trash", "danger"], "仅删除所选，保留子项": ["trash", "danger"], "仅删除子书签": ["trash", "danger"],
   "调整跳转留白…": ["spacing", ""], "按标题校准目标…": ["crosshair", ""], "查找重复书签…": ["dedupe", ""], "正则拆分书签…": ["split", ""],
   "属性": ["sliders", ""], "底层字典": ["code", ""],
   "复制 Ctrl+C": ["copy", ""], "复制为单行": ["copy-line", ""], "从选中文字创建书签": ["bookmark-plus", "accent"],

@@ -61,6 +61,7 @@ jobs:
       - run: native/runtime/python.exe tests/vertical-edit-2120.py
       - run: native/runtime/python.exe tests/bookmark-output-2120.py
       - run: native/runtime/python.exe tests/bookmark-chapters-3000.py
+      - run: native/runtime/python.exe tests/bookmark-pages-3000.py
       - run: native/runtime/python.exe tests/bookmark-actions-3000.py
       - run: native/runtime/python.exe tests/contents-3000.py
       - run: native/runtime/python.exe tests/contents-bundle-3000.py
@@ -199,7 +200,7 @@ jobs:
         run: node tests/bookmark-panel-2120.cjs && node tests/bookmark-filter-3000.cjs && node tests/bookmark-auto-3000.cjs && node tests/bookmark-organize-3000.cjs && node tests/bookmark-proof-3000.cjs
       - name: Reordering, covers, page numbers, printing and linked contents
         if: matrix.suite == 'chapters'
-        run: node tests/bookmark-move-3000.cjs && node tests/bookmark-chapters-3000.cjs && node tests/bookmark-print-3000.cjs && node tests/bookmark-bates-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs
+        run: node tests/bookmark-move-3000.cjs && node tests/bookmark-pages-3000.cjs && node tests/bookmark-chapters-3000.cjs && node tests/bookmark-print-3000.cjs && node tests/bookmark-bates-3000.cjs && node tests/contents-3000.cjs && node tests/contents-bundle-3000.cjs
       - name: Bookmark actions, structure, file links and exchange
         if: matrix.suite == 'bookmark-links'
         run: node tests/bookmark-structure-3000.cjs && node tests/bookmark-match-3000.cjs && node tests/bookmark-sources-3000.cjs && node tests/bookmark-actions-3000.cjs && node tests/bookmark-exchange-3000.cjs && node tests/bookmark-pairs-3000.cjs && node tests/bookmark-binding-3000.cjs && node tests/reading-links-3000.cjs

@@ -276,7 +276,7 @@ class NativeBridge {
         const copy = command === "document-utilities" && typeof savePDF === "function" &&
           ["bookmark-tools", "text-outlines"].includes(args.action);
         const reorder = !copy && command==="document-utilities" && args.action==="bookmark-tools" &&
-          args.options?.operation==="reorder" && args.applyOrder===true;
+          ["reorder","subset"].includes(args.options?.operation) && args.applyOrder===true;
         if (copy || reorder || ["apply", "qpdf-decrypt", "qpdf-repair"].includes(command)) args.output = output;
         else delete args.output;
         const result = await this.request(

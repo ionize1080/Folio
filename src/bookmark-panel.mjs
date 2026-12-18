@@ -1,3 +1,4 @@
+import { pageFields, pageFieldsVisible, reviewPages } from "./bookmark-pages-ui.mjs";
 import { reviewHeadings } from "./auto-heading-ui.mjs";
 import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
 import { bundleFields, fileSelection } from "./contents-bundle.mjs";
@@ -32,6 +33,7 @@ const tools = [
   ["match","书签关联文件","paperclip","为已有书签选择外部文件。重名时手动指定，PDF 可设置目标页。按副本保存位置生成相对路径。"],
   ["web-links","文件链接转网址","globe","把跨文件跳转和打开文件动作改为网页链接。预览不会访问文件或网站。"],
   ["links","标题转链接","link","将正文里匹配书签标题的文字链接到对应位置。保留原有链接和表单。"],
+  ["pages","提取与删除页面","pages","按书签或批注筛选页面。预览后可另存，删除时也可应用到当前文档。"],
   ["sort","按书签排页","pages","每节从书签所在页开始。按同级书签的顺序移动整节，保留前置页。"],
   ["print","打印书签与章节","print","在打印预览中检查页码和纸张，或另存为 PDF。"],
   ["reading","书签偏好","settings","设置书签栏的显示和新增书签的默认外观。"],
@@ -111,6 +113,7 @@ function fields(tool,total,hasSelection) {
     check("pdfOnly","仅处理 PDF 文件")+check("keepTarget","保留目标页或命名目标");
   if(tool==="links")return scope+level+range+parity+
     check("whole","仅匹配整行")+check("case","区分大小写")+check("self","包括目标页上的标题")+check("underline","显示链接下划线");
+  if(tool==="pages")return pageFields({select,scope,level,range,parity});
   if(tool==="sort")return input("level","用于排序的书签层级","number",'min="1" step="1" value="1"')+
     select("orderDestination","输出方式",[["copy","另存副本"],["current","调整当前文档（可撤销）"]]);
   if(tool==="print")return scope+select("extent","打印范围",[
@@ -154,6 +157,10 @@ export function bookmarkPanel(ctx,initial="collect") {
   const history=new Map();
   const proofDraft={},headingCache={edits:new Map()};
   let tool,rev=0,closed=false,writing=false,snapshot,names,execute;
+  let pageInventory;
+  const inventoryPages=()=>pageInventory??=native({operation:"page-inventory"}).catch(e=>{
+    pageInventory=null;throw e;
+  });
   let contents,contentsState,chapters,livePreview=false,debounce,zoomed=false,previewIndex=1;
   const inventory=()=>names??=rpc("destinations",{includeAliases:true});
   const current=id=>!closed && rev===id;
@@ -195,6 +202,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   const pages=()=>pageRange(value("pages"),total,value("parity"));
   function visibility() {
     const show=(key,on)=>{if(field(key))field(key).parentElement.hidden=!on;};
+    if(tool==="pages")pageFieldsVisible({field,value,show,apply});
     if(tool==="sort")apply.textContent=t(value("orderDestination")==="current"?"调整页序":"另存副本…");
     if(tool==="web-links")show("fileRoot",value("pathMode")!=="flat");
     if(chapters)q(".hint").textContent=chapters.visibility(show);
@@ -284,9 +292,18 @@ export function bookmarkPanel(ctx,initial="collect") {
     status(t("共 {0} 项",[count])+(skip?" · "+t("已跳过 {0} 项",[skip]):""));
     execute=fn;apply.disabled=false;
   }
-  const saveCopy=async(options,suffix)=>{
+  const saveCopy=async(options,suffix,nodes)=>{
     const name=S.name.replace(/\.pdf$/i,"")+"-"+suffix+".pdf";
-    const r=await native(options,{name,handle:S.handle,copyTitle:t("无法写入原位置，请另存副本")});
+    const copy={name,handle:S.handle,copyTitle:t("无法写入原位置，请另存副本")};
+    let r;
+    if(nodes){
+      const bytes=await ctx.exportOutline(nodes);
+      try{
+        checkSession();
+        r=await nativeRequest({command:"document-utilities",action:"bookmark-tools",
+          bytes,options,saveCopy:copy});
+      } finally {await releaseSource(bytes);}
+    }else r=await native(options,copy);
     if(!r.pdfCopy && !r.bytes)throw Error("当前范围没有可写入的结果");
     checkSession();
     const dest=r.pdfCopy?r.saved:await writeFile(name,fromBase64(r.bytes),"pdf");
@@ -505,7 +522,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       out.scrollIntoView({block:"start",behavior:"instant"});
     livePreview=true;
   }
-  const needsPreview=()=>["collect","auto","toc","links","binding","bates","chapters","web-links"].includes(tool);
+  const needsPreview=()=>["collect","auto","toc","links","binding","bates","chapters","web-links","pages"].includes(tool);
   function invalidate() {
     rev++;
     headingCache.clear?.();
@@ -661,6 +678,9 @@ export function bookmarkPanel(ctx,initial="collect") {
         ready(selected.length,()=>{ctx.printRange(range);});
         return;
       }
+      if(tool==="pages")return await reviewPages({S,nodes:startNodes,scope,pages,value,
+        inventory:inventoryPages,active:()=>current(id),rows,note,ready,status,saveCopy,
+        applyBookmarkOrder:ctx.applyBookmarkOrder,out});
       if(tool==="sort"){
         const plan=bookmarkPageOrder(startNodes,total,Number(value("level")));
         rows(plan.sections,row=>[row.title,row.start+"–"+row.end,"→ "+row.at]);
@@ -761,7 +781,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   function choose(key) {
     if(closed||writing)return;
     storeFields();
-    const entry=tools.find(row=>row[0]===(key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key==="plain"?"targets":key))||tools[0];
+    const entry=tools.find(row=>row[0]===(key==="remove-pages"?"pages":key==="master"?"toc":key==="print-list"?"print":key==="page-titles"?"chapters":key==="plain"?"targets":key))||tools[0];
     tool=entry[0];
     contents=chapters=null;livePreview=false;zoomed=false;previewIndex=1;
     dialog.classList.toggle("bp-web-links",tool==="web-links");
@@ -770,6 +790,7 @@ export function bookmarkPanel(ctx,initial="collect") {
     dialog.classList.toggle("bp-binding",tool==="binding");
     dialog.classList.toggle("bp-auto",tool==="auto");
     dialog.classList.toggle("bp-bates",tool==="bates");
+    dialog.classList.toggle("bp-pages",tool==="pages");
     dialog.classList.toggle("bp-proof",tool==="proof");
     // Keep skipped files and name collisions visible when the list scrolls.
     (["binding","organize"].includes(tool)?q("footer"):out).before(q(".bp-note"));
@@ -782,7 +803,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       indexTitle:t("主题索引"),combine:true,listTitle:t("书签清单"),
       sensitivity:"balanced",join:true,skipMargins:true,skipExisting:true,avoid:true,rule:true,compact:true,
       bindingTitle:t("相关文档"),showPanel:true,updateGroup:true,punctuation:true,
-      scope:tool==="web-links"?"both":chosen.size&&["targets","number","print","bates","chapters","match"].includes(tool)?"selected":"all",
+      scope:tool==="web-links"?"both":chosen.size&&["targets","number","print","bates","chapters","match","pages"].includes(tool)?"selected":"all",
     });
     for(const el of all("[data-field]")) {
       const v=defaults[el.dataset.field];
@@ -790,6 +811,7 @@ export function bookmarkPanel(ctx,initial="collect") {
       if(el.type==="checkbox")el.checked=v;
       else el.value=v;
     }
+    if(tool==="pages"&&key==="remove-pages")field("pageTask").value="delete";
     if (tool==="toc") {
       if(key==="master"&&window.desktop?.contentsBundle){
         field("position").value="bundle";field("title").value=t("跨文件总目录");

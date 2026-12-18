@@ -376,7 +376,7 @@
 .bookmark-panel textarea {resize:vertical;min-height:72px;}
 .bookmark-panel .bp-fields .bp-check {flex-direction:row;align-items:center;gap:9px;min-height:30px;align-self:center;cursor:pointer;}
 .bookmark-panel .bp-check input[type=checkbox] {flex:none;width:16px;height:16px;min-height:0;margin:0;accent-color:var(--accent);}
-.bookmark-panel .bp-fields label:has(:disabled){opacity:.58;cursor:default;}
+.bookmark-panel .bp-fields label:has(> :disabled){opacity:.58;cursor:default;}
 .bookmark-panel .bp-fields input[type=color] {width:46px;height:32px;padding:1px;}
 .bookmark-panel .bp-fields label:has(>input[type=color]){align-self:center;justify-content:flex-start;gap:10px;}
 .bp-long{grid-column:1/-1;}
@@ -818,4 +818,22 @@
 @media(max-width:960px) {
   .bp-match-list li {gap:6px;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr) 60px;padding-inline:7px;}
   .bp-match-list input {padding-inline:6px;}
+}
+
+.bookmark-panel.bp-pages .bp-fields {gap:10px 16px;}
+.bp-pages .bp-fields label:has(>[data-field=pageOutput]),
+.bp-pages .bp-fields label[data-span=full] {grid-column:1/-1;}
+.bp-pages .bp-preview:not(:empty){margin-top:12px;}
+.bp-pages .bp-rows li>span {font-variant-numeric:tabular-nums;}
+.bp-pages[data-removing=true] .bp-note {border-inline-start-color:var(--danger);}
+.bp-pages[data-removing=true] [data-apply]:enabled {
+  background:color-mix(in srgb,var(--danger) 84%,#400);
+  border-color:transparent;
+  color:white;
+}
+.bp-pages[data-removing=true] [data-apply]:enabled:hover {filter:brightness(.9);}
+@media (max-height:720px) {
+  .bookmark-panel.bp-pages .document-tool-detail>.hint {margin-bottom:10px;line-height:1.4;}
+  .bookmark-panel.bp-pages .bp-fields {gap:7px 14px;}
+  .bookmark-panel.bp-pages .bp-note {margin-top:10px;line-height:1.45;}
 }

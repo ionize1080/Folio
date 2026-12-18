@@ -40,28 +40,31 @@ export function draggedSections(nodes,ids,targetId,where,count) {
   return {pages,moved:pages.filter((n,i)=>n!==i+1).length,sections:moving.length};
 }
 
-export function pagePositions(pages) {
-  const map=new Uint32Array(pages.length+1);
+export function pagePositions(pages,total=pages.length) {
+  const map=new Uint32Array(total+1);
   for(let i=0;i<pages.length;i++){
     const page=pages[i];
-    if(!Number.isInteger(page)||page<1||page>pages.length||map[page])throw Error("排序必须包含全部页面且不能重复");
+    if(!Number.isInteger(page)||page<1||page>total||map[page])throw Error("排序必须包含全部页面且不能重复");
     map[page]=i+1;
   }
   return map;
 }
 
 export function capturePageView(S,surface,nodes=S.nodes,pages=null) {
-  const map=pages?pagePositions(pages):null;
-  const remap=n=>map?.[n]||n;
+  const map=pages?pagePositions(pages,S.info.pageCount):null;
+  const remap=n=>map?map[n]:n;
   const anchor=surface.capture()||{page:S.page,zoom:S.zoom,layout:surface.layout,viewRotation:surface.viewRotation,rx:0,ry:0,sx:0,sy:0};
   const selected=[],collapsed=[];
   for(const [i,n]of nodes.entries()){
     if(S.selected.has(n.id))selected.push(i);
     if(S.collapsed.has(n.id))collapsed.push(i);
   }
-  return {anchor:{...anchor,page:remap(anchor.page)},selected,collapsed,
+  const page=remap(anchor.page);
+  const next=page?{...anchor,page}:{...anchor,page:(pages.findIndex(n=>n>anchor.page)+1)||pages.length,
+    ry:0,sy:0,point:undefined};
+  return {anchor:next,selected,collapsed,
     active:nodes.findIndex(n=>n.id===S.activeId),start:nodes.findIndex(n=>n.id===S.anchor),
-    cover:surface.cover,gaps:surface.gaps,selectedPages:[...S.selectedPages].map(remap)};
+    cover:surface.cover,gaps:surface.gaps,selectedPages:[...S.selectedPages].map(remap).filter(Boolean)};
 }
 
 export function restorePageSelection(S,surface,view){
@@ -76,7 +79,7 @@ export function restorePageSelection(S,surface,view){
 }
 
 export function verifyMovedOutline(nodes,info,positions){
-  if(nodes.length!==info.nodes.length||info.pageCount!==positions.length-1)
+  if(nodes.length!==info.nodes.length||info.pageCount!==positions.reduce((n,v)=>n+Number(v>0),0))
     throw Error("排页后的页数或书签数不符");
   const byId=new Map();
   for(let i=0;i<nodes.length;i++){

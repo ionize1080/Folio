@@ -3254,14 +3254,14 @@ function pageSnapshot(composed = null) {
     bytes:S.bytes,composed,view:capturePageView(S,surface),
   }};
 }
-async function applyBookmarkOrder(nodes,pages) {
+async function applyBookmarkOrder(nodes,pages,remove=false) {
   if(S.busy)throw Error("正在处理文档，请稍候");
   await S.flowEdit?.flush();
   await S.imageEdit?.flush();
   validate(nodes,S.info.pageCount);
-  const positions=pagePositions(pages);
+  const positions=pagePositions(pages,remove?S.info.pageCount:pages.length);
   const token=documentSession.capture();
-  setBusy(true,"正在按书签调整页序…");
+  setBusy(true,remove?"正在移除页面与书签…":"正在按书签调整页序…");
   try {
     const input=await buildExportSnapshot(S,settings,documentSession);
     const before=pageSnapshot(input.contentBytes);
@@ -3272,19 +3272,19 @@ async function applyBookmarkOrder(nodes,pages) {
     let result;
     try {
       result=await nativeRequest({command:"document-utilities",action:"bookmark-tools",
-        options:{operation:"reorder",order:pages},applyOrder:true,bytes:source});
+        options:{operation:remove?"subset":"reorder",order:pages},applyOrder:true,bytes:source});
     } finally { await releaseSource(source); }
     documentSession.assert(token);
     if(!result?.bytes?.length)throw Error("当前范围没有可写入的结果");
-    const remap=a=>({...a,page:positions[a.page]});
+    const remap=items=>items.filter(a=>positions[a.page]).map(a=>({...a,page:positions[a.page]}));
     const overlays={
-      annotations:S.annotations.map(remap),structures:(S.structures||[]).map(remap),
-      rotation:Object.fromEntries(Object.entries(S.rotation).map(([p,r])=>[positions[p],r])),
+      annotations:remap(S.annotations),structures:remap(S.structures||[]),
+      rotation:Object.fromEntries(Object.entries(S.rotation).filter(([p])=>positions[p]).map(([p,r])=>[positions[p],r])),
     };
     const opened=await loadPDF(result.bytes,S.name,S.handle,null,null,undefined,
       {view,before,expected:nodes,positions,overlays,signed:result.signed});
     if(!opened)throw Error("文档已变化，本次结果未应用");
-    toast(result.signed?"已调整页序。检测到签名，副本需重新签署。":"已调整页序，可撤销");
+    toast(result.signed?"已调整页序。检测到签名，副本需重新签署。":remove?"已移除页面与书签，可撤销":"已调整页序，可撤销");
     return true;
   } finally { setBusy(false); }
 }
@@ -5045,6 +5045,7 @@ async function openBookmarkTools(tool) {
   await S.imageEdit?.flush();
   bookmarkPanel({S,surface,settings,writeFile,session:documentSession,rpc,
     exportPDF:toolInput,
+    exportOutline:async nodes=>rpc("save",{...await buildExportSnapshot(S,settings,documentSession),nodes}),
     selectedNode,commit,reveal,toast,applySettings,printRange,applyBookmarkOrder},tool);
 }
 function printBookmarks(whole) {
@@ -5075,6 +5076,8 @@ Object.assign(actions, {
   "bookmark-match":()=>openBookmarkTools("match"),
   "bookmark-web-links":()=>openBookmarkTools("web-links"),
   "bookmark-order-pages":()=>openBookmarkTools("sort"),
+  "bookmark-pages":()=>openBookmarkTools("pages"),
+  "bookmark-remove-pages":()=>openBookmarkTools("remove-pages"),
   "bookmark-print":()=>openBookmarkTools("print"),
   "bookmark-print-list":()=>openBookmarkTools("print-list"),
   "bookmark-reading":()=>openBookmarkTools("reading"),
@@ -5251,6 +5254,7 @@ $("#tree").addEventListener("contextmenu", (e) => {
     ["展开所选子树", () => expandSubtree(true), empty],
     ["折叠所选子树", () => expandSubtree(false), empty],
     null,
+    ["删除书签及对应页…", actions["bookmark-remove-pages"], empty],
     ["删除所选与子项", deleteNodes, empty],
     ["仅删除所选，保留子项", () => removeSpecial("retain"), empty],
     ["仅删除子书签", () => removeSpecial("children"), empty],
