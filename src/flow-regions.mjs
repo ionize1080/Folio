@@ -292,10 +292,18 @@ export function connectedParagraphs(objects, h, barriers = objects) {
       !(o.size > 0)
     )
       continue;
-    const d = textDirection(o),
-      key = JSON.stringify(d);
+    const d = textDirection(o), part = project(o, h, d);
+    // Extensible delimiters and large operators can span several baselines.
+    // Their origin can be at the top of the ink. A bracket for the next
+    // equation must never become a soft-wrapped line in the preceding one.
+    const displaySymbol = o.flowGroup == null && o.structureParagraph == null &&
+      d.writingMode === "horizontal-tb" && part.bottom - part.v > o.size * 1.55 &&
+      /^\S$/u.test(o.text.trim()) &&
+      (o.outlineInferred || /^(?:[\p{Ps}\p{Pe}∫-∳∏∐∑√∣∥|])$/u.test(o.text.trim()) ||
+        /(?:CMEX|LMEX|MathExt|Size[1-4](?:-|$))/i.test(o.fontName || ""));
+    const key = displaySymbol ? "display:" + o.index : JSON.stringify(d);
     if (!buckets.has(key)) buckets.set(key, { d, items: [] });
-    buckets.get(key).items.push(project(o, h, d));
+    buckets.get(key).items.push(part);
   }
   const rules = barriers
     .filter(

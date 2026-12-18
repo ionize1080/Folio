@@ -37,7 +37,7 @@ const {execFileSync} = require("node:child_process");
     ]}));
     await openPDF(file);
     await app.evaluate(({app,dialog},args)=>{
-      const req=process.getBuiltinModule("node:module").createRequire(args.host);
+      const req=process.getBuiltinModule("node:module").createRequire(app.isPackaged ? process.resourcesPath+"/app.asar/ai-host.cjs" : args.host);
       const path=req("node:path");
       const {AIDock}=req("./ai-dock.cjs");
       dialog.showSaveDialog=async()=>({canceled:false,filePath:args.saved});
@@ -47,7 +47,7 @@ const {execFileSync} = require("node:child_process");
         const {StdioClientTransport}=req(path.join(sdk,"stdio.js"));
         const client=new Client({name:"Folio QA",version:"1.0.0"});
         const transport=new StdioClientTransport({command:process.execPath,
-          args:[args.bridge],stderr:"pipe",
+          args:[app.isPackaged ? path.join(root,"stdio.cjs") : args.bridge],stderr:"pipe",
           env:{ELECTRON_RUN_AS_NODE:"1",NODE_PATH:path.join(root,"node_modules"),
             FOLIO_MCP_PIPE:pipe,FOLIO_MCP_TOKEN:token}});
         globalThis.testClient=client;

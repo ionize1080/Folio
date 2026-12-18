@@ -214,6 +214,9 @@ jobs:
       - name: Localized compact panels and keyboard search
         if: matrix.suite == 'languages'
         run: node tests/panels-languages-2120.cjs && node tests/document-info-3000.cjs && node tests/ai-resize-3000.cjs
+      - name: Packaged MCP bridge, fonts, paragraph edits and approvals
+        if: matrix.suite == 'languages'
+        run: node tests/mcp-stdio-2120.cjs
       - name: Real update, rollback and packaged worker identity
         if: matrix.suite == 'updater'
         run: python tests/update-python-201.py && node scripts/verify-editing-260-package.cjs && node tests/update-health-v162.cjs && node tests/update-201.cjs
