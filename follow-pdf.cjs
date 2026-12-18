@@ -67,4 +67,26 @@ async function followPdf({owner,handle,remote,tabs,store,dialog,win,language,lif
     return await tabs.request(tab,"destination",destination);
   }finally{pending.delete(lifetime);}
 }
-module.exports={relativePdf,followPdf};
+const webCopy={
+  "zh-Hans":["用默认浏览器打开网页？","取消","打开网页","复制网址"],
+  "zh-Hant":["用預設瀏覽器開啟網頁？","取消","開啟網頁","複製網址"],
+  en:["Open this link in the default browser?","Cancel","Open link","Copy URL"],
+};
+async function followWeb({uri,dialog,shell,clipboard,win,language,lifetime,current}){
+  if(!lifetime||!current()||pending.has(lifetime))return false;
+  pending.add(lifetime);
+  try{
+    const {webAddress}=await import("./src/external-links.mjs");
+    const url=webAddress(uri);
+    if(!url||!current())return false;
+    const [message,...buttons]=webCopy[language]||webCopy.en;
+    const choice=await dialog.showMessageBox(win,{type:"question",message,detail:url,
+      noLink:true,buttons,defaultId:0,cancelId:0});
+    if(!current())return false;
+    if(choice.response===2){clipboard.writeText(url);return true;}
+    if(choice.response!==1)return false;
+    await shell.openExternal(url);
+    return true;
+  }finally{pending.delete(lifetime);}
+}
+module.exports={relativePdf,followPdf,followWeb};

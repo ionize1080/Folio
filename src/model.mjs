@@ -1,3 +1,4 @@
+import { validExternal } from "./external-links.mjs";
 import { EditAssets } from "./edit-assets.mjs";
 import { parsePageLabel } from "./page-labels.mjs";
 import { caseFormatter } from "./title-case.mjs";
@@ -45,7 +46,8 @@ export function validate(nodes, pageCount = Infinity) {
     ids.add(n.id);
     if (!/^#[0-9a-f]{6}$/i.test(n.color)) throw Error("书签颜色无效");
     const t = n.target;
-    if (!t || !["dest", "preserve", "none"].includes(t.kind))
+    if (!t || !["dest", "preserve", "none", "external"].includes(t.kind) ||
+        (t.kind==="external" && !validExternal(t,MODES)))
       throw Error("跳转目标无效");
     if (t.kind === "none" && t.page != null) throw Error("无动作书签不能包含跳转页码");
     if (t.kind === "dest" && t.named != null &&

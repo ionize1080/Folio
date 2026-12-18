@@ -78,7 +78,8 @@ export function installReadingLinks(surface,{read,navigate}) {
       const anchor=document.createElement("a");
       anchor.tabIndex=0;
       anchor.setAttribute("role","link");
-      const hint=target.remote?t("打开 PDF · {0}",[target.remote.file]):t("转到第 {0} 页",[target.page]);
+      const hint=target.uri|| (target.remote?t("打开 PDF · {0}",[target.remote.file]):t("转到第 {0} 页",[target.page]));
+      if(target.uri)anchor.title=target.uri;
       anchor.ariaLabel=label?label+" · "+hint:hint;
       anchor.style.cssText="left:"+left+"px;top:"+top+"px;width:"+(right-left)+"px;height:"+(bottom-top)+"px";
       anchor.onkeydown=e=>{

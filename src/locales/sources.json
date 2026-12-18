@@ -9346,5 +9346,44 @@
   ],
   "处理范围无效": [
     "src/bookmark-panel.mjs"
+  ],
+  "外部链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "链接标注": [
+    "src/bookmark-panel.mjs"
+  ],
+  "链接范围": [
+    "src/bookmark-panel.mjs"
+  ],
+  "网址和联系方式": [
+    "src/bookmark-panel.mjs"
+  ],
+  "跨 PDF 跳转": [
+    "src/bookmark-panel.mjs"
+  ],
+  "全部受支持的链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "按来源页分组": [
+    "src/bookmark-panel.mjs"
+  ],
+  "网址": [
+    "src/bookmark-panel.mjs"
+  ],
+  "外部 PDF": [
+    "src/bookmark-panel.mjs"
+  ],
+  "另有 {0} 条链接不在所选范围内。": [
+    "src/bookmark-panel.mjs"
+  ],
+  "未找到匹配的链接": [
+    "src/bookmark-panel.mjs"
+  ],
+  "补全网址协议（默认 HTTPS）": [
+    "src/bookmark-panel.mjs"
+  ],
+  "已补全": [
+    "src/bookmark-panel.mjs"
   ]
 }

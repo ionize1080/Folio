@@ -223,3 +223,81 @@ def convert_files(pdf, opts, password="", output=None):
     if preview or not stats["count"]:
         return dict(stats, signed=_possible_signature(pdf))
     return _save_pikepdf(pdf, password=password, output=output, keep_streams=True, **stats)
+
+
+def _uri_text(value):
+    if not isinstance(value, p.String):
+        return ""
+    data = bytes(value)
+    if len(data) > 32768:
+        return ""
+    if data.startswith(b"\xfe\xff"):
+        return str(value)
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeError:
+        return str(value)
+
+
+def link_target(pdf, action, repair=False):
+    """Return only the data needed to rebuild a simple external destination."""
+    from urllib.parse import urljoin
+    from bookmark_sources import MODES, view_args
+    kind = action.get("/S")
+    if "/Next" in action:
+        return
+    if kind == N.URI:
+        if action.get("/IsMap"):
+            return
+        uri = _uri_text(action.get("/URI")).rstrip("\x00").strip()
+        if not uri or _UNSAFE.search(uri) or "\\" in uri:
+            return
+        catalog_uri = pdf.Root.get("/URI")
+        try:
+            if isinstance(catalog_uri, D):
+                uri = urljoin(_uri_text(catalog_uri.get("/Base")), uri)
+            repaired = False
+            if repair:
+                # Only a bare DNS-like host or an explicit HTTP scheme missing
+                # its slashes. Never reinterpret e-mail, file paths or scripts.
+                match = re.fullmatch(r"(?:(https?):/{0,1})?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+"
+                                     r"([a-z]{2,24})(?::\d+)?(?:[/?#][^\s]*)?)", uri, re.I | re.ASCII)
+                if match and match[3].lower() not in {"pdf","txt","zip","png","jpg","html","htm","doc","docx","xml"}:
+                    uri = (match[1] or "https") + "://" + match[2]
+                    repaired = True
+            parsed = urlsplit(uri)
+            if parsed.scheme in ("tel", "mailto") and parsed.path and not parsed.netloc and len(uri) <= 8192:
+                return dict(kind="external", external=True, actionType="URI", uri=uri)
+            if (len(uri) > 8192 or parsed.scheme not in ("https", "http", "ftp")
+                    or "@" in parsed.netloc or not parsed.hostname or parsed.port == 0
+                    or any(c.isspace() for c in parsed.netloc) or _UNSAFE.search(uri) or "\\" in uri):
+                return
+            parsed.hostname.encode("idna")
+        except (ValueError, UnicodeError):
+            return
+        return dict(kind="external", external=True, actionType="URI", uri=uri,
+                    **({"repaired": True} if repaired else {}))
+    if kind != N.GoToR or "/SD" in action:
+        return
+    file = file_spec(action.get("/F"))
+    if not file.lower().endswith(".pdf") or len(file) > 2048 or re.search(r'[:*?"<>|]', file):
+        return
+    if file.startswith(("/", "\\")):
+        return
+    d = action.get("/D")
+    if isinstance(d, p.String) and 0 < len(bytes(d)) <= 4096:
+        destination = dict(bytes=list(bytes(d)))
+    elif isinstance(d, N) and re.fullmatch(r"[\x20-\x7e]{1,1024}", str(d)[1:]) and "#" not in str(d):
+        destination = dict(legacy=str(d)[1:])
+    elif (isinstance(d, A) and len(d) >= 2 and type(d[0]) is int and 0 <= d[0] < 2**31
+          and isinstance(d[1], N) and (mode := str(d[1])[1:]) in MODES):
+        args = view_args(d, mode)
+        if args is None:
+            return
+        destination = dict(page=d[0]+1, mode=mode, args=args)
+    else:
+        return
+    remote = dict(file=file, destination=destination)
+    if type(action.get("/NewWindow")) is bool:
+        remote["newWindow"] = action.NewWindow
+    return dict(kind="external", external=True, actionType="GoToR", remote=remote)

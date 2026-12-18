@@ -158,8 +158,10 @@ export function groupedEntries(entries,groupBy="none") {
   for(const [key,items] of groups) {
     let parent=null;
     if(key) {
-      const root=makeNode(key,items[0].target.page);
-      root.target=clone(items[0].target); root.bold=true;
+      const source=groupBy==="pageLabel"&&items[0].subtype==="Link"&&Number.isInteger(items[0].page);
+      const root=makeNode(key,source?items[0].page:items[0].target.page);
+      if(!source)root.target=clone(items[0].target);
+      root.bold=true;
       parent=root.id;rows.push(root);
     }
     for(const e of items) {

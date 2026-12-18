@@ -4515,5 +4515,18 @@
   "没有匹配的文件链接": "No matching file links",
   "请输入不含账号、查询或片段的 HTTP 或 HTTPS 根网址": "Enter an HTTP or HTTPS base URL without credentials, a query or a fragment",
   "原文件夹应为目录路径，不能是网址": "Enter a folder path for the source folder",
-  "处理范围无效": "Invalid scope"
+  "处理范围无效": "Invalid scope",
+  "外部链接": "External link",
+  "链接标注": "Link annotations",
+  "链接范围": "Link types",
+  "网址和联系方式": "URLs and contact links",
+  "跨 PDF 跳转": "Links to other PDFs",
+  "全部受支持的链接": "All supported links",
+  "按来源页分组": "Group by source page",
+  "网址": "URL",
+  "外部 PDF": "External PDF",
+  "另有 {0} 条链接不在所选范围内。": "{0} other links fall outside this selection.",
+  "未找到匹配的链接": "No matching links found",
+  "补全网址协议（默认 HTTPS）": "Fill in missing protocols (HTTPS by default)",
+  "已补全": "Completed URL"
 }

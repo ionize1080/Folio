@@ -69,6 +69,21 @@ def _selected_text(lines, regions):
     return compact(" ".join(parts))
 
 
+def view_args(obj, mode):
+    try:
+        values=[None if v is None else float(v) for v in list(obj)[2:2+MODES[mode]]]
+        if any(v is not None and not math.isfinite(v) for v in values):
+            return
+        values.extend([None]*(MODES[mode]-len(values)))
+        if mode=="FitR" and (None in values or values[2]<=values[0] or values[3]<=values[1]):
+            return
+        if mode=="XYZ" and (values[2] or 0)<0:
+            return
+        return values
+    except (TypeError,ValueError,OverflowError):
+        return
+
+
 def _resolve_destinations(pdf):
     page_ids={page.objgen:i for i,page in enumerate(pdf.pages,1)}
     legacy=pdf.Root.get("/Dests")
@@ -98,18 +113,9 @@ def _resolve_destinations(pdf):
         mode=str(obj[1]).lstrip("/")
         if not number or mode not in MODES:
             return
-        try:
-            values=[None if v is None else float(v) for v in list(obj)[2:2+MODES[mode]]]
-            if any(v is not None and not math.isfinite(v) for v in values):
-                return
-            values.extend([None]*(MODES[mode]-len(values)))
-            if mode=="FitR" and (None in values or values[2]<=values[0] or values[3]<=values[1]):
-                return
-            if mode=="XYZ" and (values[2] or 0)<0:
-                return
+        values=view_args(obj,mode)
+        if values is not None:
             return {"kind":"dest","page":number,"mode":mode,"args":values}
-        except (TypeError,ValueError,OverflowError):
-            return
     return target
 
 
@@ -137,7 +143,11 @@ def collect(pdf, doc, opts):
         return _terms(pdf,doc,pages,opts)
     results=[]
     skipped=0
-    resolve=_resolve_destinations(pdf) if kind=="links" else None
+    link_kind=opts.get("linkKind","local")
+    outside=0
+    resolve=_resolve_destinations(pdf) if kind=="links" and link_kind in ("local","all") else None
+    if kind=="links":
+        from bookmark_actions import link_target
     for number in pages:
         annots=pdf.pages[number-1].get("/Annots")
         if not isinstance(annots,p.Array):
@@ -151,8 +161,18 @@ def collect(pdf, doc, opts):
             if not isinstance(a,p.Dictionary):
                 continue
             subtype=str(a.get("/Subtype","")).lstrip("/")
-            if kind=="links" and subtype!="Link":
-                continue
+            if kind=="links":
+                if subtype!="Link":
+                    continue
+                action=a.get("/A")
+                dest=a.get("/Dest")
+                subtype_key=action.get("/S") if isinstance(action,p.Dictionary) else None
+                if link_kind!="all" and not (
+                        (link_kind=="local" and (dest is not None or subtype_key==p.Name.GoTo)) or
+                        (link_kind=="web" and subtype_key==p.Name.URI) or
+                        (link_kind=="remote" and subtype_key==p.Name.GoToR)):
+                    outside+=1
+                    continue
             if kind=="highlights" and subtype not in {"Highlight","Underline","Squiggly","StrikeOut"}:
                 continue
             if kind=="comments" and subtype in {"Link","Popup","Widget","Screen","Movie","RichMedia","Sound","3D"}:
@@ -164,14 +184,14 @@ def collect(pdf, doc, opts):
                 continue
             target={"kind":"dest","page":number,"mode":"XYZ","args":[rect.x0,rect.y1+6,None]}
             if kind=="links":
-                action=a.get("/A")
-                dest=a.get("/Dest")
-                if isinstance(action,p.Dictionary):
-                    if str(action.get("/S"))!="/GoTo" or "/Next" in action:
-                        skipped+=1
-                        continue
-                    dest=action.get("/D")
-                target=resolve(dest)
+                target=None
+                if isinstance(action,p.Dictionary) and dest is None and "/Next" not in action:
+                    if action.get("/S")==p.Name.GoTo and resolve:
+                        target=resolve(action.get("/D"))
+                    elif link_kind!="local":
+                        target=link_target(pdf,action,opts.get("repairWeb",False))
+                elif action is None and resolve:
+                    target=resolve(dest)
                 if not target:
                     skipped+=1
                     continue
@@ -188,6 +208,8 @@ def collect(pdf, doc, opts):
                 selected=_selected_text(lines,_selection(a,rect,matrix))
                 if selected:
                     title=selected
+            if not title and target.get("external"):
+                title=target.get("uri") or target["remote"]["file"]
             if not title:
                 skipped+=1
                 continue
@@ -197,7 +219,7 @@ def collect(pdf, doc, opts):
         results.extend(row for y,x,row in sorted(rows,key=lambda v:(v[0],v[1])))
         if len(results)>200000:
             raise ValueError("书签数量无效（最多 200,000 条）")
-    return {"items":results,"skipped":skipped}
+    return {"items":results,"skipped":skipped,**({"outside":outside} if kind=="links" else {})}
 
 
 def _terms(pdf,doc,pages,opts):

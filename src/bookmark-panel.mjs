@@ -3,7 +3,8 @@ import { contentsFields, contentsEditor } from "./bookmark-contents.mjs";
 import { bundleFields, fileSelection } from "./contents-bundle.mjs";
 import { icon } from "./icons.mjs";
 import { t, getLanguage } from "./i18n.mjs";
-import { makeNode, depths } from "./model.mjs";
+import { makeNode, depths, MODES } from "./model.mjs";
+import { validExternal } from "./external-links.mjs";
 import { topicIndex, joinAdjacent, sortOutline, appendChildTitles, flattenOutline } from "./bookmark-organize.mjs";
 import { chapterFields, chapterEditor, chapterWarnings } from "./bookmark-chapters.mjs";
 import { batesFields, reviewBates } from "./bookmark-bates-ui.mjs";
@@ -39,7 +40,7 @@ const check = (key,label) => '<label class="bp-check"><input type="checkbox" dat
 const select = (key,label,items) => '<label>'+label+'<select data-field="'+key+'">'+
   items.map(([value,title])=>'<option value="'+value+'">'+title+'</option>').join("")+'</select></label>';
 const options = [
-  ["highlights","高亮和文字标记"],["comments","批注内容"],["links","页内跳转链接"],
+  ["highlights","高亮和文字标记"],["comments","批注内容"],["links","链接标注"],
   ["structure","结构标签中的标题"],["destinations","现有命名目标"],["labels","页码标签"],["text","检索词列表"],
 ];
 
@@ -60,6 +61,8 @@ function fields(tool,total,hasSelection) {
     check("skipExisting","默认跳过同页同名标题")+'</div></details>';
   if(tool==="collect")return select("source","书签来源",options)+place+
     range+parity+
+    select("linkKind","链接范围",[["local","页内跳转链接"],["web","网址和联系方式"],["remote","跨 PDF 跳转"],["all","全部受支持的链接"]])+
+    check("byPage","按来源页分组")+check("repairWeb","补全网址协议（默认 HTTPS）")+
     select("markup","标记类型",[["Highlight","高亮"],["Underline","下划线"],["StrikeOut","删除线"],["Squiggly","波浪线"],["all","全部文字标记"]])+
     select("group","分组方式",[["none","不分组"],["author","按作者"],["color","按标记颜色"],["pageLabel","按页面"],["subtype","按标记类型"]])+
     check("keepColor","沿用标记颜色")+check("replies","包含批注回复")+
@@ -191,6 +194,8 @@ export function bookmarkPanel(ctx,initial="collect") {
       q(".hint").textContent=t(on?"生成独立 PDF，点击条目可打开源文件。选中的文件不会被修改。":tools.find(row=>row[0]==="toc")[3]);
     }
     const src=value("source"), marks=src==="comments"||src==="highlights";
+    show("linkKind",src==="links");show("byPage",src==="links");
+    show("repairWeb",src==="links"&&["all","web"].includes(value("linkKind")));
     show("markup",src==="highlights");show("group",marks);show("replies",src==="comments");
     show("terms",src==="text");show("every",src==="text");
     show("keepColor",marks);
@@ -298,7 +303,7 @@ export function bookmarkPanel(ctx,initial="collect") {
   async function collect(id) {
     const selection=pages(),source=value("source");
     if(!selection.length)throw Error("请选择至少一页");
-    let nodes,skipped=0;
+    let nodes,skipped=0,outside=0;
     if(source==="destinations"){
       const allowed=new Set(selection);
       const targets=(await inventory()).filter(t=>allowed.has(t.page));
@@ -308,13 +313,17 @@ export function bookmarkPanel(ctx,initial="collect") {
     }else if(source==="labels"){
       nodes=selection.map(page=>makeNode(S.labels?.[page-1]||String(page),page));
     }else{
-      const result=await native({operation:"collect",source,pages:selection,markup:value("markup"),
+      const result=await native({operation:"collect",source,pages:selection,linkKind:value("linkKind"),repairWeb:yes("repairWeb"),markup:value("markup"),
         replies:yes("replies"),terms:value("terms").split(/\r?\n/).map(v=>v.trim()).filter(Boolean),every:yes("every")});
       if(!current(id))return;
       const marks=["comments","highlights"].includes(source);
       skipped=result.skipped;
-      const group=marks?value("group"):"none";
-      const entries=result.items.map(row=>({
+      outside=result.outside||0;
+      const group=marks?value("group"):source==="links"&&yes("byPage")?"pageLabel":"none";
+      const entries=result.items.filter(row=>{
+        if(row.target.kind!=="external"||validExternal(row.target,MODES))return true;
+        skipped++;return false;
+      }).map(row=>({
         ...row,author:row.author||t("未署名"),pageLabel:t("第 {0} 页",[row.page]),
         color:row.color||t("未设置颜色"),
       }));
@@ -323,9 +332,18 @@ export function bookmarkPanel(ctx,initial="collect") {
     }
     if(!current(id))return;
     const d=depths(nodes);
-    rows(nodes,n=>[n.title,"",n.target.page,d.get(n.id),n.color]);
-    if(value("place")==="replace")note("将替换全部书签，应用后可撤销。");
+    rows(nodes,n=>{
+      const {uri,remote,page}=n.target;
+      const detail=uri||remote?.file;
+      const label=n.target.repaired?t("已补全"):uri?t("网址"):remote?t("外部 PDF"):page;
+      return [n.title,detail===n.title?"":detail,label,d.get(n.id),n.color];
+    });
+    const notes=[];
+    if(value("place")==="replace")notes.push(t("将替换全部书签，应用后可撤销。"));
+    if(outside)notes.push(t("另有 {0} 条链接不在所选范围内。",[outside]));
+    note(notes.join(" "));
     ready(nodes.length,()=>addNodes(nodes),skipped);
+    if(!nodes.length&&source==="links")status(t("未找到匹配的链接"));
   }
   function addNodes(nodes){
     const next=insertGenerated(startNodes,nodes,value("place"),origin);

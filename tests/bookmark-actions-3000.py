@@ -93,8 +93,41 @@ def files(root):
     assert before == original.read_bytes()
 
 
+def sources():
+    from bookmark_actions import link_target
+    with p.new() as pdf:
+        def uri(text, repair=False):
+            return link_target(pdf, D(S=N.URI,URI=p.String(text)),repair)
+        assert uri(b"https://example.org/\x00")["uri"]=="https://example.org/"
+        assert uri("https://example.org/文".encode())["uri"]=="https://example.org/文"
+        assert uri("mailto:editor@example.org")["actionType"]=="URI"
+        assert uri("ftp://example.org/p.pdf")["actionType"]=="URI"
+        assert not uri("example.org/outline")
+        assert uri("example.org/outline", True)["uri"]=="https://example.org/outline"
+        assert uri("http:example.org", True)["repaired"]
+        for text in ("test.pdf","docs/abc","data:text/plain,x","file:///C:/x","a@example.org",
+                     "javascript:void(0)","https://usr:pwd@example.org","https://example.org/a\nb"):
+            assert not uri(text, True)
+        pdf.Root.URI=D(Base="https://example.org/base/")
+        assert uri("images/a.html")["uri"]=="https://example.org/base/images/a.html"
+        assert not link_target(pdf,D(S=N.URI,URI="/a",IsMap=True))
+        assert not link_target(pdf,D(S=N.Launch,F="file.pdf"))
+        def remote(d,**settings):
+            return link_target(pdf,D(S=N.GoToR,F="maps/summary.pdf",D=d,**settings))
+        assert remote(p.String(b"\x00\xff"))["remote"]["destination"]["bytes"]==[0,255]
+        assert remote(N.Named)["remote"]["destination"]==dict(legacy="Named")
+        assert remote(A([2,N.FitH,220]))["remote"]["destination"]==dict(page=3,mode="FitH",args=[220])
+        assert not remote(A([0,N.Fit]),Next=D(S=N.URI,URI="/a"))
+        assert not remote(A([0,N.Fit]),SD=A([p.String("ID"),N.Fit]))
+        assert not remote(A([-1,N.Fit]))
+        assert not remote(A([1,N.FitR,10,4,1,1]))
+        assert not remote(A([1,N.XYZ,1,4,-2]))
+        assert not link_target(pdf,D(S=N.GoToR,F="https://example.org/report.pdf",D=N.Named))
+
+
 if __name__ == "__main__":
     urls()
+    sources()
     with tempfile.TemporaryDirectory() as d:
         files(Path(d))
     print("PASS file actions, UTF-8, fragments, source roots, shared actions and copy-only saves")

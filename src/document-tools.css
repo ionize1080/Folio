@@ -792,3 +792,7 @@
 .bp-web-links .bp-rows li small {white-space:normal;overflow-wrap:anywhere;direction:ltr;text-align:left;user-select:text;}
 .bp-web-links .bp-rows li>div {user-select:text;}
 .bp-web-links .bp-rows li>span {align-self:start;padding-top:2px;}
+
+#target-note {overflow-wrap:anywhere;user-select:text;}
+
+.bookmark-panel .bp-fields label:has([data-field="repairWeb"]) {grid-column:1/-1;}

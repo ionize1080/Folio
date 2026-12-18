@@ -1514,13 +1514,13 @@ function fillProperties() {
   $("#prop-open").checked = n.open;
   $("#prop-page").value = n.target.page || "";
   $("#prop-mode").value =
-    n.target.kind === "dest" ? n.target.mode : n.target.kind;
+    n.target.kind === "dest" ? n.target.mode : n.target.kind==="external"?"preserve":n.target.kind;
   $("#target-badge").textContent =
-    n.target.kind === "none" ? "无动作" : n.target.named ? "命名目标" : n.target.kind === "preserve" ? "原始对象" : "自定义目标";
+    n.target.kind === "none" ? "无动作" : n.target.named ? "命名目标" : n.target.external ? "外部链接" : n.target.kind === "preserve" ? "原始对象" : "自定义目标";
   $("#target-note").textContent =
     S.selected.size > 1
       ? "统一修改所选书签的样式；标题和目标请使用批量规则。"
-      : n.target.kind==="none" ? "仅作为分组标题" : n.target.named || n.target.label || "修改目标后会替换原目标及动作链。";
+      : n.target.kind==="none" ? "仅作为分组标题" : n.target.named || n.target.remote?.file || n.target.uri || n.target.label || "修改目标后会替换原目标及动作链。";
   coordinates($("#prop-mode").value, n.target.args);
   $("#prop-page").disabled = multi || n.target.kind !== "dest";
   $$(".coord").forEach((el) => (el.disabled = multi));
@@ -1674,6 +1674,10 @@ function visiblePdfPoint() {
 }
 async function jump(n) {
   if (n?.target.kind==="none")return;
+  if(n?.target.actionType==="URI" && (n.target.web||n.target.kind==="external") &&
+      !n.target.hasNext && !n.target.page && /^https?:/i.test(n.target.uri) && window.desktop?.followWeb){
+    return window.desktop.followWeb(n.target.uri);
+  }
   if(n?.target.remote && !n.target.page && window.desktop?.followPdf) {
     return window.desktop.followPdf({handle:S.handle,remote:n.target.remote});
   }
@@ -3041,7 +3045,7 @@ const surface = new PageSurface(
   error,
 );
 surface.onScroll = () => markReadingPage();
-installReadingLinks(surface,{read:page=>rpc("pageLinks",{page}),
+installReadingLinks(surface,{read:page=>rpc("pageLinks",{page,includeWeb:!!window.desktop?.followWeb}),
   navigate:target=>guarded(()=>jump({target}))});
 function showTargetMarker() {
   const m = surface.marker,

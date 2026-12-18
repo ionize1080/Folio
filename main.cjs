@@ -278,6 +278,11 @@ else app.whenReady().then(async () => {
   ipc("tabs-select", id => tabs.select(tabs.byId(id)));
   ipc("tabs-close", id => tabs.enqueue(() => tabs.closeOne(id)));
   ipc("tabs-reply", value => tabs.reply(sender(), value));
+  ipc("follow-web",uri=>{
+    const owner=sender(),lifetime=sources.get(owner),{shell,clipboard}=require("electron");
+    return require("./follow-pdf.cjs").followWeb({uri,dialog,shell,clipboard,win,language:uiLanguage,lifetime,
+      current:()=>!owner.isDestroyed()&&tabs.active?.wc===owner&&sources.get(owner)===lifetime});
+  });
   ipc("follow-pdf",({handle,remote})=>{
     const owner=sender(),lifetime=sources.get(owner);
     return require("./follow-pdf.cjs").followPdf({owner,handle,remote,tabs,store:fileStore,

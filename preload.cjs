@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld("desktop", {
   checkBookmarkLinks: items=>ipcRenderer.invoke('bookmark-links',items),
   contentsBundle: payload=>ipcRenderer.invoke('contents-bundle',payload),
   onBindingProgress: callback=>listen('bookmark-binding-progress',callback),
+  followWeb: uri=>ipcRenderer.invoke('follow-web',uri),
   followPdf: payload=>ipcRenderer.invoke('follow-pdf',payload),
   setDirty: (value) => ipcRenderer.invoke("dirty", value),
   close: () => ipcRenderer.invoke("close"),

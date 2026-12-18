@@ -22,7 +22,7 @@ import {annotationRect,annotationStyle,annotationTitles,annotationTypes,appearan
 import {commentIndex, replyParent} from "./annotation-review.mjs";
 import {byteKey, destinationNames, destinationArray, sameDestination, writeNamedDestinations} from "./named-destinations.mjs";
 import {decodePdfText,pdfStringBytes} from "./pdf-text-string.mjs";
-import {pageLinks,remoteDestination,remoteGoTo} from "./pdf-links.mjs";
+import {actionUri,externalAction,pageLinks,remoteDestination,remoteGoTo,uriText} from "./pdf-links.mjs";
 const N = (s) => PDFName.of(s),
   str = (o) =>
     o instanceof PDFString || o instanceof PDFHexString
@@ -268,8 +268,11 @@ export class PdfEngine {
           recovered = true;
         }
       }
-      let remote;
-      try { if(!dest && action instanceof PDFDict)remote=remoteGoTo(action); }
+      let remote,uri;
+      try { if(!dest && action instanceof PDFDict){
+        remote=remoteGoTo(action);
+        uri=actionUri(this,action);
+      } }
       catch { /* Preserve a malformed action without enabling it. */ }
       const c = this.lookup(d.get(N("C"))),
         color =
@@ -301,7 +304,8 @@ export class PdfEngine {
           kind: parsed && !normal ? "dest" : d.has(N("Dest")) || d.has(N("A")) ? "preserve" : "none",
           ...(parsed && !normal ? {exchangeFallback:true} : {}),
           actionType: action instanceof PDFDict ? str(action.get(N("S"))) : null,
-          uri:action instanceof PDFDict ? str(this.lookup(action.get(N("URI")))) : null,
+          uri:uri || (action instanceof PDFDict ? uriText(this.lookup(action.get(N("URI")))) : null),
+          ...(uri?{web:true}:{}),
           hasNext:action instanceof PDFDict && !!action.get(N("Next")),
           external:action instanceof PDFDict && ["URI","GoToR","Launch"].includes(str(action.get(N("S")))),
           ...(remote?{remote}:{}),
@@ -457,7 +461,11 @@ export class PdfEngine {
           [1, 3, 5].map((i) => parseInt(n.color.slice(i, i + 2), 16) / 255),
         ),
       );
-      if (n.target.kind === "dest" || n.target.kind === "none") {
+      if (n.target.kind === "external") {
+        d.delete(N("Dest"));
+        if (n.target.exchangeFallback) d.delete(N("N"));
+        d.set(N("A"),externalAction(ctx,n.target));
+      } else if (n.target.kind === "dest" || n.target.kind === "none") {
         if (n.target.exchangeFallback) d.delete(N("N"));
         d.delete(N("A"));
         d.delete(N("Dest"));
@@ -633,7 +641,7 @@ export class PdfEngine {
   }
   commitSave({sha256}){if(!this.pendingSave)throw Error('没有待确认的保存');this.pendingSave.baseHash=sha256;this.savedEngine=this.pendingSave;this.pendingSave=null;return true;}
   comments(cursor) { return commentIndex(this.pages, cursor); }
-  pageLinks({page}) { return pageLinks(this,page); }
+  pageLinks({page,includeWeb=false}) { return pageLinks(this,page,includeWeb); }
   remoteDestination(request) { return remoteDestination(this,request); }
   addAnnotation(a,notes) {
     const page = this.pages[a.page - 1];

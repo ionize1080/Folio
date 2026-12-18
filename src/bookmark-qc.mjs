@@ -19,7 +19,7 @@ export function auditBookmarks(nodes,pageCount,{ignoreCase=true}={}){
       if(typeof t.mode!=='string'||!Object.hasOwn(MODES,t.mode)||!Array.isArray(t.args)||t.args.length!==MODES[t.mode]||t.args.some(v=>v!==null&&!Number.isFinite(v)))add(n,'coordinates','跳转坐标无效',true);
       else if(t.mode==='FitR'&&(t.args.some(v=>v===null)||t.args[2]<=t.args[0]||t.args[3]<=t.args[1]))add(n,'coordinates','跳转矩形无效',true);
       else if(t.mode==='XYZ'&&t.args[2]<0)add(n,'coordinates','缩放比例为负数',true);
-    }else if(t.kind==='preserve'){
+    }else if(t.kind==='preserve'||t.kind==='external'){
       if(t.actionType==='URI'){
         try{const u=new URL(t.uri);if(!['http:','https:','mailto:','tel:'].includes(u.protocol))add(n,'uri','链接协议不受支持');else if(/^https?:$/.test(u.protocol))add(n,'unchecked','网络链接尚未检测可达性');}catch{add(n,'uri','URI 链接格式无效');}
       }else if(t.actionType==='GoToR'||t.actionType==='Launch')add(n,'external','外部文件链接需核对文件位置');
