@@ -6,6 +6,7 @@ import { rubyConflicts } from "./ruby-anchors.mjs";
 import { PageSpatialIndex } from "./page-spatial.mjs";
 import { bitmapTextRows } from "./bitmap-text.mjs";
 import { markPrintLabels, outlineTableCells } from "./outline-regions.mjs";
+import { diagramMarkers } from "./diagram-markers.mjs";
 
 const area = (b) => Math.max(0, b[2] - b[0]) * Math.max(0, b[3] - b[1]);
 const numericLabel = /^[+\-−(]?\p{N}[\p{N}.,'’\s]*[%‰)]?$/u;
@@ -389,6 +390,7 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       accents.set(o.index, base);
     }
   }
+  for (const index of diagramMarkers(objects)) objectByIndex.get(index).flowEditable=false;
   markMarginalOutlines(objects,h);
   markPrintLabels(objects,w,h);
   markVerticalColumns(objects);
@@ -746,6 +748,13 @@ export function pageCandidates(objects, w, h, regions = [], tables = [], {includ
       return contiguousMarkedRuns(c);
     return splitCrossingLabels(c, objectByIndex, indexForText, h, barriers);
   });
+  // An unlabelled space can have an advance and a review code but no
+  // painted area. Do not offer an empty OCR target. Preserve such slots
+  // inside a real paragraph, where they still affect following positions.
+  candidates = candidates.filter(c => !c.sources.length || !c.sources.every(s => {
+    const o = objectByIndex.get(s.index);
+    return o?.glyphs?.[0]?.reviewKey && (o.bounds[2] <= o.bounds[0] || o.bounds[3] <= o.bounds[1]);
+  }));
   // Native deletion now preserves advances inside shared BT groups; never merge columns by BT identity.
   candidates = candidates.map((c, i) => {
     const cs = [c];

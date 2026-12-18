@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import {diagramMarkers} from "../src/diagram-markers.mjs";
 import {pageCandidates} from "../src/flow-page-model.mjs";
 import {paragraphSelection} from "../src/paragraph-ocr.mjs";
 import {markPrintLabels} from "../src/outline-regions.mjs";
@@ -14,6 +15,40 @@ const slot=(index,x,base,w=9,size=10,face="a",height=size*.9)=>({
 const rule=(index,...bounds)=>({index,type:"path",bounds,matrix:[1,0,0,1,0,0]});
 const select=objects=>pageCandidates(objects,560,800).map(e=>e.model);
 const sources=objects=>select(objects).map(m=>m.sources.map(s=>s.index));
+
+
+test("paired Xy-pic glyphs at a shaft are artwork while the prime remains editable",()=>{
+  const glyph=(index,font,x,y)=>({...slot(index,x,y,2.5,10,"a",2.5),
+    fontName:font,bounds:[x-.1,y-.1,x+2.4,y+2.4],styleEditable:true,
+    glyphs:[{text:"/",x,y,originX:x,baseline:800-y,w:2.5,h:2.5}]});
+  const parts=[glyph(0,"XYCMAT-Medium",319,591),glyph(1,"XYCMBT-Medium",319,591),
+    {...rule(2,318.4,590.5,319.7,617),fillMode:0},slot(3,311,581,2,8,"a",3)];
+  parts[1].bounds=[316.6,590.9,319.1,593.4];
+  const original=structuredClone(parts);
+  assert.deepEqual([...diagramMarkers(parts)],[0,1]);
+  assert.deepEqual(sources(parts),[[3]]);
+  assert.deepEqual(parts,original);
+  for (const change of [
+    a=>a[0].fontName="Math", a=>a[1].fontResolution="embedded",
+    a=>a[1].matrix[4]+=2, a=>a[2].bounds=[195,600,196,618],
+    a=>a[2].fillMode=1, a=>a[1].flowGroup=1,
+    a=>a[0].structureParagraph=1, a=>a[1].renderMode=3,
+    a=>a[2].bounds=[304,590.5,319.7,617],
+  ]) {
+    const copy=structuredClone(parts);change(copy);
+    assert.equal(diagramMarkers(copy).size,0);
+  }
+  const diagonal=structuredClone(parts);
+  diagonal[2].bounds=[304,590.5,319.7,617];
+  diagonal.splice(3,0,{...rule(4,318.3,590.5,319.7,591.7),fillMode:0});
+  assert.deepEqual([...diagramMarkers(diagonal)],[0,1]);
+});
+
+test("an empty glyph with only advance is not an OCR paragraph",()=>{
+  const o=slot(0,64,240,16,10,"a",0);
+  assert.deepEqual(sources([o]),[]);
+  assert.deepEqual(sources([o,slot(1,82,240)]),[[0,1]]);
+});
 
 test("mixed-size print title keeps its large centre slot and real baseline",()=>{
   const objects=[slot(0,378,647,20,22),slot(1,408,635,28,57,"b",43),slot(2,446,647,20,22)];

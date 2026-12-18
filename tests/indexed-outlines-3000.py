@@ -188,6 +188,14 @@ def verify_selection(raw):
     """Rendering a reviewed crop never hides its neighbours in the document."""
     import pypdfium2 as pdf
     from ocr_raster import paragraph_bitmap
+    import worker
+    for empty in [None, []]:
+        try:
+            worker.recognize(None, None, dict(paragraphPreview=True, region=empty))
+        except ValueError as exc:
+            assert '选区' in str(exc)
+        else:
+            raise AssertionError('An empty selection must not become full-page OCR')
 
     with pdf.PdfDocument(raw) as doc:
         page = doc[0]

@@ -261,6 +261,8 @@ def searchable_text(page,r,mode=None):
  finally:tp.close()
 
 def recognize(pdf,r,args):
+ if args.get('paragraphPreview') is True and not args.get('region'):
+  raise ValueError('段落识别需要有效选区，请重新选择文字')
  import numpy as np
  import onnxruntime as ort
  ort.disable_telemetry_events()
