@@ -45,6 +45,7 @@ jobs:
       - run: native/runtime/python.exe tests/standards-boundaries-2120.py
       - run: native/runtime/python.exe tests/bitmap-text-2120.py
       - run: native/runtime/python.exe tests/indexed-outlines-3000.py
+      - run: native/runtime/python.exe tests/reflow-3000.py
       - run: native/runtime/python.exe tests/ocr-streams-2120.py
       - run: native/runtime/python.exe tests/bidirectional-2120.py
       - run: native/runtime/python.exe tests/frame-transform-3000.py

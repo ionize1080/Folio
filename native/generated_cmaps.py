@@ -144,4 +144,8 @@ def repair(blob, generated=False, logical_text='', *, story_text='', font_source
                 if generated and font_sources:
                     from subset_source import remember
                     remember(doc,font,fixed,font_sources)
-        return doc.tobytes(garbage=3,deflate=True) if changed else blob
+        if not changed:return blob
+        # The initial Story pass still contains full font programs. Leave
+        # these streams uncompressed until the final subset is written.
+        if story_text and not generated:return doc.tobytes()
+        return doc.tobytes(garbage=3,deflate=True)

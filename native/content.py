@@ -179,8 +179,9 @@ def map_objects(page):
         if obj['at'] in unresolved:obj['invalidTransform']=True
     return stream,objects
 
-def decoded_texts(page,stream,*,codes=None):
-    from pypdf._cmap import get_encoding
+def decoded_texts(page,stream,*,codes=None,encoding_reader=None):
+    if encoding_reader is None:
+        from pypdf._cmap import get_encoding as encoding_reader
     fonts=_page_resources(page).get('/Font',{});fonts=fonts.get_object() if hasattr(fonts,'get_object') else fonts
     cache={};decoded={};font=None;stack=[];shared={}
     explicit=False
@@ -197,10 +198,10 @@ def decoded_texts(page,stream,*,codes=None):
                 if (source.get('/Subtype')=='/Type0' and encoding in ('/Identity-H','/Identity-V')
                         and isinstance(mapping,IndirectObject)):
                     key=(mapping.idnum,mapping.generation,encoding)
-                    if key not in shared:shared[key]=get_encoding(source)
+                    if key not in shared:shared[key]=encoding_reader(source)
                     cache[font]=shared[key]
                 else:
-                    cache[font]=get_encoding(source)
+                    cache[font]=encoding_reader(source)
             encoding,cmap=cache[font];out=[]
             values=args[0] if op==b'TJ' else [args[-1]]
             collect=codes is not None and explicit

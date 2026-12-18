@@ -323,23 +323,46 @@ def layout(model, *, placed=False):
         outside = any(not any(g['x'] >= r[0]-.5 and g['x']+g['w'] <= r[2]+.5 and
                               g['y']+g['h'] <= r[3]+size*.4 for r in frames) for g in glyphs)
         overflow = bool(more or (outside and not m.get('allowOverflow')))
-        frame_overset=any(g['x']<f['x']-.5 or g['x']+g['w']>f['x']+f['width']+.5 or g['y']+g['h']>f['y']+f['height']+.5 for g in glyphs)
-        svg = page.get_svg_image(text_as_path=True)
-        page.set_mediabox(original_box)
-        from font_metrics import subset_fonts
-        subset_fonts(doc)
-        blob = repair(doc.tobytes(garbage=3, deflate=True),generated=True,logical_text=text)
-        if map_ok:
-            from text_semantics import mark_shows
-            blob=mark_shows(blob,text)
-    result = {'engine': 'MuPDF Story', 'layoutMode':'段落重排', 'engineVersion': fitz.VersionBind, 'fallbackCount':fallback_count, 'fallbackDetails':fallback_details, 'spacingLimited':spacing_limited,
-            'fragment': base64.b64encode(blob).decode(), 'svg': svg,
-            'glyphs': glyphs, 'positions': positions, 'frames': frames,'previewBounds':preview_bounds,'frameOverset':frame_overset,
-            'anchors': blank_anchors(text, positions, m),
-            'overflow': overflow, 'mappingComplete': map_ok,
-            'elapsedMs': round((time.perf_counter()-started)*1000, 2)}
-    from fast_layout import styled_story
-    return styled_story(m,result)
+        verify_ink=(m.get('allowOverflow') and map_ok and not overflow
+                    and not placed and columns==1 and not m.get('frames'))
+        frame_overset=any(g['x']<f['x']-.5 or g['x']+g['w']>f['x']+f['width']+.5 or
+                          g['y']+g['h']>f['y']+f['height']+.5 or (verify_ink and g['y']<f['y']-.5)
+                          for g in glyphs)
+        # Synthetic weight or slant reuses the exact Story positions, but
+        # paints with its own glyph writer. Only package the version displayed.
+        from fast_layout import styled_story
+        result=styled_story(m, {
+            'engine':'MuPDF Story', 'layoutMode':'段落重排', 'engineVersion':fitz.VersionBind,
+            'fallbackCount':fallback_count, 'fallbackDetails':fallback_details, 'spacingLimited':spacing_limited,
+            'glyphs':glyphs, 'positions':positions, 'frames':frames, 'previewBounds':preview_bounds,
+            'frameOverset':frame_overset, 'anchors':blank_anchors(text,positions,m),
+            'overflow':overflow, 'mappingComplete':map_ok})
+        if 'fragment' not in result:
+            result['svg']=page.get_svg_image(text_as_path=True)
+            page.set_mediabox(original_box)
+            from font_metrics import subset_fonts
+            subset_fonts(doc)
+            blob=repair(doc.tobytes(garbage=3,deflate=True),generated=True,logical_text=text)
+            if map_ok:
+                from text_semantics import mark_shows
+                blob=mark_shows(blob,text)
+            result['fragment']=base64.b64encode(blob).decode()
+    if frame_overset and verify_ink:
+        # The edit hit regions include ascenders, descenders and advances.
+        # Confirm a warning against the final un-clipped painted objects.
+        # Never dismiss a continuation, partial map or a chained-frame clip.
+        from fit_ink import ink,valid
+        try:
+            bounds=ink(base64.b64decode(result['fragment']))
+        except Exception:
+            bounds=None
+        if valid(bounds):
+            left,bottom,right,top=bounds
+            if (left>=f['x']-.5 and right<=f['x']+f['width']+.5 and
+                    m['pageHeight']-top>=f['y']-.5 and m['pageHeight']-bottom<=f['y']+f['height']+.5):
+                result['frameOverset']=False
+    result['elapsedMs']=round((time.perf_counter()-started)*1000,2)
+    return result
 
 
 def map_glyphs(page, text):

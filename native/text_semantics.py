@@ -3,12 +3,40 @@
 ActualText is the PDF semantic replacement for marked content. It leaves the
 original outline and metrics intact, unlike guessing a cmap inverse by GID.
 """
+from collections import OrderedDict
+
+
 def mark_text(page,text):
     refs=page.get_contents()
     if not refs:return
     doc=page.parent;ref=refs[-1];raw=doc.xref_stream(ref)
     actual=('FEFF'+text.encode('utf-16-be').hex().upper()).encode('ascii')
     doc.update_stream(ref,b'/Span << /ActualText <'+actual+b'> >> BDC\n'+raw+b'\nEMC\n')
+
+# An intermediate CJK fragment often has tens of thousands of mappings.
+# A font name or an xref alone never identifies a CMap across documents.
+# Keep only decoded values for the last two generated identity maps, with
+# no document, text-show or font stream references.
+_identity_maps = OrderedDict()
+
+
+def _generated_encoding(font):
+    from pypdf._cmap import get_encoding
+    if (font.get('/Subtype')!='/Type0' or font.get('/Encoding')!='/Identity-H'
+            or '/ToUnicode' not in font or not hasattr(font['/ToUnicode'],'get_data')):
+        return get_encoding(font)
+    data=font['/ToUnicode'].get_data()
+    if not 4096 <= len(data) <= 128*1024:
+        return get_encoding(font)
+    if data in _identity_maps:
+        _identity_maps.move_to_end(data)
+        return _identity_maps[data]
+    result=get_encoding(font)
+    if len(result[1])<=65537:
+        _identity_maps[data]=result
+        if len(_identity_maps)>2:_identity_maps.popitem(last=False)
+    return result
+
 
 def mark_shows(blob,text,logical=None):
     """Give each generated show its own semantics, so reopening remains editable.
@@ -28,7 +56,7 @@ def mark_shows(blob,text,logical=None):
     # That cost is sizeable for multi-font paragraphs and unnecessary for an
     # already exact mapping.
     reader=PdfReader(io.BytesIO(blob));page=reader.pages[0]
-    stream=ContentStream(page.get('/Contents'),reader);decoded=decoded_texts(page,stream)
+    stream=ContentStream(page.get('/Contents'),reader);decoded=decoded_texts(page,stream,encoding_reader=_generated_encoding)
     # MuPDF Story may encode a visible ASCII hyphen as U+00AD. Restore the
     # submitted scalar through ActualText, without changing its painted glyph.
     # Unicode canonical equivalents (for example U+037E and ASCII ';')
