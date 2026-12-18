@@ -38,6 +38,16 @@ const archive = path.join(out, "resources/app.asar"),
   packed = asar
     .listPackage(archive)
     .map((name) => name.split(path.sep).join("/"));
+// A first-use dialog can load a module long after startup. Comparing only
+// files already present in app.asar misses omitted lazy dependencies.
+const packedFiles=new Set(packed);
+for(const file of packed.filter(name=>/^\/[^/]+\.cjs$/.test(name))){
+  const source=asar.extractFile(archive,file.slice(1)).toString("utf8");
+  for(const match of source.matchAll(/\b(?:require|import)\(\s*["'](\.\.?\/[^"']+)["']\s*\)/g)){
+    const modulePath=path.posix.resolve("/",match[1]);
+    assert(packedFiles.has(modulePath),file+" references missing "+modulePath);
+  }
+}
 const packageInfo = JSON.parse(
   asar.extractFile(archive, "package.json").toString("utf8"),
 );
@@ -63,6 +73,7 @@ for (const f of [
   "contents-bundle.cjs",
   "pdf-folders.cjs",
   "bookmark-binding.cjs",
+  "bookmark-match.cjs",
   "bookmark-pairs.cjs",
   "follow-pdf.cjs",
   "src/pdf-links.mjs",
