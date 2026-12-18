@@ -95,7 +95,127 @@ body #bookmark-filter-settings>summary::before {display:none;}
 body #bookmark-filter-settings>summary svg {width:16px;height:16px;}
 body #bookmark-filter-settings>summary:hover {background:var(--hover);}
 body #bookmark-filter-settings:is([open],[data-active=true])>summary {background:var(--accent-soft);color:var(--accent);}
-body #bookmark-filter-settings .filter-options {position:absolute;z-index:30;top:calc(100% + 6px);left:-1px;right:-1px;margin:0;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);}
+body #bookmark-filter-settings .filter-options {
+  display: grid;
+  gap: 8px;
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 6px);
+  left: -1px;
+  right: -1px;
+  margin: 0;
+  min-width: 0;
+  max-height: max(145px,calc(100dvh - 260px));
+  overflow: auto;
+  padding: 12px 12px 0;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  overscroll-behavior: contain;
+}
+#bookmark-filter-settings .filter-option-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0,1fr);
+  gap: 7px 10px;
+  align-items: center;
+}
+#bookmark-filter-settings .filter-option-grid label {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+  line-height: 1.4;
+  max-width: 74px;
+}
+#bookmark-filter-settings :is(input,select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  height: 30px;
+  margin: 0;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--text);
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background-color: var(--panel);
+  text-overflow: ellipsis;
+}
+#bookmark-filter-settings select { position: relative; padding-right: 26px; }
+#bookmark-filter-settings select::picker-icon {
+  position: absolute;
+  inset-inline-end: 7px;
+  top: calc(50% - 7px);
+  pointer-events: none;
+}
+#bookmark-filter-settings :is(input,select):focus { border-color: var(--accent); box-shadow: var(--ring); }
+#bookmark-filter-settings .filter-origin { display:flex; align-items:center; min-width:0; gap:6px; }
+#bookmark-filter-settings .filter-origin input { padding-inline: 6px 2px; }
+#bookmark-filter-settings .filter-color-input { position:relative; min-width:0; }
+#bookmark-filter-settings #filter-color { padding-inline-start: 29px; }
+#bookmark-filter-settings .filter-color-input span {
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  pointer-events: none;
+  background: var(--bookmark-swatch,linear-gradient(135deg,transparent 45%,var(--line-strong) 46% 54%,transparent 55%));
+}
+#filter-count { font-size: 12px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+#filter-count.error { color: var(--danger); }
+#bookmark-filter-settings .filter-controls {
+  position: sticky;
+  bottom: 0;
+  background: var(--panel);
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  gap: 5px 6px;
+  align-items: center;
+  padding: 5px 0 10px;
+  border-top: 1px solid var(--line);
+}
+#bookmark-filter-settings .filter-controls button {
+  padding: 3px 8px;
+  width: auto;
+  height: auto;
+  min-height: 30px;
+  line-height: 1.35;
+  border-radius: 6px;
+  white-space: normal;
+}
+#bookmark-filter-settings #filter-reset {
+  min-height: 26px;
+  padding: 3px 4px;
+  font-size: 12px;
+  color: var(--accent);
+  justify-self: end;
+}
+#bookmark-filter-settings #filter-remove { justify-self: start; margin-inline-start: -6px; }
+#bookmark-filter-settings #filter-remove:enabled { color: var(--danger); }
+#bookmark-filter-settings #filter-close { padding-inline: 14px; }
+#modal-body label:has(#filter-remove-branch)[hidden] { display: none; }
+#modal-body label:has(#filter-remove-branch) { gap: 8px; margin-bottom: 8px; }
+#modal-body .filter-remove-preview {
+  max-height: min(240px,30vh);
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  margin-block: 10px 14px;
+  overflow: auto;
+  background: var(--panel2);
+}
+.filter-remove-preview > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  font-size: 13px;
+  padding-block: 5px;
+  overflow-wrap: anywhere;
+}
+.filter-remove-preview small { color: var(--muted); font-variant-numeric: tabular-nums; }
 body .filter-actions[hidden],body #clear-filter[hidden] {display:none;}
 
 /* Selection is a quiet full-row tint; only keyboard focus adds a perimeter. */

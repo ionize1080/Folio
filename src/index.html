@@ -213,20 +213,60 @@
           /><button id="clear-filter" title="清空筛选" aria-label="清空筛选"><i data-icon="close"></i></button>
           <details id="bookmark-filter-settings">
           <summary title="筛选条件" aria-label="筛选条件"><i data-icon="sliders"></i></summary>
-        <div class="filter-options">
-          <label for="filter-page">页码</label>
-          <input
-            id="filter-page"
-            type="number"
-            min="1"
-            placeholder="全部"
-            aria-label="筛选物理页码"
-          />
-          <div class="filter-matching" role="group" aria-label="匹配方式">
-            <button id="filter-regex" aria-pressed="false" title="正则表达式" aria-label="正则表达式">.*</button>
-            <button id="filter-case" aria-pressed="false" title="区分大小写" aria-label="区分大小写">Aa</button>
-          </div>
-        </div>
+            <div class="filter-options">
+              <div class="filter-option-grid">
+                <label for="filter-page">页码</label>
+                <div class="filter-origin">
+                  <input id="filter-page" type="number" min="1" placeholder="全部" aria-label="筛选物理页码" />
+                  <div class="filter-matching" role="group" aria-label="匹配方式">
+                    <button id="filter-regex" aria-pressed="false" title="正则表达式" aria-label="正则表达式">.*</button>
+                    <button id="filter-case" aria-pressed="false" title="区分大小写" aria-label="区分大小写">Aa</button>
+                  </div>
+                </div>
+                <label for="filter-levels">层级</label>
+                <input id="filter-levels" placeholder="全部，例如 1, 3-5" maxlength="1024" autocomplete="off" />
+                <label for="filter-children">子项</label>
+                <select id="filter-children">
+                  <option value="">全部</option><option value="parent">有子书签</option><option value="leaf">无子书签</option>
+                </select>
+                <label for="filter-action">动作</label>
+                <select id="filter-action">
+                  <option value="">全部</option><option value="local">跳转到本文件</option>
+                  <option value="named">命名目标</option><option value="direct">直接页目标</option>
+                  <option value="URI">网址或邮件</option><option value="file">外部或嵌入文件</option>
+                  <option value="JavaScript">JavaScript</option><option value="chain">含后续动作</option>
+                  <option value="unresolved">失效的页目标</option><option value="any">有动作或目标</option>
+                  <option value="none">无动作</option><option value="other">其他动作</option>
+                </select>
+                <label for="filter-view">视图</label>
+                <select id="filter-view">
+                  <option value="">全部</option><option value="XYZ">指定位置与缩放</option>
+                  <option value="Fit">适合页面</option><option value="FitH">适合宽度</option>
+                  <option value="FitV">适合高度</option><option value="FitR">适合矩形</option>
+                  <option value="FitB">适合内容</option><option value="FitBH">适合内容宽度</option>
+                  <option value="FitBV">适合内容高度</option>
+                </select>
+                <label for="filter-style">字形</label>
+                <select id="filter-style">
+                  <option value="">全部</option><option value="regular">常规</option>
+                  <option value="bold">含粗体</option><option value="italic">含斜体</option>
+                  <option value="both">粗斜体</option><option value="bold-only">仅粗体</option>
+                  <option value="italic-only">仅斜体</option>
+                </select>
+                <label for="filter-color">文字颜色</label>
+                <div class="filter-color-input">
+                  <span aria-hidden="true"></span>
+                  <input id="filter-color" list="filter-colors" placeholder="全部" maxlength="7" dir="ltr" autocomplete="off" />
+                  <datalist id="filter-colors"></datalist>
+                </div>
+              </div>
+              <div class="filter-controls">
+                <output id="filter-count" aria-live="polite"></output>
+                <button id="filter-reset">重置条件</button>
+                <button id="filter-remove" disabled>删除匹配项…</button>
+                <button id="filter-close" class="primary">完成</button>
+              </div>
+            </div>
           </details>
         </div>
         <div class="filter-actions" hidden>

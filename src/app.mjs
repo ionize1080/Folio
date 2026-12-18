@@ -1,3 +1,5 @@
+import {filterRecord} from "./bookmark-filter.mjs";
+import {filterAttributes,filterFeedback,installAttributeFilter} from "./bookmark-filter-ui.mjs";
 import {bookmarkRowLayout} from "./bookmark-row-layout.mjs";
 import {bookmarkPanel} from "./bookmark-panel.mjs";
 import {textOutlines} from "./text-outlines-ui.mjs";
@@ -828,6 +830,7 @@ async function loadPDF(
     clipboardCut = null;
     $("#filter").value = "";
     $("#filter-page").value = S.filterPage = "";
+    S.filterAttrs=filterAttributes(true);
     S.activeId = S.anchor = null;
     clearTimeout(filterTimer);
     $("#zoom").value = "width";
@@ -1126,13 +1129,15 @@ async function savePDF(forceAs = false, skipSummary = false) {
 let filterCache = null,
   filterJob = null,
   filterEpoch = 0;
-const filterActive = () => !!(S.filter || S.filterPage);
+const attributeFilterActive = () => !!(S.filterPage || Object.keys(S.filterAttrs||{}).length);
+const filterActive = () => !!(S.filter || attributeFilterActive());
 const filterKey = () =>
   JSON.stringify([
     S.filter,
     !!S.filterRegex,
     !!S.filterCase,
     S.filterPage || "",
+    S.filterAttrs,
   ]);
 const filterReady = () =>
   filterActive() &&
@@ -1143,7 +1148,10 @@ const filterReady = () =>
 function requestFilter() {
   const key = filterKey(),
     nodes = S.nodes;
-  if (filterCache?.key === key && filterCache.nodes === nodes) return;
+  if (filterCache?.key === key && filterCache.nodes === nodes) {
+    filterFeedback(filterCache.matches?.length,filterCache.error);
+    return;
+  }
   if (filterJob?.key === key && filterJob.nodes === nodes) return;
   filterJob?.worker.terminate();
   if (filterJob) clearTimeout(filterJob.timer);
@@ -1166,6 +1174,7 @@ function requestFilter() {
     $("#filter-status").textContent =
       data.error || `${data.matches.length} 项匹配 · 祖先仅作路径显示`;
     $("#filter-status").classList.toggle("error", !!data.error);
+    filterFeedback(data.matches?.length,data.error);
     $("#filter").setAttribute("aria-invalid", !!data.error);
     rebuild();
   };
@@ -1179,24 +1188,13 @@ function requestFilter() {
     ),
   });
   $("#filter-status").textContent = "正在筛选…";
+  filterFeedback(null,"",true);
   $("#filter-select").disabled = true;
   $("#filter-batch").disabled = true;
   w.onmessage = (e) => finish(e.data);
   w.onerror = (e) => finish({ error: e.message });
-  w.postMessage({
-    nodes: nodes.map((n) => ({
-      id: n.id,
-      parent: n.parent,
-      title: n.title,
-      target: { page: n.target.page },
-    })),
-    query: S.filter,
-    options: {
-      regex: !!S.filterRegex,
-      caseSensitive: !!S.filterCase,
-      page: S.filterPage || "",
-    },
-  });
+  const options={regex:!!S.filterRegex,caseSensitive:!!S.filterCase,page:S.filterPage||"",...S.filterAttrs};
+  w.postMessage({nodes:nodes.map(n=>filterRecord(n,options)),query:S.filter,options});
 }
 // Commits and undo replace the node array. Collapsing or filtering only
 // changes its projection, so reuse the index until the document changes.
@@ -1219,7 +1217,7 @@ function rebuild() {
     q = filterActive();
   $(".filter-actions").hidden = !q;
   $("#clear-filter").hidden = !q;
-  $("#bookmark-filter-settings").dataset.active = String(!!(S.filterPage || S.filterRegex || S.filterCase));
+  $("#bookmark-filter-settings").dataset.active = String(!!(attributeFilterActive() || S.filterRegex || S.filterCase));
   let allowed;
   if (q) {
     requestFilter();
@@ -1235,6 +1233,7 @@ function rebuild() {
     filterJob = null;
     filterCache = null;
     $("#filter-status").textContent = "";
+    filterFeedback(null);
     $("#filter").setAttribute("aria-invalid", "false");
   }
   $("#filter-select").disabled = !filterReady();
@@ -1795,6 +1794,7 @@ function batchDialog(operation = null, requestedScope = null) {
       S.filterRegex,
       S.filterCase,
       S.filterPage,
+      S.filterAttrs,
     ]);
   const remember = () => {
     if ($("#batch-fields"))
@@ -4507,6 +4507,8 @@ const updateFilter = () => {
   filterJob = null;
   S.filter = $("#filter").value;
   S.filterPage = $("#filter-page").value;
+  S.filterAttrs = filterAttributes();
+  filterFeedback(null,"",true);
   filterTimer = setTimeout(() => {
     $("#tree").scrollTop = 0;
     rebuild();
@@ -4530,6 +4532,8 @@ $("#findbar").addEventListener("keydown", event => {
   actions["find-close"]();
 });
 const bookmarkFilterSettings = $("#bookmark-filter-settings");
+installAttributeFilter({state:S,settings:bookmarkFilterSettings,refresh:updateFilter,modal,closeModal,commit,
+  matched:()=>filterReady()?filterCache.matches:null});
 document.addEventListener("pointerdown", event => {
   if (!bookmarkFilterSettings.contains(event.target)) bookmarkFilterSettings.open = false;
 });
@@ -4555,6 +4559,7 @@ for (const [id, field] of [
 $("#clear-filter").onclick = () => {
   $("#filter").value = "";
   $("#filter-page").value = "";
+  filterAttributes(true);
   updateFilter();
 };
 $("#tree-clear-filter").onclick = () => {

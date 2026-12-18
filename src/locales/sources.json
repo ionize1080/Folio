@@ -41,7 +41,8 @@
     "src/drop-open.mjs",
     "src/encrypted-open.mjs",
     "src/flow-ui.mjs",
-    "src/table-ui.mjs"
+    "src/table-ui.mjs",
+    "src/bookmark-filter-ui.mjs"
   ],
   "当前文档有未保存更改": [
     "src/app.mjs"
@@ -129,7 +130,8 @@
     "src/app.mjs"
   ],
   "正在筛选…": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/bookmark-filter-ui.mjs"
   ],
   "已选 {0} 项": [
     "src/app.mjs"
@@ -197,7 +199,8 @@
   "删除": [
     "src/app.mjs",
     "src/image-adjustments-ui.mjs",
-    "src/large-workspace.mjs"
+    "src/large-workspace.mjs",
+    "src/bookmark-filter-ui.mjs"
   ],
   "已复制 {0} 个书签到根层级末尾": [
     "src/app.mjs"
@@ -533,7 +536,8 @@
   "完成": [
     "src/app.mjs",
     "src/image-page-ui.mjs",
-    "src/object-selection-ui.mjs"
+    "src/object-selection-ui.mjs",
+    "src/index.html"
   ],
   "已追加 {0} 项，跳过 {1} 行": [
     "src/app.mjs"
@@ -1147,7 +1151,8 @@
     "src/bookmark-split-ui.mjs"
   ],
   "层级": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/index.html"
   ],
   "标题来源": [
     "src/app.mjs"
@@ -2525,7 +2530,8 @@
   "文字颜色": [
     "src/flow-ui.mjs",
     "src/object-selection-ui.mjs",
-    "src/heading-controls.mjs"
+    "src/heading-controls.mjs",
+    "src/index.html"
   ],
   "对齐": [
     "src/flow-ui.mjs"
@@ -2813,7 +2819,8 @@
   ],
   "第 {0} 页": [
     "src/flow-ui.mjs",
-    "src/large-workspace.mjs"
+    "src/large-workspace.mjs",
+    "src/bookmark-filter-ui.mjs"
   ],
   "固定框": [
     "src/flow-ui.mjs"
@@ -3009,13 +3016,15 @@
     "src/font-label.mjs"
   ],
   "粗斜体": [
-    "src/font-label.mjs"
+    "src/font-label.mjs",
+    "src/index.html"
   ],
   "细体": [
     "src/font-label.mjs"
   ],
   "常规": [
-    "src/font-label.mjs"
+    "src/font-label.mjs",
+    "src/index.html"
   ],
   "页码格式：1-5,8,12-20": [
     "src/generation.mjs"
@@ -6851,7 +6860,8 @@
     "src/app.mjs"
   ],
   "命名目标": [
-    "src/app.mjs"
+    "src/app.mjs",
+    "src/index.html"
   ],
   "仅作为分组标题": [
     "src/app.mjs"
@@ -8732,5 +8742,122 @@
   ],
   "分块未识别出文字，请核对整行识别结果。": [
     "src/paragraph-ocr.mjs"
+  ],
+  "全部，例如 1, 3-5": [
+    "src/index.html"
+  ],
+  "子项": [
+    "src/index.html"
+  ],
+  "有子书签": [
+    "src/index.html"
+  ],
+  "无子书签": [
+    "src/index.html"
+  ],
+  "动作": [
+    "src/index.html"
+  ],
+  "跳转到本文件": [
+    "src/index.html"
+  ],
+  "直接页目标": [
+    "src/index.html"
+  ],
+  "网址或邮件": [
+    "src/index.html"
+  ],
+  "外部或嵌入文件": [
+    "src/index.html"
+  ],
+  "含后续动作": [
+    "src/index.html"
+  ],
+  "失效的页目标": [
+    "src/index.html"
+  ],
+  "有动作或目标": [
+    "src/index.html"
+  ],
+  "其他动作": [
+    "src/index.html"
+  ],
+  "视图": [
+    "src/index.html"
+  ],
+  "指定位置与缩放": [
+    "src/index.html"
+  ],
+  "适合高度": [
+    "src/index.html"
+  ],
+  "适合矩形": [
+    "src/index.html"
+  ],
+  "适合内容": [
+    "src/index.html"
+  ],
+  "适合内容宽度": [
+    "src/index.html"
+  ],
+  "适合内容高度": [
+    "src/index.html"
+  ],
+  "字形": [
+    "src/index.html"
+  ],
+  "含粗体": [
+    "src/index.html"
+  ],
+  "含斜体": [
+    "src/index.html"
+  ],
+  "仅粗体": [
+    "src/index.html"
+  ],
+  "仅斜体": [
+    "src/index.html"
+  ],
+  "重置条件": [
+    "src/index.html"
+  ],
+  "删除匹配项…": [
+    "src/index.html"
+  ],
+  "多个条件同时生效": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "匹配 {0} 条书签": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "删除匹配的书签": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "书签或筛选条件已更改，请重新预览。": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "匹配 {0} 条书签，正文页保持不变。": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "仅预览前 80 条": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "同时删除下级书签，共 {0} 条": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "删除整支书签，可撤销。": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "未匹配的下级书签会移到上一级，可撤销。": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "删除 {0} 条": [
+    "src/bookmark-filter-ui.mjs"
+  ],
+  "请填写有效层级，例如 1, 3-5": [
+    "src/bookmark-filter.mjs"
+  ],
+  "请输入十六进制颜色，例如 #336699": [
+    "src/bookmark-filter.mjs"
   ]
 }
