@@ -6,6 +6,7 @@ const { inspectBinding, publishBinding }=require("./bookmark-binding.cjs");
 
 const key=file=>process.platform==="win32"?file.toLowerCase():file;
 const {folderPdfs,limit}=require("./pdf-folders.cjs");
+const {BookmarkPairs}=require("./bookmark-pairs.cjs");
 const stale="源文件已更改，请重新预览总目录";
 const invalid="文件选择已失效，请重新添加 PDF";
 
@@ -37,6 +38,7 @@ class ContentsBundle {
     this.files=new Map();
     this.previews=new Map();
     this.epoch=0;
+    this.pairs=new BookmarkPairs(this);
   }
   release(tokens) {
     this.epoch++;
@@ -176,6 +178,10 @@ class ContentsBundle {
   async run(payload) {
     if(!this.active())throw Error(invalid);
     switch(payload?.op){
+      case "pick-pairs":return this.pairs.pick(payload);
+      case "read-pair":return this.pairs.read(payload);
+      case "save-pairs":return this.pairs.save(payload);
+      case "release-pairs":return this.pairs.release(payload);
       case "add":return this.add();
       case "folder":return this.add(true,payload.recursive===true);
       case "inspect-binding":return this.prepareBinding(payload);

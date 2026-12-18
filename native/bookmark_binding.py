@@ -221,19 +221,38 @@ def _write(pdf, args, info, top):
 
 def process(args):
     preview = "output" not in args
+    repair = args.get("repairXref") is True and (preview or "imported" in args)
+    source = Path(args["input"])
+    if repair:
+        import io
+        from qpdf_tools import _rebuild_xref
+        source = io.BytesIO()
+        _rebuild_xref(args, buffer=source)
     try:
-        with p.open(Path(args["input"])) as pdf:
+        with p.open(source, attempt_recovery=not repair) as pdf:
             info, top = _inspect(pdf)
+            if repair:
+                info["repaired"] = True
             if preview:
                 return info
             if info["status"] != "ready":
                 raise ValueError("源文件已更改，请重新预览")
+            if "imported" in args:
+                from bookmark_import import write_import
+                return write_import(pdf, args, info, top)
             return _write(pdf, args, info, top)
     except p.PasswordError:
         if preview:
             return {"status":"locked"}
         raise
-    except (p.PdfError, OSError):
+    except p.PdfError:
+        if preview:
+            if not repair and args.get("checkIndex") is True:
+                from qpdf_tools import can_rebuild_xref
+                return {"status":"invalid", "canRepair":can_rebuild_xref(source)}
+            return {"status":"invalid"}
+        raise
+    except OSError:
         if preview:
             return {"status":"invalid"}
         raise

@@ -96,6 +96,7 @@ for (const item of [
   "contents-bundle.cjs",
   "pdf-folders.cjs",
   "bookmark-binding.cjs",
+  "bookmark-pairs.cjs",
   "follow-pdf.cjs",
   "portable-update.py",
   "file-store.cjs",

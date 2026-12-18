@@ -47,8 +47,10 @@ async function write({kind,nodes,source,labels}) {
 // exchange-file parser. Closing the dialog cancels the isolated operation.
 self.onmessage = async ({data}) => {
   try {
-    if (data.bytes) postMessage(await read(data.kind,data.bytes));
-    else {
+    if (data.bytes) {
+      const result = await read(data.kind,data.bytes);
+      postMessage(data.pair ? (await import("./bookmark-pairs.mjs")).pairData(result) : result);
+    } else {
       const bytes = await write(data);
       if (data.kind !== "html" && bytes.length > exchangeBudget) throw Error("书签文件过大，请分支导出");
       postMessage({bytes}, [bytes.buffer]);

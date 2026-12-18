@@ -13,6 +13,14 @@ from pdf_standards import _read_page_label_ranges, _preview_page_labels, _save_p
 from pikepdf import Name as N, Dictionary as D, Array as A
 
 
+def valid_destination(page, count, mode, args):
+    return not (type(page) is not int or page<1 or page>count or not isinstance(mode,str) or mode not in MODES
+                or not isinstance(args,list) or len(args)!=MODES[mode]
+                or any(v is not None and (type(v) not in (float,int) or not math.isfinite(v)) for v in args)
+                or mode=="FitR" and (None in args or args[0]>=args[2] or args[1]>=args[3])
+                or mode=="XYZ" and (args[2] or 0)<0)
+
+
 def _entries(opts, count):
     rows=opts.get("entries")
     if not isinstance(rows,list) or len(rows)>200000:
@@ -34,11 +42,7 @@ def _entries(opts, count):
         page=entry.get("page")
         mode=entry.get("mode")
         args=entry.get("args")
-        if (type(page) is not int or page<1 or page>count or not isinstance(mode,str) or mode not in MODES
-                or not isinstance(args,list) or len(args)!=MODES[mode]
-                or any(v is not None and (type(v) not in (float,int) or not math.isfinite(v)) for v in args)
-                or mode=="FitR" and (None in args or args[0]>=args[2] or args[1]>=args[3])
-                or mode=="XYZ" and (args[2] or 0)<0):
+        if not valid_destination(page, count, mode, args):
             raise ValueError("跳转目标无效")
         if title:
             yield dict(fields,page=page,mode=mode,args=args)

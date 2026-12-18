@@ -3,6 +3,7 @@ import { insertGenerated } from "./generation.mjs";
 import { transferPlan, exchangeBudget, bookmarkPageMap, importSelection, selectedBranches } from "./bookmark-transfer.mjs";
 import { pageEditor, pageEditorMarkup } from "./bookmark-page-editor.mjs";
 import { t, getLanguage } from "./i18n.mjs";
+import { pairDialog } from "./bookmark-pairs-ui.mjs";
 
 const formats = [
   ["outline-pdf", "PDF", "直接复制另一份 PDF 的书签，可选择分支并匹配页码标签。", "file"],
@@ -61,7 +62,9 @@ export function exchangeDialog(ctx) {
     '<p class="hint" id="xchg-note" role="status"></p>'+
     '<div class="bx-project"><div><b>工作工程</b><small>保留原 PDF、修改记录和 OCR 校对，便于继续编辑。</small></div>'+
     '<button id="export-project">保存工作工程 .folio</button></div></div>',
-    [{text:"完成",run:closeModal}]);
+    [...(window.desktop?.contentsBundle ? [{id:"import-pairs",text:"按文件名批量导入…",
+      run:()=>{if(!busy)pairDialog(ctx,exchangeTask,()=>exchangeDialog(ctx));}}] : []),
+      {text:"完成",run:closeModal}]);
   cleanup(()=>cancel.abort());
   const scope = $("#xchg-range"), note = $("#xchg-note"), box = $(".bx-panel");
   let bundle, busy = false;
@@ -83,6 +86,7 @@ export function exchangeDialog(ctx) {
       session.assert(token);
       busy = true;
       const controls = [...box.querySelectorAll("select:enabled,button:enabled")];
+      if ($("#import-pairs")) controls.push($("#import-pairs"));
       controls.forEach(el=>{el.disabled=true;});
       const status = note.textContent;
       note.textContent = t("正在处理书签…");

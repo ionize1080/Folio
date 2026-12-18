@@ -463,6 +463,7 @@ const MODAL_META = [
   ["调整书签跳转留白", "spacing", "书签 · 跳转留白", "form"], ["批量规则", "sliders", "书签", "wide"],
   ["每 N 页生成", "bookmark-plus", "书签 · 按页生成", "form"], ["导入 / 导出", "exchange", "书签 · 交换", "form"],
   ["书签导入预览", "exchange", "书签 · 交换", "form"],
+  ["按文件名批量导入书签", "folder", "书签 · 交换", "form-lg"],
   ["偏好设置", "settings", "偏好", "form-lg"], ["查找重复", "dedupe", "书签 · 去重", "form-lg"],
   ["更改书签缩放", "zoom", "书签 · 缩放", "form"], ["切换标题大小写", "case", "书签 · 标题", "form"],
   ["离线 OCR", "scan", "文字识别", "auto"],

@@ -76,6 +76,73 @@ class Navigation(unittest.TestCase):
         self.assertEqual(result["size"],output.stat().st_size)
         return output,result
 
+    def test_import_preorder_visibility_views_unicode_and_original_actions(self):
+        source = self.fixture()
+        original = source.read_bytes()
+        rows = [
+            [0, "A title  ✨", None, None, [], 4, "#263449"],
+            [1, "Closed", 2, "XYZ", [None, 32.123456789, 0], 3, "#012345"],
+            [2, "Subtree", 1, "Fit", [], 4, "#99FF11"],
+            [3, "深层", 2, "FitH", [None], 0, "#AABBCC"],
+            [1, "Section", 1, "FitV", [0], 4, "#ff1100"],
+            [0, "View", 2, "FitR", [-100, 45, 223, 610], 6, "#ff0000"],
+            [1, "B", 1, "FitB", [], 5, "#123ABC"],
+            [1, "BH", 1, "FitBH", [42], 0, "#001122"],
+            [1, "BV", 2, "FitBV", [None], 4, "#332211"],
+        ]
+        for position in ["append", "prepend", "replace"]:
+            out = self.root / (position + ".pdf")
+            result = worker.run(dict(command="bookmark-binding", input=str(source), output=str(out),
+                                     imported=rows, options=dict(position=position, show=True)))
+            self.assertEqual(result["imported"], 9)
+            self.assertEqual(self.inspect(out)["bookmarks"], 9 if position=="replace" else 12)
+            self.assertEqual(original, source.read_bytes())
+            with p.open(out, attempt_recovery=False) as doc:
+                root = doc.Root.Outlines
+                self.assertEqual(doc.Root.Metadata.read_bytes(), XMP)
+                self.assertEqual(doc.Root.PageMode, N.UseOutlines)
+                self.assertEqual(root.Count, 7 if position=="replace" else 9)
+                first = root.First.Next.Next if position=="append" else root.First
+                self.assertEqual(str(first.Title), rows[0][1])
+                self.assertNotIn("/Dest", first)
+                self.assertEqual(first.Count, 2)
+                self.assertEqual(first.First.Count, -2)
+                self.assertEqual(first.First.First.Count, 1)
+                self.assertEqual(first.First.F, 3)
+                self.assertAlmostEqual(float(first.First.Dest[3]), rows[1][4][1], places=8)
+                self.assertEqual(first.First.Dest[4], 0)
+                self.assertEqual(first.Next.Count, 3)
+                if position != "replace":
+                    old = root.First.Next if position=="append" else root.Last
+                    self.assertEqual(old.A.S, N.URI)
+                    self.assertEqual(str(old.A.URI), "https://example.org/")
+            with fitz.open(source) as original_doc, fitz.open(out) as checked:
+                self.assertEqual([pg.get_pixmap().samples for pg in original_doc],
+                                 [pg.get_pixmap().samples for pg in checked])
+
+    def test_import_rejects_actions_malformed_views_and_unsafe_sources(self):
+        row = [0, "Heading", 1, "Fit", [], 4, "#123456"]
+        source = self.fixture()
+        out = self.root / "rejected.pdf"
+        def write(path, items, position="append"):
+            return worker.run(dict(command="bookmark-binding", input=str(path), output=str(out),
+                                   imported=items, options=dict(position=position)))
+        for i, value in [(0,1), (1,{}), (2,3), (2,True), (2,None), (3,"URI"), (3,"GoToR"),
+                         (4,[42]), (5,8), (6,"#FF")]:
+            bad = list(row)
+            bad[i] = value
+            with self.assertRaises(ValueError):
+                write(source, [bad])
+        for bad in [[], [{"path":"external"}], [[0,"Title",1,"FitR",[0,30,5,12],0,"#123456"]]]:
+            with self.assertRaises(ValueError):
+                write(source, bad)
+        with self.assertRaises(ValueError):
+            write(source, [row], position="other")
+        for mode in ("signature","inherited","cycle","orphan"):
+            with self.assertRaises(ValueError):
+                write(self.fixture(mode), [row])
+        self.assertFalse(out.exists())
+
     def test_destinations_metadata_and_counts(self):
         for mode in ("normal","last-child","earlier","empty","no-outline"):
             with self.subTest(mode=mode):

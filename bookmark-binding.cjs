@@ -52,21 +52,9 @@ async function publishBinding({cache, parent, request, checkVersions, active, pr
   const entries = result.files.filter(f=>f.status!=="invalid");
   if (entries.length<2 || !result.ready) throw Error("请至少添加两份 PDF，其中一份可编辑");
   const files = entries.map(({file,title})=>({file,title}));
-  const base = path.resolve(parent);
-  const folder = safeName(opts.title, "Folio");
-  const pending = await fs.mkdtemp(path.join(base,".folio-nav-"));
-  const id = await directoryId(pending);
-  const intact = async()=>path.dirname(pending)===base && await directoryId(pending)===id;
-  let finished = false;
-  const ensure = async()=>{
-    if (!active()) throw Error("任务已取消");
-    if (!await intact()) throw Error("输出文件夹已更改");
-  };
-  try {
-    for (const [index, source] of sources.entries()) {
-      await ensure();
-      const output = path.join(pending,files[index].file);
-      if (path.dirname(output)!==pending) throw Error("文件名无效");
+  const published = await publishCopies({parent,title:opts.title,files,checkVersions,active,progress,
+    async write(output,index) {
+      const source = sources[index];
       if (entries[index].status==="ready") {
         const saved = await request({command:"bookmark-binding", input:source.path, output,
           files, index, options:opts});
@@ -78,6 +66,28 @@ async function publishBinding({cache, parent, request, checkVersions, active, pr
         // destinations. Keep every byte, including previous revisions.
         await fs.copyFile(source.path,output,constants.COPYFILE_EXCL);
       }
+    }
+  });
+  return {...published,links:result.links};
+}
+
+async function publishCopies({parent,title,files,checkVersions,active,progress,write}) {
+  const base = path.resolve(parent);
+  const folder = safeName(title, "Folio");
+  const pending = await fs.mkdtemp(path.join(base,".folio-nav-"));
+  const id = await directoryId(pending);
+  const intact = async()=>path.dirname(pending)===base && await directoryId(pending)===id;
+  let finished = false;
+  const ensure = async()=>{
+    if (!active()) throw Error("任务已取消");
+    if (!await intact()) throw Error("输出文件夹已更改");
+  };
+  try {
+    for (const [index, entry] of files.entries()) {
+      await ensure();
+      const output = path.join(pending,entry.file);
+      if (path.dirname(output)!==pending) throw Error("文件名无效");
+      await write(output,index);
       progress(index+1,files.length);
     }
     await checkVersions();
@@ -94,7 +104,7 @@ async function publishBinding({cache, parent, request, checkVersions, active, pr
       try {await fs.rename(pending,target);}
       catch(e){if(["EEXIST","ENOTEMPTY"].includes(e.code))continue;throw e;}
       finished=true;
-      return {saved:true, folder:name, count:files.length, links:result.links};
+      return {saved:true, folder:name, count:files.length};
     }
   } finally {
     if (!finished && await intact().catch(()=>false)) {
@@ -107,4 +117,4 @@ async function publishBinding({cache, parent, request, checkVersions, active, pr
   }
 }
 
-module.exports = {inspectBinding,publishBinding};
+module.exports = {inspectBinding,publishBinding,publishCopies,portableNames};

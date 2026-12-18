@@ -8868,5 +8868,131 @@
   ],
   "已跳过 {0} 项。": [
     "src/bookmark-panel.mjs"
+  ],
+  "选择 PDF 文件夹…": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "书签文件在另一文件夹": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "为每份 PDF 导入同名书签文件": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "支持 TXT、CSV、Folio JSON 和 PDF-XChange。包含子文件夹时按相对路径配对。": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "全选可导入的文件": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "PDF 与书签文件": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "导入数": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "检查结果": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "只保存勾选的 PDF 副本。原件不变，命名目标转为直接跳转。": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "按文件名批量导入书签": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "保存副本…": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "返回文件列表": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "所选书签过多，请分批保存。": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "每批最多 100 份 PDF。": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "已选 {0} / {1} 份 PDF · 导入 {2} 个书签": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "有 {0} 份需核对": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "将替换副本中的全部书签": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "{0} 项页码越界，保留标题": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "{0} 行无法解析，将跳过": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "{0} 项特殊动作仅保留标题": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "{0} 项改为直接跳转": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "{0} 页 · 原有 {1} 项": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "页码越界": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "仅标题": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "选择同名书签文件": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "有多个匹配项": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "未匹配到书签文件": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "含签名，已跳过": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "已加密，已跳过": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "书签树异常，已跳过": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "选择 PDF 文件夹": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "选择书签文件夹": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "正在检查文件 {0} / {1}": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "已导入书签": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "文件选择已失效，请重新扫描": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "PDF 或书签文件已更改，请重新扫描": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "批量书签校验失败": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "插入位置无效": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "书签数据无效": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "按文件名批量导入…": [
+    "src/bookmark-exchange-ui.mjs"
+  ],
+  "索引修复已验证，请核对后勾选": [
+    "src/bookmark-pairs-ui.mjs"
+  ],
+  "尝试修复副本": [
+    "src/bookmark-pairs-ui.mjs"
   ]
 }

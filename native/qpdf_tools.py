@@ -157,7 +157,27 @@ def indexed_edit_source(data):
     return result
 
 
-def _rebuild_xref(args):
+def _check_xref_candidate(data):
+    import re
+    names=re.sub(rb'#([0-9A-Fa-f]{2})',lambda m:bytes([int(m[1],16)]),data) if b'#' in data else data
+    if not re.search(rb'/Type\s*/XRef\b',names):
+        raise ValueError('无法读取 PDF：文件可能损坏或使用不支持的加密方式')
+    if re.search(rb'/(?:Encrypt|ByteRange|Perms|DocTimeStamp|Sig)\b',names):
+        raise ValueError('无法修复有签名或已加密的 PDF，请从来源处获取完整副本')
+
+
+def can_rebuild_xref(source):
+    source = Path(source)
+    if source.stat().st_size > 64*1024**2:
+        return False
+    try:
+        _check_xref_candidate(source.read_bytes())
+        return True
+    except ValueError:
+        return False
+
+
+def _rebuild_xref(args, *, buffer=None):
     """Last resort for unreadable cross-reference streams, on a copy only.
 
     PDFium can reconstruct an index from object boundaries and object streams.
@@ -165,19 +185,13 @@ def _rebuild_xref(args):
     codec for unknown object, image or content streams.
     """
     import io
-    import re
     import pikepdf
     import pypdfium2 as pdfium
     source=Path(args['input'])
     if source.stat().st_size>64*1024**2:
         raise ValueError('无法完整核对损坏文档的页面，已保留原文件')
     data=source.read_bytes()
-    names=re.sub(rb'#([0-9A-Fa-f]{2})',lambda m:bytes([int(m[1],16)]),data) if b'#' in data else data
-    if not re.search(rb'/Type\s*/XRef\b',names):
-        raise ValueError('无法读取 PDF：文件可能损坏或使用不支持的加密方式')
-    if re.search(rb'/(?:Encrypt|ByteRange|Perms|DocTimeStamp|Sig)\b',names):
-        raise ValueError('无法修复有签名或已加密的 PDF，请从来源处获取完整副本')
-    del names
+    _check_xref_candidate(data)
     interim=io.BytesIO()
     with pdfium.PdfDocument(data) as original:
         before=_recovery_inventory(original)
@@ -197,7 +211,11 @@ def _rebuild_xref(args):
     with pdfium.PdfDocument(rebuilt.getvalue()) as result:
         if _recovery_inventory(result)!=before:
             raise ValueError('修复前后的文档信息或页面内容不一致，已保留原文件')
-    Path(args['output']).write_bytes(rebuilt.getvalue())
+    if buffer is None:
+        Path(args['output']).write_bytes(rebuilt.getvalue())
+    else:
+        buffer.write(rebuilt.getvalue())
+        buffer.seek(0)
     return dict(needsPassword=False,encrypted=False,signed=False,pages=len(before[-1]),
                 engine='PDFium + libqpdf',engineVersion=pikepdf.__libqpdf_version__,
                 verified=True,repaired=True,rebuiltXref=True)

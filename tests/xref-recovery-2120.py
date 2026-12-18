@@ -100,6 +100,24 @@ class Recovery(unittest.TestCase):
                             finally:page.close()
                         self.assertEqual(digest(old),digest(new))
 
+    def test_paired_import_only_repairs_a_copy_on_request(self):
+        from bookmark_binding import process as binding
+        damaged = damage(self.raw,0)
+        self.source.write_bytes(damaged)
+        args = dict(input=str(self.source),command="bookmark-binding",checkIndex=True)
+        self.assertEqual(binding(args), {"status":"invalid", "canRepair":True})
+        checked = binding({**args,"repairXref":True})
+        self.assertEqual(checked["status"],"ready")
+        self.assertTrue(checked["repaired"])
+        self.assertEqual(checked["pages"],3)
+        result = binding({**args,"repairXref":True,"output":str(self.output),
+                          "imported":[[0,"End",3,"Fit",[],5,"#123456"]],"options":{"position":"append"}})
+        self.assertEqual(result["imported"],1)
+        with fitz.open(self.output) as doc:
+            self.assertEqual(doc.get_toc()[-1],[1,"End",3])
+            self.assertEqual(doc[1].rotation,90)
+        self.assertEqual(self.source.read_bytes(),damaged)
+
     def test_no_fallback_on_normal_open_or_decrypt(self):
         self.source.write_bytes(damage(self.raw,0))
         for name in ['qpdf-status','qpdf-decrypt']:
