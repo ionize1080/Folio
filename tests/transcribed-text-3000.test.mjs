@@ -147,6 +147,10 @@ test("retry a single verified horizontal row, never infer labels from count alon
   const block={text:"第第2版）",quad,confidence:.9};
   const readings=(line={},blocks=[block],base=model)=>paragraphReadings({
     blocks,diagnostics:{lineCandidate:{...candidate,...line}}},base,[0,0,40,40]);
+  const only=readings({},[]);
+  assert.equal(only.length,1);
+  assert.equal(only[0].proof.onlyLine,true);
+  assert.equal(only[0].proof.text,"第2版)");
   const [retried,original]=readings();
   assert.equal(retried.proof.text,"第2版)");
   assert.equal(original.proof.text,block.text);

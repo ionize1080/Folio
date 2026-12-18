@@ -8729,5 +8729,8 @@
   ],
   "两种识别结果不同，请对照原图。": [
     "src/paragraph-ocr.mjs"
+  ],
+  "分块未识别出文字，请核对整行识别结果。": [
+    "src/paragraph-ocr.mjs"
   ]
 }

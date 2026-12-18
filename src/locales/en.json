@@ -4317,5 +4317,6 @@
   "识别方式": "OCR results",
   "整行识别": "Whole line",
   "分块识别": "Text blocks",
-  "两种识别结果不同，请对照原图。": "The readings differ. Check the original image."
+  "两种识别结果不同，请对照原图。": "The readings differ. Check the original image.",
+  "分块未识别出文字，请核对整行识别结果。": "No text blocks were detected. Check the whole-line result."
 }

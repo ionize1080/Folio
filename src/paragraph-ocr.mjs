@@ -191,6 +191,7 @@ export function paragraphReadings(result, model, pageBox) {
   if (!transcriptionPlan(model,punctuation?.text ?? line.text).count) return [original];
 
   const proof={text:line.text,issues:lineIssues(first,line,model,pageBox,boxes),line:true};
+  if (!first.text) return [{proof:{...proof,onlyLine:true},punctuation}];
   return [{proof,punctuation},original];
 }
 
@@ -352,6 +353,7 @@ function proofNavigation(area,input,proof,punctuation,focusPreview) {
     next.textContent=n===1?t("对照原图"):t("下一处");
     status.textContent=(!proof.text ? t("未识别出文字，可对照原图输入。")
       : !n ? t("请核对识别结果。")
+      : proof.onlyLine ? t("分块未识别出文字，请核对整行识别结果。")
       : proof.line && n===1 ? t("两种识别结果不同，请对照原图。")
       : n===1 && issues[0].recovered ? t("请核对单独识别出的“{0}”。",[issues[0].recovered])
       : t("有 {0} 处建议核对。",[n]))+" "+t("替换后可继续编辑或撤销。");
