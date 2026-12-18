@@ -3877,7 +3877,9 @@ export function installFlowUI(ctx) {
       updateAI: (r) => {
         if (closed) return;
         ai = r;
-        if (!model && !newMode) {
+        // Background analysis may finish after Apply or Cancel. Keep the
+        // latest edit confirmation even after the active draft is cleared.
+        if (!model && !newMode && revision === 0) {
           status(
             ai.error
               ? "版式分析暂不可用，当前使用几何布局"

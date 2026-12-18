@@ -143,7 +143,8 @@ async function run() {
     assert.deepEqual(styles[1], styles[0], 'Save and Open have the same prominence');
     console.log('PASS Open and Save hierarchy');
 
-    for (const [width, height] of [[800, 550], [1080, 760], [1440, 950]]) {
+    // Cover compact labels, full labels without icons and the full ribbon.
+    for (const [width, height] of [[800, 550], [1080, 760], [1084, 760], [1440, 950]]) {
       await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setSize(...size), [width, height]);
       await frames();
       for (const lang of ['zh-Hans', 'zh-Hant', 'en']) {

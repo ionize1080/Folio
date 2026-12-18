@@ -42,6 +42,12 @@ with fitz.open() as d:
     const pn = page.locator("#page-number");
     for (const [value,number,label] of [["=1",2,"1"],["1",1,"R-1"],["r-40",40,"R-40"]]) {
       await pn.fill(value);
+      // Reproduce a late paint between entering a page label and committing it.
+      await page.evaluate(async () => {
+        const {surface, S} = await import("./app.mjs");
+        surface.activate(S.page);
+      });
+      assert.equal(await pn.inputValue(),value,"repainting must preserve a pending page label");
       await pn.press("Tab");
       await page.waitForFunction(([n,l])=>pageStreamState.page===n &&
         document.querySelector("#current-page-label").textContent===l,[number,label]);
@@ -79,6 +85,10 @@ with fitz.open() as d:
         await page.keyboard.press(next);
       }
       await save(next);
+      if (next === "7") {
+        // A slow background layout pass must not replace the edit confirmation.
+        await page.evaluate(() => pageStreamState.flowEdit.updateAI({regions:[]}));
+      }
       assert.match(await page.locator("#pe-status").innerText(),/已应用/);
       assert.equal(await page.locator("#pe-refine").isVisible(),false);
     }

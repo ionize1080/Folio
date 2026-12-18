@@ -133,6 +133,15 @@ export function installRibbon() {
     'text-outlines':['文本转曲','Outline text','文字轉外框'],
     'page-diff':['比较页面','Compare','比較頁面'],
   };
+  // Keep all fourteen bookmark actions within reach in a narrow window.
+  // The full command remains the accessible name and tooltip in either size.
+  const compactLabels = {
+    generate:['生成','Generate','產生'], 'bookmark-tools':['工具','Tools','工具'],
+    'bookmark-toc':['目录页','TOC','目錄頁'], 'bookmark-master':['总目录','Master','總目錄'],
+    'bookmark-every':['每 N 页','Every N','每 N 頁'], batch:['规则','Rules','規則'],
+    calibrate:['目标','Targets','目標'], 'calibrate-pages':['页码','Pages','頁碼'],
+    whitespace:['留白','Offset','留白'],
+  };
   const labels = () => {
     labelToggle();
     for (const [id, zh, en] of definitions) buttons.get(id).textContent = getLanguage() === 'en' ? en : t(zh);
@@ -145,9 +154,19 @@ export function installRibbon() {
         const glyph = button.querySelector('svg');
         const span = document.createElement('span');
         span.translate = false;
-        span.textContent = label[{ 'zh-Hans':0, en:1, 'zh-Hant':2 }[getLanguage()]];
+        const index = { 'zh-Hans':0, en:1, 'zh-Hant':2 }[getLanguage()];
+        span.textContent = label[index];
         button.setAttribute('aria-label', original.textContent.trim() || button.title);
         button.replaceChildren(...(glyph ? [glyph,span] : [span]));
+        const compact = compactLabels[button.dataset.ribbonCommand]?.[index];
+        if (compact && compact !== label[index]) {
+          span.className = 'ribbon-long';
+          const small = document.createElement('span');
+          small.translate = false;
+          small.className = 'ribbon-compact';
+          small.textContent = compact;
+          button.append(small);
+        }
       }
     }
   };

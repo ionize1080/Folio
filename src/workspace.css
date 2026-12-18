@@ -453,11 +453,24 @@ body .appbar[data-ribbon] > #ribbon-context { scrollbar-width: none; }
     padding-inline: 6px; gap: 4px; font-size: 12px;
   }
 }
-@media (max-width: 1020px) {
-  #ribbon-panel-bookmarks .ribbon-command svg { display: none; }
+#ribbon-panel-bookmarks .ribbon-compact { display: none; }
+@media (max-width: 1660px) {
+  body .appbar[data-ribbon] #ribbon-panel-bookmarks .ribbon-command {
+    padding-inline: 6px; gap: 4px; font-size: 12px;
+  }
 }
-@media (max-width: 860px) {
-  body .appbar[data-ribbon] #ribbon-panel-bookmarks .ribbon-command { padding-inline: 4px; }
+@media (max-width: 1400px) {
+  #ribbon-panel-bookmarks .ribbon-command svg { display: none; }
+  body .appbar[data-ribbon] #ribbon-panel-bookmarks .ribbon-command {
+    padding-inline: clamp(6px, 3vw - 26px, 12px);
+  }
+}
+@media (max-width: 1080px) {
+  #ribbon-panel-bookmarks .ribbon-compact { display: inline; }
+  #ribbon-panel-bookmarks .ribbon-long { display: none; }
+  body .appbar[data-ribbon] #ribbon-panel-bookmarks .ribbon-command {
+    padding-inline: clamp(4px, 3vw - 20px, 12px);
+  }
 }
 
 /* Three navigation modes share the same stable tab positions. */

@@ -3070,7 +3070,11 @@ const surface = new PageSurface(
   S,
   settings,
   (entry) => {
-    $("#page-number").value = S.page;
+    // A page can finish painting while the next label is being typed.
+    // Replacing a partially entered destination also cancels its change event.
+    const pageNumber = $("#page-number");
+    if (document.activeElement !== pageNumber || !pageNumber.dataset.editing)
+      pageNumber.value = S.page;
     const logical = S.labels?.[S.page - 1] || "";
     const pageLabel = $("#current-page-label");
     pageLabel.textContent = pageLabel.title = logical === String(S.page) ? "" : logical;
@@ -4574,11 +4578,17 @@ $("#prop-mode").onchange = () => {
       : Array(MODES[mode] || 0).fill(null),
   );
 };
-$("#page-number").onchange = () =>
-  guarded(() => goPage($("#page-number").value));
+$("#page-number").oninput = (event) => { event.currentTarget.dataset.editing = "true"; };
+$("#page-number").onchange = (event) => {
+  const input = event.currentTarget;
+  delete input.dataset.editing;
+  guarded(() => goPage(input.value));
+};
+$("#page-number").onblur = (event) => { delete event.currentTarget.dataset.editing; };
 $("#page-number").onkeydown = (event) => {
   if (event.isComposing || event.key !== "Escape") return;
   event.stopPropagation();
+  delete event.currentTarget.dataset.editing;
   event.currentTarget.value = S.page;
   event.currentTarget.blur();
 };
